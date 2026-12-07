@@ -1,0 +1,11 @@
+{
+    "id": "{60E14EA3-04D7-4B5F-B54B-AC039885D98B}",
+    "name": "Anwesenheitssimulation",
+    "type": 3,
+    "vendor": "Alarmanlage",
+    "aliases": ["Anwesenheitssimulation (Licht)"],
+    "parentRequirements": [],
+    "childRequirements": [],
+    "implemented": [],
+    "prefix": "ASIM"
+}

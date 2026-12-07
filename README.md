@@ -1,0 +1,195 @@
+# Alarmanlage mit Anwesenheitserkennung für IP-Symcon
+
+Bibliothek für IP-Symcon 9 mit drei Modulen:
+
+| Modul | Präfix | Aufgabe |
+| --- | --- | --- |
+| **Alarmzentrale** | `ALARM` | Zustandsautomat, Melder, Ein- und Ausgangsverzögerung, Nachtzeiten, Rollladen-Ausnahme, Sperre, Störungen, Push |
+| **Anwesenheit** | `APRES` | Personen mit Handy-MAC über das FRITZ!Box-Modul von Nall-chan, Karenzzeit, Ankunft, „Handy vergessen“ |
+| **Anwesenheitssimulation** | `ASIM` | Lichter zufällig schalten, Urlaubsmodus, bei Alarm alle Lichter an |
+
+Den Anruf über die FRITZ!Box und die Rollläden baust du selbst. Dafür liefert die Alarmzentrale zwei Boolean-Ausgänge:
+
+- **Ausgang Alarm** (`Alarm`): `true` bei Einbruch oder Sabotage im scharfen Zustand, `false` nach Ablauf der Alarmdauer oder beim Quittieren. Darauf startest du deinen Anruf.
+- **Ausgang Abwesend** (`Abwesend`): `true`, sobald „Abwesend scharf“ oder „Urlaub scharf“ erreicht ist (nach der Ausgangsverzögerung), `false` beim Unscharfschalten. Darauf fahren deine Rollläden.
+
+Zusätzlich nennt die Variable **Auslösegrund** (`Ausloesegrund`) den Kontakt und die Uhrzeit, z. B. „Haustür, 02:14“. Die kannst du in deine Anruf-Ansage übernehmen.
+
+## Zustände
+
+| Wert | Zustand | Was überwacht wird |
+| --- | --- | --- |
+| 0 | Unscharf | nur Sabotage (Meldung) und Störungen |
+| 1 | Ausgangsverzögerung | Countdown, danach Abwesend oder Urlaub |
+| 2 | Abwesend scharf | alle Melder mit Haken „Abwesend“, Simulation läuft |
+| 3 | Nacht scharf | alle Melder mit Haken „Nacht“, Schlafzimmerfenster über den Rollladen ausgenommen |
+| 4 | Urlaub scharf | alle Melder, keine Freigabe über WLAN, längere Simulation |
+| 5 | Eingangsverzögerung | Haustür offen, Countdown, FRITZ!Box wird alle 3 s abgefragt, Hinweislicht blinkt |
+| 6 | Alarm | Ausgang Alarm `true`, Push, alle Lichter an, nach der Alarmdauer wieder scharf |
+
+Die Variable **Modus** (0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub) ist in der App schaltbar.
+
+## So verhält sich die Anlage
+
+**Abwesend automatisch:** Ist keine Person mit „Zählt zur Anwesenheit“ mehr im WLAN, wartet die Anwesenheit die Karenzzeit ab (Standard 10 min) und die Alarmzentrale schaltet scharf.
+
+- Ist dabei ein Handy mit „Darf bedienen“ im WLAN, zum Beispiel das deiner Eltern, wird nicht scharf geschaltet. Es kommt nur ein Push.
+- Steht ein Fenster offen, kommt ein Push. Nach 5 min wird ohne dieses Fenster scharf geschaltet. Das Fenster wird überwacht, sobald es geschlossen ist.
+- Ist die FRITZ!Box nicht erreichbar, passiert automatisch nichts.
+
+**Handy vergessen:** Geht jemand und laut WLAN ist noch jemand zuhause, kommt ein Hinweis. Mit **Trotzdem scharf schalten** in der App wird sofort scharf geschaltet. Die Handys im WLAN werden dabei als „zuhause vergessen“ markiert. Sie zählen nicht zur Anwesenheit und geben die Haustür nicht frei, bis sie das WLAN einmal verlassen haben und neu ankommen.
+
+**Nacht nach Uhrzeit:** Beginn und Ende stellst du frei ein, optional mit eigenen Zeiten für die Nächte Fr/Sa und Sa/So.
+
+- Zum Beginn wird nur scharf geschaltet, wenn jemand zuhause ist. Ein offenes Fenster ergibt dann nur einen Hinweis.
+- Zum Ende wird unscharf geschaltet.
+- Verlässt nachts die letzte Person das Haus, wechselt die Anlage auf Abwesend.
+- Geschaltet wird nur beim Wechsel der Uhrzeit. Schaltest du nachts von Hand unscharf, bleibt die Anlage unscharf.
+
+**Schlafzimmerfenster:** Hinterlegst du beim Fensterkontakt die `LEVEL`-Variable des Rollladens, gilt im Nachtmodus:
+
+- Steht der Rollladen bei einem Level kleiner oder gleich dem Schwellwert (Standard 15 %, also auch auf Schlitz), löst das Fenster nicht aus.
+- Fährt der Rollladen bei offenem Fenster hoch, kommt ein Hinweis. Das Fenster wird überwacht, sobald es geschlossen ist.
+
+**Heimkehr nachts:** Ein Handy gilt nur als „angekommen“, wenn es vorher länger als die Karenzzeit weg war. Ein schlafendes Handy, das sich kurz neu verbindet, öffnet also nichts.
+
+- Kam ein berechtigtes Handy in den letzten 5 min an, ist die Haustür ohne Countdown frei. Nachts bleibt die Anlage für alle Fenster scharf, Abwesend wird unscharf.
+- Sonst läuft die Eingangsverzögerung. Erscheint das Handy oder wird der Taster gedrückt, gilt dasselbe. Ohne beides löst nach 30 s der Alarm aus.
+
+**Sperre:** Löst ein Melder in einer Scharf-Phase öfter als eingestellt aus (Standard 3), wird er bis zum Entschärfen ignoriert. Du bekommst einen Push, und der Melder erscheint in „Gesperrte Melder“.
+
+**Störungen:** Die Anlage meldet leere Batterien (`LOW_BAT`/`LOWBAT`), nicht erreichbare Geräte (`UNREACH`) und Sabotage (`SABOTAGE` oder `ERROR` = 7). Sie meldet auch, wenn die RaspberryMatic (HomeMatic Socket) oder die FRITZ!Box nicht erreichbar ist. Die Wartungsvariablen werden automatisch gefunden, auch im Kanal 0 des Geräts.
+
+## Deine eigenen Variablen verknüpfen (optional)
+
+| Variable | Wo eintragen | Wirkung |
+| --- | --- | --- |
+| **Urlaub** (Boolean) | Alarmzentrale → Verknüpfungen | Ist sie `true`, wird statt Abwesend als **Urlaub** scharf geschaltet: strenger, längere Simulation. Ändert sie sich, während die Anlage scharf ist, wechselt die Anlage direkt zwischen Abwesend und Urlaub, ohne neue Ausgangsverzögerung. Steht ein Fenster offen, bleibt es bei Abwesend, mit Hinweis im Protokoll. |
+| **Jahreszeit** (Zahl mit Profil oder Text) | Alarmzentrale → Verknüpfungen | Die Schlafzimmer-Ausnahme mit Rollladen auf Schlitz gilt nur in den erlaubten Jahreszeiten, z. B. `Sommer, Frühling`. Du kannst den Text der Profil-Zuordnung oder den Zahlenwert eintragen, z. B. `0,1`. Ohne Variable gilt die Ausnahme immer. |
+| **Es ist Tag** (Boolean) | Simulation | Solange sie `true` ist, bleiben die Lichter aus. Mit Beginn „Bei Dunkelheit“ startet die Simulation, sobald sie `false` wird. |
+| **Sonnenuntergang** (Timestamp oder Text wie `16:28`) | Simulation | Beginn „Sonnenuntergang“ plus Versatz in Minuten, z. B. −20 für 20 Minuten früher. |
+
+## Einstellungen über Variablen
+
+Alle Zeiten und Schalter gibt es zusätzlich als Variablen „Einstellung: …“ unter der jeweiligen Instanz. Ihr Ident beginnt mit `Cfg`. Du kannst sie in der App, per Skript oder in der Konsole ändern.
+
+- Die **Variable hat Vorrang**.
+- Der Wert im **Formular ist der Startwert**. Er wird übernommen, wenn die Variable neu angelegt wird oder wenn du ihn im Formular änderst und speicherst.
+- Ein Wert, den du in der App gesetzt hast, bleibt beim Speichern erhalten, solange du den Formularwert nicht änderst.
+
+| Instanz | Ident | Einstellung | Einheit |
+| --- | --- | --- | --- |
+| Anwesenheit | `CfgAwayDelay` | Karenzzeit (abwesend nach) | min |
+| Anwesenheit | `CfgMaxDataAge` | Störung, wenn FRITZ!Box-Daten älter als | min |
+| Alarmzentrale | `CfgExitDelay` / `CfgEntryDelay` | Ausgangs- und Eingangsverzögerung | s |
+| Alarmzentrale | `CfgArrivalWindow` | Ankunftsfenster WLAN | min |
+| Alarmzentrale | `CfgAlarmDuration` | Alarmdauer | s |
+| Alarmzentrale | `CfgOpenWindowWait` | Fenster offen: scharf ohne Fenster nach | min |
+| Alarmzentrale | `CfgShutterThreshold` | Rollladen gilt als unten bis | % |
+| Alarmzentrale | `CfgMaxFalseTriggers` | Sperre nach Auslösungen in Folge | Anzahl |
+| Alarmzentrale | `CfgNightStart` / `CfgNightEnd` | Nacht ab / bis | Uhrzeit |
+| Alarmzentrale | `CfgWeekendSeparate`, `CfgWeekendStart` / `CfgWeekendEnd` | Wochenendzeiten | Schalter, Uhrzeit |
+| Alarmzentrale | `CfgAutoArmAway`, `CfgNightAuto` | Automatik Abwesend, Nacht nach Uhrzeit | Schalter |
+| Alarmzentrale | `CfgBlockByOperator`, `CfgDepartureHint`, `CfgSuppressIfPresent`, `CfgNightPrewarn` | weitere Automatik-Schalter | Schalter |
+| Alarmzentrale | `CfgHintLightEnabled`, `CfgAlarmAllLights` | Hinweislicht, alle Lichter bei Alarm | Schalter |
+| Alarmzentrale | `CfgMonitorSabotage`, `CfgMonitorBattery` | Sabotage, Batterie überwachen | Schalter |
+| Alarmzentrale | `CfgUsePush`, `CfgUseTelegram`, `CfgUsePushover`, `CfgNotifyInfo` | Alarmwege, Hinweise senden | Schalter |
+| Simulation | `CfgStartMode`, `CfgStartTime`, `CfgEndTime` | Beginn (Uhrzeit, Sonnenuntergang oder Dunkelheit), Ende | Auswahl, Uhrzeit |
+| Simulation | `CfgSunsetOffset` | Versatz zum Sonnenuntergang (auch negativ) | min |
+| Simulation | `CfgRandomMinutes`, `CfgMinOn`, `CfgMaxOn`, `CfgMinOff`, `CfgMaxOff` | Zufall, Brenndauern, Pausen | min |
+| Simulation | `CfgVacationBefore`, `CfgVacationAfter`, `CfgVacationRandom` | Urlaubsmodus | min |
+| Simulation | `CfgAudioVacationOnly` | Musik und Hund nur im Urlaub | an/aus |
+| Simulation | `CfgMusicEnabled`, `CfgMusicType`, `CfgMusicValue`, `CfgMusicVolume` | Musik an/aus, Art, Sender/Playlist/Routine, Lautstärke | an/aus, Auswahl, Text, % |
+| Simulation | `CfgMusicMinOn`, `CfgMusicMaxOn`, `CfgMusicMinOff`, `CfgMusicMaxOff` | Spielzeit und Pause | min |
+| Simulation | `CfgBarkEnabled`, `CfgBarkType`, `CfgBarkValue`, `CfgBarkVolume` | Hundebellen an/aus, Art, Routine, Lautstärke | an/aus, Auswahl, Text, % |
+| Simulation | `CfgBarkMinGap`, `CfgBarkMaxGap` | Abstand zwischen zwei Bellern | min |
+| Zentrale | `CfgAnnounceEnabled`, `CfgAnnounceVolume`, `CfgAnnounceAlarmVolume`, `CfgAnnounceRestore` | Ansagen an/aus, Lautstärke, Lautstärke bei Alarm, zurückstellen nach | an/aus, %, % , s |
+| Zentrale | `CfgAnnounceScheduled`, `CfgAnnounceExit`, `CfgAnnounceArmed`, `CfgAnnounceDisarmed`, `CfgAnnounceOpen`, `CfgAnnounceEntry`, `CfgAnnounceAlarm` | welche Ereignisse angesagt werden | an/aus |
+| Zentrale | `CfgTextExit`, `CfgTextArmed`, `CfgTextDisarmed`, `CfgTextOpen`, `CfgTextEntry`, `CfgTextAlarm` | Ansagetexte | Text |
+
+Per Skript, zum Beispiel Eingangsverzögerung auf 20 Sekunden:
+
+```php
+RequestAction(IPS_GetObjectIDByIdent('CfgEntryDelay', 12345), 20); // 12345 = ID der Alarmzentrale
+```
+
+Nicht als Variable gibt es nur die Verknüpfungen, die Listen der Melder, Taster, Personen und Lichter sowie die Zugangsdaten für Telegram und Pushover. Die bleiben im Formular.
+
+## Benachrichtigung
+
+- **Push an die Symcon-App:** über `VISU_PostNotificationEx` der Kachel-Visualisierung, wahlweise `WFC_PushNotification` für das alte WebFront. Das braucht ein gültiges Abo und ein in Symcon registriertes Handy.
+- **Telegram:** Bot-Token und Chat-IDs.
+- **Pushover:** Ein Alarm geht mit Priorität 2 raus und wird wiederholt, bis jemand bestätigt.
+
+Mit dem Haken „Auch Hinweise senden“ legst du fest, ob auch Hinweise wie „Frau ist zuhause“ oder „Fenster offen“ verschickt werden. Alarme gehen immer raus.
+
+## Alexa (Echo Remote 2)
+
+Beide Teile brauchen das Modul **Echo Remote 2** aus dem Module Store. Statt Alexa kannst du jeweils ein eigenes Skript eintragen, dann ruft das Modul nur dein Skript auf (z. B. für Sonos oder eine andere Sprachausgabe).
+
+### Musik und Hundebellen in der Anwesenheitssimulation
+
+- Läuft nur im Zeitfenster der Simulation und nicht, solange deine Tag-Variable `true` ist. Optional nur im Urlaubsmodus.
+- **Musik:** auf einem zufälligen Echo mit Haken „Musik“. Art wählbar: TuneIn-Sender (`ECHOREMOTE_TuneIn`), TuneIn-Favorit (`TuneInPreset`), Amazon-Playlist (`PlayAmazonPrimePlaylist`), Alexa-Routine (`StartAlexaRoutine`) oder eigenes Skript. Spielzeit und Pause sind zufällig zwischen den eingestellten Minuten. Die Lautstärke wird beim Start gesetzt und beim Stoppen auf den alten Wert zurückgestellt.
+- **Hundebellen:** in zufälligen Abständen auf einem zufälligen Echo mit Haken „Hund“, mit eigener Lautstärke (danach zurück). Dafür legst du in der Alexa-App eine Routine an: Auslöser „Wenn du sagst: Hund bellen“, Aktion **Töne › Tiere › Hund**. Den Sprachbefehl trägst du im Modul ein.
+- Musik aus: am Ende des Zeitfensters, bei Tag, beim Stoppen der Simulation (also beim Entschärfen) und bei Alarm.
+- Eigenes Skript bekommt `$_IPS['ACTION']` (`music_start`, `music_stop` oder `bark`), `$_IPS['DEVICE']` (Echo-Instanz oder 0), `$_IPS['VALUE']` und `$_IPS['VOLUME']`.
+
+### Ansagen der Alarmzentrale
+
+| Ereignis | Standardtext |
+| --- | --- |
+| Ausgangsverzögerung | Alarmanlage {modus} wird in {sekunden} Sekunden scharf. |
+| Scharf und Moduswechsel | Alarmanlage ist scharf, Modus {modus}. |
+| Unscharf | Alarmanlage ist ausgeschaltet. |
+| Offene Fenster (wird angehängt) | Achtung, noch offen: {melder}. |
+| Eingangsverzögerung | Bitte Alarmanlage entschärfen. |
+| Alarm | Alarm! Einbruch erkannt: {melder}. |
+
+- Jedes Ereignis einzeln schaltbar, Texte frei änderbar (Platzhalter `{modus}`, `{sekunden}`, `{melder}`, `{zeit}`).
+- Lautstärke für Ansagen und eigene, lautere Lautstärke für Alarm. Vorher wird die aktuelle Lautstärke aus der Variable `EchoVolume` gemerkt und nach der eingestellten Zeit zurückgestellt.
+- Wahlweise Sprachausgabe (`TextToSpeech`) oder Ankündigung mit Gong (`Announcement`).
+- Schaltet der Nacht-Zeitplan (abends scharf, morgens unscharf), bleibt Alexa standardmäßig still, damit niemand geweckt wird. Einschaltbar mit „Ansage auch bei Nacht-Zeitplan“.
+- Eigenes Skript bekommt `$_IPS['TEXT']`, `$_IPS['VOLUME']` und `$_IPS['EVENT']` (Exit, Armed, Disarmed, Entry, Alarm, test).
+- Tipp: Echo im Schlafzimmer nicht für „Bitte entschärfen“ eintragen, sonst weckt die Heimkehr deiner Frau nachts das Haus.
+
+## Öffentliche Funktionen
+
+```php
+ALARM_SetMode(int $InstanzID, int $Modus);   // 0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub
+ALARM_Acknowledge(int $InstanzID);            // Quittieren / Unscharf (wie Taster)
+ALARM_ArmAnyway(int $InstanzID);              // Trotzdem scharf schalten
+ALARM_GetStatus(int $InstanzID);              // JSON mit Zustand, Sperren, Zählern
+ALARM_TestNotification(int $InstanzID);       // Test-Push auf allen Wegen
+ALARM_Say(int $InstanzID, string $Text);      // Text über die Ansage-Echos sagen
+
+APRES_GetPersons(int $InstanzID);             // JSON aller Personen mit Zustand
+APRES_Refresh(int $InstanzID);                // FRITZ!Box aktiv abfragen
+APRES_MarkForgotten(int $InstanzID);          // Handys im WLAN als vergessen markieren
+
+ASIM_Start(int $InstanzID, bool $Urlaub);
+ASIM_Stop(int $InstanzID);
+ASIM_AllLightsOn(int $InstanzID);
+ASIM_RestoreLights(int $InstanzID);
+ASIM_TestMusic(int $InstanzID);               // Musik 30 s testen
+ASIM_TestBark(int $InstanzID);                // einmal bellen
+```
+
+## Tests
+
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 29 Szenarien, darunter Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+
+```
+php tests/ScenarioTest.php
+```
+
+Die Tests ersetzen nicht den Probelauf in deinem Haus. Er ist in `INSTALLATION.md` beschrieben.
+
+## Grenzen
+
+- Eine MAC-Adresse lässt sich fälschen. Das WLAN gibt deshalb nur die Haustür frei, nie die Fenster.
+- Auf den Handys muss für das Heimnetz die private bzw. zufällige WLAN-Adresse ausgeschaltet sein.
+- Der Rollladenaktor kennt nur die Position, die er selbst gefahren hat. Ein von außen hochgeschobener Rollladen wird nicht erkannt.
+- Es gibt keine Sirene. Bei Alarm wirken die Lichter, die Alexa-Ansage, die Push-Nachrichten und dein Anruf.
+- Die Echo-Remote-Funktionen hängen an Amazons inoffizieller Schnittstelle. Fällt sie aus, laufen Alarm, Licht und Push trotzdem, nur Alexa bleibt still (Eintrag im Meldungsfenster).
+- Variablenprofile werden als klassische Profile angelegt (`ALARM.*`, `APRES.*`). Das Modul ist nicht in einem echten Symcon 9 getestet, nur gegen die Nachbildung in `tests`. Falls eine Variable in der Kachel-Visualisierung nicht wie gewünscht aussieht, stellst du die Darstellung je Variable dort um.
