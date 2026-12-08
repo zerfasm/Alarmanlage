@@ -74,6 +74,33 @@
                     "caption": "Bilder beim Öffnen der Haustür (Abwesend/Urlaub scharf)"
                 },
                 {
+                    "type": "CheckBox",
+                    "name": "OnBell",
+                    "caption": "Bilder beim Klingeln (Instanz \"Klingel\")"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "BellPreset",
+                    "caption": "Preset beim Klingeln (0 = nicht fahren)",
+                    "minimum": 0,
+                    "maximum": 255
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "BellCount",
+                    "caption": "Bilder beim Klingeln",
+                    "minimum": 1,
+                    "maximum": 10
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "BellInterval",
+                    "caption": "Abstand zwischen den Klingel-Bildern",
+                    "suffix": "Sekunden",
+                    "minimum": 1,
+                    "maximum": 30
+                },
+                {
                     "type": "NumberSpinner",
                     "name": "Count",
                     "caption": "Bilder pro Ereignis",

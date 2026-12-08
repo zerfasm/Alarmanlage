@@ -12,6 +12,7 @@ require_once __DIR__ . '/../libs/SettingsTrait.php';
  * an (ISAPI), wartet kurz und schickt dann eine Bilderserie an die Telegram-Chats.
  * Andere Kameras gehen über eine Snapshot-URL oder ein Medienobjekt (ohne Schwenken).
  * Mit der Variable "Kamera aktiv" lässt sich alles ein- und ausschalten.
+ * Ab v1.5 meldet die Instanz "Klingel" das Klingeln (FRITZ!Box-Anrufmonitor), dann kommen ebenfalls Bilder.
  */
 class Kamera extends IPSModule
 {
@@ -42,6 +43,10 @@ class Kamera extends IPSModule
         // Einstellungen (auch als Variablen)
         $this->RegisterPropertyBoolean('OnAlarm', true);
         $this->RegisterPropertyBoolean('OnDoor', true);
+        $this->RegisterPropertyBoolean('OnBell', true);
+        $this->RegisterPropertyInteger('BellPreset', 0);
+        $this->RegisterPropertyInteger('BellCount', 3);
+        $this->RegisterPropertyInteger('BellInterval', 3);
         $this->RegisterPropertyInteger('Count', 3);
         $this->RegisterPropertyInteger('Interval', 5);
 
@@ -102,6 +107,15 @@ class Kamera extends IPSModule
         return $this->StartSeries($Caption, $Preset, $Source);
     }
 
+    /** Von der Klingel-Instanz: Bilder schicken, wenn jemand klingelt (unabhängig vom Modus der Alarmanlage). */
+    public function Doorbell(): bool
+    {
+        if (!$this->GetValue('Aktiv') || !$this->Cfg('OnBell')) {
+            return false;
+        }
+        return $this->StartSeries('Es klingelt an der Haustür, ' . date('H:i'), $this->ReadPropertyInteger('BellPreset'), 0, $this->Cfg('BellCount'), $this->Cfg('BellInterval'));
+    }
+
     /** Für eigene Skripte: Bilderserie mit Bildunterschrift, optional nach dem Anfahren eines Presets. */
     public function Capture(string $Caption, int $Preset): bool
     {
@@ -142,15 +156,16 @@ class Kamera extends IPSModule
 
     // ---------------------------------------------------------------- Bilderserie
 
-    private function StartSeries(string $caption, int $preset, int $source): bool
+    private function StartSeries(string $caption, int $preset, int $source, int $count = 0, int $interval = 0): bool
     {
         if (!$this->CameraConfigured() || $this->TelegramToken($source) === '' || count($this->TelegramChats($source)) === 0) {
             return false;
         }
-        $count = max(1, $this->Cfg('Count'));
+        $source = $this->AlarmInstance($source);
+        $count = max(1, $count > 0 ? $count : $this->Cfg('Count'));
         $preset = $this->Base() !== '' ? max(0, $preset) : 0;
         $this->WriteAttributeString('Job', json_encode([
-            'left' => $count, 'total' => $count, 'caption' => $caption, 'preset' => $preset, 'moved' => false, 'source' => $source
+            'left' => $count, 'total' => $count, 'caption' => $caption, 'preset' => $preset, 'moved' => false, 'source' => $source, 'interval' => $interval
         ]));
         // Erstes Bild gleich danach im Timer-Thread, damit Alarm, Push und Ansage nicht auf die Kamera warten.
         $this->SetTimerInterval('Snapshot', 100);
@@ -178,7 +193,8 @@ class Kamera extends IPSModule
         $number = (int) $job['total'] - $left + 1;
         $job['left'] = $left - 1;
         $this->WriteAttributeString('Job', json_encode($job));
-        $this->SetTimerInterval('Snapshot', $job['left'] > 0 ? max(1, $this->Cfg('Interval')) * 1000 : 0);
+        $interval = (int) ($job['interval'] ?? 0) > 0 ? (int) $job['interval'] : $this->Cfg('Interval');
+        $this->SetTimerInterval('Snapshot', $job['left'] > 0 ? max(1, $interval) * 1000 : 0);
 
         $image = $this->FetchSnapshot();
         $caption = $job['caption'] . ((int) $job['total'] > 1 ? ' (' . $number . '/' . $job['total'] . ')' : '');
@@ -389,6 +405,9 @@ class Kamera extends IPSModule
         return [
             'OnAlarm'  => ['bool', 'Einstellung: Bilder bei Alarm', '~Switch'],
             'OnDoor'   => ['bool', 'Einstellung: Bilder bei Haustür (Abwesend/Urlaub)', '~Switch'],
+            'OnBell'   => ['bool', 'Einstellung: Bilder beim Klingeln', '~Switch'],
+            'BellCount' => ['int', 'Einstellung: Bilder beim Klingeln, Anzahl', $this->SettingSlider(1, 10, 1, ' Bilder')],
+            'BellInterval' => ['int', 'Einstellung: Bilder beim Klingeln, Abstand', $this->SettingSlider(1, 30, 1, ' s', 'clock')],
             'Count'    => ['int', 'Einstellung: Bilder pro Ereignis', $this->SettingSlider(1, 5, 1, ' Bilder')],
             'Interval' => ['int', 'Einstellung: Abstand der Bilder', $this->SettingSlider(1, 30, 1, ' s', 'clock')]
         ];

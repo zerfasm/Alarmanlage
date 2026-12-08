@@ -1,0 +1,69 @@
+{
+    "elements": [
+        {
+            "type": "Label",
+            "caption": "Erkennt das Klingeln über den Anrufmonitor der FRITZ!Box, an der die Türsprechanlage eingerichtet ist (auch eine zweite FRITZ!Box als IP-Client). Den Anrufmonitor schaltest du an einem Telefon dieser Box mit #96*5* ein."
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "Host",
+            "caption": "IP-Adresse dieser FRITZ!Box, z. B. 192.168.178.2 (stellt den Client Socket auf Port 1012 ein)"
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "Number",
+            "caption": "Ausgehende Rufnummer der Türsprechanlage, z. B. 0301234567"
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "Extension",
+            "caption": "Nebenstelle der Türsprechanlage (optional, leer = egal)"
+        },
+        {
+            "type": "CheckBox",
+            "name": "MatchCall",
+            "caption": "Erkennen, wenn die Türsprechanlage über diese Rufnummer anruft (CALL)"
+        },
+        {
+            "type": "CheckBox",
+            "name": "MatchRing",
+            "caption": "Erkennen, wenn diese Rufnummer hier anruft (RING)"
+        },
+        {
+            "type": "NumberSpinner",
+            "name": "Lockout",
+            "caption": "Sperrzeit nach dem Klingeln",
+            "suffix": "Sekunden",
+            "minimum": 0,
+            "maximum": 300
+        },
+        {
+            "type": "SelectInstance",
+            "name": "CameraInstance",
+            "caption": "Kamera-Instanz (schickt das Bild)"
+        },
+        {
+            "type": "Label",
+            "caption": "Tipp: Unter \"Letzter Eintrag Anrufmonitor\" siehst du nach dem Klingeln, welche Rufnummer die Box gemeldet hat."
+        }
+    ],
+    "actions": [
+        {
+            "type": "Button",
+            "caption": "Klingeln testen",
+            "onClick": "AKLG_Ring($id);"
+        }
+    ],
+    "status": [
+        {
+            "code": 102,
+            "icon": "active",
+            "caption": "Klingel eingerichtet"
+        },
+        {
+            "code": 104,
+            "icon": "inactive",
+            "caption": "Bitte die ausgehende Rufnummer der Türsprechanlage eintragen"
+        }
+    ]
+}

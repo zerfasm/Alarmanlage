@@ -48,3 +48,4 @@ function ACAM_Event($id, $kind, $caption, $preset, $source) { return \Sim\Kernel
 function ACAM_Capture($id, $caption, $preset) { return \Sim\Kernel::$modules[$id]->Capture($caption, $preset); }
 function ACAM_Test($id, $preset) { return \Sim\Kernel::$modules[$id]->Test($preset); }
 function ALARM_LogEvent($id, $text, $category) { return \Sim\Kernel::$modules[$id]->LogEvent($text, $category); }
+function ACAM_Doorbell($id) { return \Sim\Kernel::$modules[$id]->Doorbell(); }

@@ -39,6 +39,14 @@ Updates spielst du später ein, indem du die Dateien auf GitHub ersetzt und im M
 - **Telegram:** leer lassen, dann gelten Bot-Token und Chat-IDs der Alarmzentrale.
 - Unten Preset eintragen und **Bild per Telegram senden** drücken: Die Kamera fährt hin und schickt ein Bild.
 - In der App kannst du mit **Kamera aktiv** alles ein- und ausschalten.
+- **Klingel:** „Bilder beim Klingeln“ an, Preset für die Haustür (z. B. 3), Anzahl Bilder und Abstand einstellen.
+
+### Klingel (optional, ab v1.5)
+- An der **zweiten FRITZ!Box** (der mit der Türsprechanlage) den Anrufmonitor einschalten: an einem Telefon, das an dieser Box angemeldet ist, `#96*5*` wählen. Ausschalten geht mit `#96*4*`.
+- Instanz **Klingel** anlegen. Symcon legt dazu einen Client Socket an.
+- **IP-Adresse** der zweiten FRITZ!Box eintragen (z. B. `192.168.178.2`). Das Modul stellt den Client Socket auf Port 1012 ein.
+- **Ausgehende Rufnummer** der Türsprechanlage eintragen. Welche Nummer die Box meldet, siehst du nach einmal Klingeln in der Variable „Letzter Eintrag Anrufmonitor“ (4. Feld nach `CALL`). Optional die Nebenstelle (3. Feld).
+- **Kamera-Instanz** auswählen, dann **Klingeln testen** drücken.
 
 ### Anwesenheit
 - **FRITZ!Box Hosts-Instanz** auswählen.
@@ -133,6 +141,9 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 20 | Abwesend scharf, Haustür öffnen | Kamera fährt auf Haustür, 3 Bilder in Telegram |
 | 21 | Unscharf, Deckel eines Kontakts abnehmen (Sabotage) | Alarm, Anruf, Kamerabilder |
 | 22 | Batterie eines Kontakts entnehmen, dann Nacht wählen | Push „Scharf trotz Störung“ |
+| 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
+
+**Update auf Version 1.5:** Dateien auf GitHub ersetzen, im Module Control aktualisieren. Deine Einstellungen bleiben erhalten. Neu: Instanz „Klingel“ anlegen (siehe oben) und in der Kamera die Klingel-Einstellungen prüfen.
 
 **Update auf Version 1.4:** Dateien auf GitHub ersetzen, im Module Control aktualisieren. Deine Einstellungen bleiben erhalten, die neuen Einstellungen werden mit ihren Startwerten angelegt. Neu einzurichten ist nur die Kamera: eigene Instanz „Kamera“ anlegen, in der Alarmzentrale unter Verknüpfungen auswählen und die Presets je Melder eintragen. **Achtung:** Sabotage löst jetzt auch unscharf Alarm aus, also auch deinen Anruf. Wenn du beim Batteriewechsel einen Deckel öffnest, vorher „Einstellung: Sabotage löst auch unscharf Alarm aus“ ausschalten.
 

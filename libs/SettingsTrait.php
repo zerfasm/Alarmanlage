@@ -166,6 +166,6 @@ trait SettingsTrait
 
     private function SecondsToTimestamp(int $seconds): int
     {
-        return mktime(intdiv($seconds, 3600), intdiv($seconds % 3600, 60), 0);
+        return mktime(intdiv($seconds, 3600), intdiv($seconds % 3600, 60), 0, (int) date('n'), (int) date('j'), (int) date('Y'));
     }
 }
