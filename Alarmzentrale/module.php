@@ -262,7 +262,10 @@ class Alarmzentrale extends IPSModule
         $this->RegisterVar('bool', 'Gastmodus', 'Gastmodus (keine Automatik)', '~Switch', 100, true);
         $this->RegisterVar('int', 'TrotzdemScharf', 'Trotzdem scharf schalten', 'ALARM.TrotzdemScharf', 110, true);
         $this->RegisterVar('int', 'Quittieren', 'Quittieren', 'ALARM.Quittieren', 120, true);
-        $this->RegisterVar('bool', 'Entschaerfen', 'Alarmanlage entschärfen', 'ALARM.Entschaerfen', 115, true);
+        // v1.8.4 hatte einen zusätzlichen Knopf "Alarmanlage entschärfen": doppelt zu Quittieren, wieder entfernt.
+        if (@IPS_GetObjectIDByIdent('Entschaerfen', $this->InstanceID) !== false) {
+            $this->UnregisterVariable('Entschaerfen');
+        }
         $this->RegisterVar('string', 'LetztesEreignis', 'Letztes Ereignis', '', 190);
         $this->RegisterVar('string', 'Protokoll', 'Protokoll', '~HTMLBox', 200);
         $this->RegisterVar('int', 'ProtokollLeeren', 'Protokoll leeren', 'ALARM.ProtokollLeeren', 210, true);
@@ -346,11 +349,7 @@ class Alarmzentrale extends IPSModule
             case 'Quittieren':
                 $this->Acknowledge();
                 break;
-            case 'Entschaerfen':
-                // Ein Tipp genügt: Schalter springt danach wieder zurück.
-                $this->Acknowledge();
-                $this->SetVar('Entschaerfen', false);
-                break;
+
             case 'T_ExitDone':
                 $this->OnExitDone();
                 break;
@@ -1727,12 +1726,9 @@ class Alarmzentrale extends IPSModule
             [6, 'ALARM', 'Alert', 0xFF2E7E]
         ]);
         $this->IntegerProfile('ALARM.Quittieren', '', [[1, 'Quittieren / Unscharf', 'Ok', 0x0B7A55]]);
-        if (!IPS_VariableProfileExists('ALARM.Entschaerfen')) {
-            IPS_CreateVariableProfile('ALARM.Entschaerfen', VARIABLETYPE_BOOLEAN);
+        if (IPS_VariableProfileExists('ALARM.Entschaerfen')) {
+            @IPS_DeleteVariableProfile('ALARM.Entschaerfen');
         }
-        IPS_SetVariableProfileIcon('ALARM.Entschaerfen', 'LockOpen');
-        IPS_SetVariableProfileAssociation('ALARM.Entschaerfen', false, 'Entschärfen', 'LockOpen', 0x0B7A55);
-        IPS_SetVariableProfileAssociation('ALARM.Entschaerfen', true, 'Entschärfen …', 'LockOpen', 0x0B7A55);
         $this->IntegerProfile('ALARM.TrotzdemScharf', '', [[1, 'Trotzdem scharf schalten', 'Lock', 0xFF2E7E]]);
         $this->IntegerProfile('ALARM.ProtokollLeeren', '', [[1, 'Protokoll leeren', 'Close', -1]]);
         foreach (['ALARM.Minuten' => ' min', 'ALARM.Prozent' => ' %', 'ALARM.Anzahl' => ''] as $name => $suffix) {
@@ -1781,7 +1777,7 @@ class Alarmzentrale extends IPSModule
         ];
     }
 
-    /** Modus, Gastmodus, Trotzdem scharf, Entschärfen und Quittieren bleiben direkt an der Alarmzentrale. */
+    /** Modus, Gastmodus, Trotzdem scharf und Quittieren bleiben direkt an der Alarmzentrale. */
     protected function FolderAssignments(): array
     {
         return [

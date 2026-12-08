@@ -409,6 +409,7 @@ function IPS_VariableProfileExists($name) { return isset(Kernel::$profiles[$name
 function IPS_CreateVariableProfile($name, $type) { Kernel::$profiles[$name] = ['MaxValue' => 0, 'type' => $type]; }
 function IPS_SetVariableProfileAssociation($name, $value, $text, $icon, $color) { Kernel::$profiles[$name]['Associations'][] = ['Value' => $value, 'Name' => $text]; }
 function IPS_SetVariableProfileIcon($name, $icon) {}
+function IPS_DeleteVariableProfile($name) { unset(Kernel::$profiles[$name]); return true; }
 function IPS_SetVariableProfileText($name, $prefix, $suffix) {}
 function IPS_SetVariableProfileValues($name, $min, $max, $step) { Kernel::$profiles[$name]['MaxValue'] = $max; }
 function IPS_GetVariableProfile($name) { return Kernel::$profiles[$name]; }

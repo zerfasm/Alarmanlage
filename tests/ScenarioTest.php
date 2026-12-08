@@ -1346,7 +1346,7 @@ $before = [];
 foreach ($direct() as $id) {
     $before[Kernel::$objects[$id]['ident']] = $id;
 }
-check(count($before) === 77 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 77 Variablen direkt unter der Alarmzentrale');
+check(count($before) === 76 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 76 Variablen direkt unter der Alarmzentrale');
 Kernel::$objects[$before['CfgNightStart']]['name'] = 'Einstellung: Nacht ab';
 Kernel::$objects[$before['CfgExitDelay']]['name'] = 'Meine Ausgangszeit';
 Kernel::$objects[$before['CfgUsePushover']]['customAction'] = 77777;
@@ -1357,10 +1357,10 @@ $after = [];
 foreach (array_keys($before) as $ident) {
     $after[$ident] = $w->alarm->_vid($ident);
 }
-check($after === $before, 'alle 77 Variablen haben dieselbe ID wie vorher');
+check($after === $before, 'alle 76 Variablen haben dieselbe ID wie vorher');
 $names = array_map(fn ($id) => Kernel::$objects[$id]['name'], $direct());
 sort($names);
-check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Alarmanlage entschärfen', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 5 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
+check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 4 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
 $folderOf = fn (string $ident) => IPS_GetName(IPS_GetParent($after[$ident]));
 check($folderOf('Zustand') === 'Status' && $folderOf('Alarmanruf') === 'Ausgänge' && $folderOf('ProtokollLeeren') === 'Protokoll' && $folderOf('CfgLogSize') === 'Protokoll', 'Status, Ausgänge, Protokoll richtig einsortiert');
 check($folderOf('CfgNightStart') === 'Nacht' && $folderOf('CfgCallNumbers') === 'Alarmanruf' && $folderOf('CfgTextAlarm') === 'Ansagetexte' && $folderOf('CfgMonitorSabotage') === 'Überwachung & Licht', 'Einstellungen in Unterordnern');
@@ -1414,7 +1414,7 @@ check($w->a('CfgAlarmDuration') === 300, 'ausgeblendet trotzdem änderbar');
 $restart->_setProperty('UseFolders', false);
 $restart->ApplyChanges();
 $back = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $direct());
-check(count($back) === 77 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
+check(count($back) === 76 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
 check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777 && $restart->_vid('CfgExitDelay') === $before['CfgExitDelay'], 'IDs gleich, eigene Aktion bleibt');
 visuAction($after['CfgExitDelay'], 40);
 check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
@@ -1540,7 +1540,7 @@ $w->alarm->RequestAction('T_Blink', 0);
 check($w->v($w->hint) === false, 'verirrtes Blinken außerhalb der Eingangsverzögerung: Licht aus');
 
 
-scenario('57. Ein Tipp auf „Alarmanlage entschärfen“, Hinweislicht für Homematic (v1.8.4)');
+scenario('57. Quittieren mit einem Tipp, Hinweislicht für Homematic (v1.8.5)');
 $w = new World('2026-12-08 18:00:00', [], []);
 $w->alarm->RequestAction('Modus', 3);
 Kernel::advance(61);
@@ -1549,10 +1549,9 @@ $w->open('Haustür');
 Kernel::advance(10);
 $switches = count(array_filter(Kernel::$actions, fn ($a) => $a[0] === $w->hint));
 check($switches >= 3 && $switches <= 5, 'Blinktakt 3 s: in 10 s nur ' . $switches . ' Schaltbefehle (vorher 10)');
-visuAction($w->alarm->_vid('Entschaerfen'), true);
+visuAction($w->alarm->_vid('Quittieren'), 1);
 Kernel::flush();
 check($w->state() === 'Unscharf' && $w->v($w->hint) === false, 'ein Tipp: sofort unscharf, Hinweislicht aus');
-check($w->a('Entschaerfen') === false, 'Knopf springt zurück');
 Kernel::advance(300);
 check($w->a('Alarm') === false && !$w->notified('ALARM: '), 'kein Alarm, kein Anruf');
 $w = new World('2026-12-08 18:00:00', [], []);
