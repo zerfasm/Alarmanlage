@@ -50,3 +50,4 @@ function ACAM_Test($id, $preset) { return \Sim\Kernel::$modules[$id]->Test($pres
 function ALARM_LogEvent($id, $text, $category) { return \Sim\Kernel::$modules[$id]->LogEvent($text, $category); }
 function ACAM_Doorbell($id) { return \Sim\Kernel::$modules[$id]->Doorbell(); }
 function ACAM_DoorbellText($id, $t) { return \Sim\Kernel::$modules[$id]->DoorbellText($t); }
+function ACAM_CleanupArchive($id, $f) { return \Sim\Kernel::$modules[$id]->CleanupArchive($f); }

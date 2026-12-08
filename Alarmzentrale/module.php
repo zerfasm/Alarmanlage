@@ -563,6 +563,10 @@ class Alarmzentrale extends IPSModule
     private function OnSensor(array $s, bool $open): void
     {
         $this->UpdateOpenSensors();
+        if ($open && $s['delayed']) {
+            // Haustür: Kamera legt (wenn eingeschaltet) immer Bilder im Ordner ab, unabhängig vom Modus.
+            $this->Camera('archive', $s['name'] . ' geöffnet', $s['preset']);
+        }
         $excluded = json_decode($this->ReadAttributeString('Excluded'), true) ?: [];
         if (in_array($s['vid'], $excluded, true)) {
             if (!$open) {

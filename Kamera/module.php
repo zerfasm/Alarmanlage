@@ -24,6 +24,8 @@ class Kamera extends IPSModule
 
         $this->RegisterAttributeString('SettingsSeed', '{}');
         $this->RegisterAttributeString('Job', '{}');
+        $this->RegisterAttributeString('ArchiveJob', '{}');
+        $this->RegisterAttributeString('LastCleanup', '');
         $this->RegisterAttributeBoolean('Initialized', false);
 
         // Kamera
@@ -47,14 +49,24 @@ class Kamera extends IPSModule
         $this->RegisterPropertyInteger('BellPreset', 0);
         $this->RegisterPropertyInteger('BellCount', 3);
         $this->RegisterPropertyInteger('BellInterval', 3);
+
+        // Bilder im Ordner ablegen (bei jedem Öffnen der Haustür)
+        $this->RegisterPropertyBoolean('ArchiveEnabled', false);
+        $this->RegisterPropertyString('ArchiveDir', 'D:\\Pictures\\Cams\\Eingang_EG\\');
+        $this->RegisterPropertyString('ArchiveFolderFormat', 'Y-m-d');
+        $this->RegisterPropertyInteger('ArchiveCount', 3);
+        $this->RegisterPropertyInteger('ArchiveInterval', 2);
+        $this->RegisterPropertyInteger('ArchiveKeepDays', 0);
         $this->RegisterPropertyInteger('Count', 3);
         $this->RegisterPropertyInteger('Interval', 5);
 
         $this->RegisterVariableBoolean('Aktiv', 'Kamera aktiv', '~Switch', 10);
         $this->EnableAction('Aktiv');
         $this->RegisterVariableString('Status', 'Status', '', 20);
+        $this->RegisterVariableString('LetztesArchivbild', 'Letztes abgelegtes Bild', '', 30);
 
         $this->RegisterTimer('Snapshot', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Snapshot\', 0);');
+        $this->RegisterTimer('Archive', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Archive\', 0);');
     }
 
     public function ApplyChanges()
@@ -83,6 +95,9 @@ class Kamera extends IPSModule
             case 'Snapshot':
                 $this->OnSnapshot();
                 break;
+            case 'Archive':
+                $this->OnArchive();
+                break;
             default:
                 if (!$this->HandleSettingAction($Ident, $Value)) {
                     throw new Exception('Ungültiger Ident: ' . $Ident);
@@ -100,6 +115,9 @@ class Kamera extends IPSModule
     {
         if (!$this->GetValue('Aktiv')) {
             return false;
+        }
+        if ($Kind === 'archive') {
+            return $this->StartArchive($Caption, $Preset);
         }
         if (($Kind === 'alarm' && !$this->Cfg('OnAlarm')) || ($Kind === 'door' && !$this->Cfg('OnDoor'))) {
             return false;
@@ -220,6 +238,143 @@ class Kamera extends IPSModule
         if ($job['left'] === 0 && ($job['moved'] ?? false) && $this->ReadPropertyInteger('HomePreset') > 0) {
             $this->PtzGoto($this->ReadPropertyInteger('HomePreset'));
         }
+    }
+
+    // ---------------------------------------------------------------- Bilder im Ordner ablegen
+
+    /** Bilderserie für den Ordner (Haustür geöffnet). Läuft unabhängig von der Telegram-Serie. */
+    private function StartArchive(string $caption, int $preset): bool
+    {
+        if (!$this->Cfg('ArchiveEnabled') || !$this->CameraConfigured() || trim($this->Cfg('ArchiveDir')) === '') {
+            return false;
+        }
+        $count = max(1, $this->Cfg('ArchiveCount'));
+        $preset = $this->Base() !== '' ? max(0, $preset) : 0;
+        $this->WriteAttributeString('ArchiveJob', json_encode(['left' => $count, 'total' => $count, 'preset' => $preset, 'moved' => false, 'start' => time()]));
+        $this->SetTimerInterval('Archive', 100);
+        return true;
+    }
+
+    private function OnArchive(): void
+    {
+        $job = json_decode($this->ReadAttributeString('ArchiveJob'), true) ?: [];
+        $left = (int) ($job['left'] ?? 0);
+        if ($left <= 0) {
+            $this->SetTimerInterval('Archive', 0);
+            return;
+        }
+        $preset = (int) ($job['preset'] ?? 0);
+        if ($preset > 0 && !($job['moved'] ?? false)) {
+            $job['moved'] = true;
+            $this->WriteAttributeString('ArchiveJob', json_encode($job));
+            $this->PtzGoto($preset);
+            $this->SetTimerInterval('Archive', max(1, $this->ReadPropertyInteger('PtzWait')) * 1000);
+            return;
+        }
+        $number = (int) $job['total'] - $left + 1;
+        $job['left'] = $left - 1;
+        $this->WriteAttributeString('ArchiveJob', json_encode($job));
+        $this->SetTimerInterval('Archive', $job['left'] > 0 ? max(1, $this->Cfg('ArchiveInterval')) * 1000 : 0);
+
+        $image = $this->FetchSnapshot();
+        if ($image !== '') {
+            $this->SaveImage($image, (int) $job['start'], $number);
+        }
+        if ($job['left'] === 0) {
+            if (($job['moved'] ?? false) && $this->ReadPropertyInteger('HomePreset') > 0) {
+                $this->PtzGoto($this->ReadPropertyInteger('HomePreset'));
+            }
+            $this->CleanupArchive(false);
+        }
+    }
+
+    /** Legt das Bild ab: <Ordner>\<Datum im Ordnerformat>\Haustuer_<HH-MM-SS>_<Nr>.jpg */
+    private function SaveImage(string $image, int $start, int $number): bool
+    {
+        $folder = $this->DayFolder(time());
+        if ($folder === '' || (!is_dir($folder) && !@mkdir($folder, 0777, true))) {
+            $this->LogMessage('Bildordner nicht anlegbar: ' . $folder, KL_WARNING);
+            $this->SetValue('Status', 'Ordner nicht anlegbar, ' . date('d.m. H:i'));
+            return false;
+        }
+        $ext = strncmp($image, "\x89PNG", 4) === 0 ? 'png' : 'jpg';
+        $file = $folder . DIRECTORY_SEPARATOR . 'Haustuer_' . date('H-i-s', $start) . '_' . $number . '.' . $ext;
+        if (@file_put_contents($file, $image) === false) {
+            $this->LogMessage('Bild nicht speicherbar: ' . $file, KL_WARNING);
+            return false;
+        }
+        $this->SetValue('LetztesArchivbild', $file);
+        return true;
+    }
+
+    private function BaseDir(): string
+    {
+        return rtrim(trim($this->Cfg('ArchiveDir')), '\\/');
+    }
+
+    private function DayFolder(int $time): string
+    {
+        $base = $this->BaseDir();
+        $format = trim($this->Cfg('ArchiveFolderFormat'));
+        if ($base === '') {
+            return '';
+        }
+        $name = str_replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], '-', date($format !== '' ? $format : 'Y-m-d', $time));
+        return $base . DIRECTORY_SEPARATOR . $name;
+    }
+
+    /**
+     * Löscht Tagesordner, die älter als "Bilder behalten" sind (0 = nie). Gelöscht werden nur Ordner,
+     * deren Name genau zum Ordnerformat passt, und darin nur jpg/png. Läuft höchstens einmal am Tag.
+     */
+    public function CleanupArchive(bool $Force): int
+    {
+        $days = $this->Cfg('ArchiveKeepDays');
+        $base = $this->BaseDir();
+        if ($days <= 0 || $base === '' || !is_dir($base)) {
+            return 0;
+        }
+        if (!$Force && $this->ReadAttributeString('LastCleanup') === date('Y-m-d')) {
+            return 0;
+        }
+        $this->WriteAttributeString('LastCleanup', date('Y-m-d'));
+        $format = trim($this->Cfg('ArchiveFolderFormat')) ?: 'Y-m-d';
+        $limit = strtotime('today') - $days * 86400;
+        $deleted = 0;
+        foreach (scandir($base) ?: [] as $entry) {
+            $path = $base . DIRECTORY_SEPARATOR . $entry;
+            if ($entry === '.' || $entry === '..' || !is_dir($path)) {
+                continue;
+            }
+            $day = $this->FolderDate($entry, $format);
+            if ($day === null || $day >= $limit) {
+                continue;
+            }
+            foreach (scandir($path) ?: [] as $file) {
+                if (preg_match('/\.(jpe?g|png)$/i', $file)) {
+                    @unlink($path . DIRECTORY_SEPARATOR . $file);
+                }
+            }
+            if (@rmdir($path)) {
+                $deleted++;
+            }
+        }
+        if ($deleted > 0) {
+            $this->SendDebug('Aufräumen', $deleted . ' Tagesordner gelöscht', 0);
+        }
+        return $deleted;
+    }
+
+    /** Datum eines Tagesordners (Mitternacht) oder null, wenn der Name nicht zum Format passt. */
+    private function FolderDate(string $name, string $format): ?int
+    {
+        $parsed = \DateTime::createFromFormat('!' . $format, $name);
+        if ($parsed === false) {
+            return null;
+        }
+        $day = strtotime(date('Y-m-d', $parsed->getTimestamp()) . ' 00:00:00');
+        $check = str_replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], '-', date($format, $day));
+        return $check === $name ? $day : null;
     }
 
     /** Eintrag im Protokoll der Alarmzentrale. */
@@ -414,6 +569,12 @@ class Kamera extends IPSModule
             'OnBell'   => ['bool', 'Einstellung: Bilder beim Klingeln', '~Switch'],
             'BellCount' => ['int', 'Einstellung: Bilder beim Klingeln, Anzahl', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
             'BellInterval' => ['int', 'Einstellung: Bilder beim Klingeln, Abstand', $this->SettingSlider(1, 30, 1, ' s', 'clock')],
+            'ArchiveEnabled' => ['bool', 'Einstellung: Haustür-Bilder im Ordner ablegen', '~Switch'],
+            'ArchiveDir'     => ['string', 'Einstellung: Bildordner', ''],
+            'ArchiveFolderFormat' => ['string', 'Einstellung: Format Tagesordner', ''],
+            'ArchiveCount'   => ['int', 'Einstellung: Ordner-Bilder pro Öffnen', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
+            'ArchiveInterval' => ['int', 'Einstellung: Ordner-Bilder Abstand', $this->SettingSlider(1, 60, 1, ' s', 'clock'), ['noMax' => true]],
+            'ArchiveKeepDays' => ['int', 'Einstellung: Bilder behalten (0 = immer)', $this->SettingSlider(0, 365, 1, ' Tage'), ['noMax' => true]],
             'Count'    => ['int', 'Einstellung: Bilder pro Ereignis', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
             'Interval' => ['int', 'Einstellung: Abstand der Bilder', $this->SettingSlider(1, 30, 1, ' s', 'clock')]
         ];

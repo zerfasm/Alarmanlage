@@ -117,6 +117,52 @@
         },
         {
             "type": "ExpansionPanel",
+            "caption": "Bilder im Ordner ablegen (Haustür)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Bei jedem Öffnen der Haustür (egal ob scharf oder unscharf) werden Bilder im Ordner abgelegt, je Tag ein Unterordner. Die Haustür ist der Melder mit Haken \"Verzögert\" in der Alarmzentrale."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "ArchiveEnabled",
+                    "caption": "Haustür-Bilder im Ordner ablegen"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "ArchiveDir",
+                    "caption": "Ordner (auf dem Symcon-Rechner), z. B. D:\\Pictures\\Cams\\Eingang_EG\\",
+                    "width": "600px"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "ArchiveFolderFormat",
+                    "caption": "Format Tagesordner (Y = Jahr, m = Monat, d = Tag), z. B. Y-m-d = 2026-12-08, d.m.Y = 08.12.2026"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "ArchiveCount",
+                    "caption": "Bilder pro Öffnen",
+                    "minimum": 1
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "ArchiveInterval",
+                    "caption": "Abstand zwischen den Bildern",
+                    "suffix": "Sekunden",
+                    "minimum": 1
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "ArchiveKeepDays",
+                    "caption": "Tagesordner behalten (0 = nie löschen)",
+                    "suffix": "Tage",
+                    "minimum": 0
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "caption": "Telegram",
             "items": [
                 {
@@ -154,6 +200,11 @@
                     "onClick": "echo ACAM_Test($id, $TestPreset);"
                 }
             ]
+        },
+        {
+            "type": "Button",
+            "caption": "Alte Tagesordner jetzt aufräumen",
+            "onClick": "echo ACAM_CleanupArchive($id, true) . ' Tagesordner gelöscht.';"
         }
     ],
     "status": [

@@ -3,7 +3,7 @@
 ## 1. Auf GitHub hochladen
 
 1. Auf GitHub ein neues Repository anlegen, z. B. `Alarmanlage`.
-2. Den **Inhalt** dieses Ordners hochladen, nicht den Ordner selbst. Im Hauptverzeichnis des Repositorys muss `library.json` liegen, daneben die Ordner `Alarmzentrale`, `Anwesenheit`, `Anwesenheitssimulation`, `libs` und `tests`.
+2. Den **Inhalt** dieses Ordners hochladen, nicht den Ordner selbst. Im Hauptverzeichnis des Repositorys muss `library.json` liegen, daneben die Ordner `Alarmzentrale`, `Anwesenheit`, `Anwesenheitssimulation`, `Kamera`, `Klingel`, `libs` und `tests`. Beim Update immer alle Ordner hochladen (auch `Kamera` und `Klingel`), sonst fehlen deren Änderungen.
    - Im Browser: Repository öffnen, „Add file“, dann „Upload files“, alle Dateien und Ordner aus dem ZIP hineinziehen und „Commit changes“.
 3. Trag die Repository-Adresse optional in `library.json` unter `"url"` ein.
 
@@ -39,6 +39,7 @@ Updates spielst du später ein, indem du die Dateien auf GitHub ersetzt und im M
 - **Telegram:** leer lassen, dann gelten Bot-Token und Chat-IDs der Alarmzentrale.
 - Unten Preset eintragen und **Bild per Telegram senden** drücken: Die Kamera fährt hin und schickt ein Bild.
 - In der App kannst du mit **Kamera aktiv** alles ein- und ausschalten.
+- **Bilder im Ordner ablegen (optional):** Haken „Haustür-Bilder im Ordner ablegen“, Ordner z. B. `D:\Pictures\Cams\Eingang_EG\` (Pfad auf dem Rechner, auf dem Symcon läuft; der Dienst braucht dort Schreibrechte), Format Tagesordner z. B. `Y-m-d`, Anzahl Bilder, Abstand und wie viele Tage die Ordner behalten werden (0 = nie löschen). Testen: Haustür öffnen, danach zeigt „Letztes abgelegtes Bild“ den Dateinamen.
 - **Klingel:** „Bilder beim Klingeln“ an, Preset für die Haustür (z. B. 3), Anzahl Bilder und Abstand einstellen.
 
 ### Klingel (optional)
@@ -200,6 +201,9 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 21 | Unscharf, Deckel eines Kontakts abnehmen (Sabotage) | Alarm, Anruf, Kamerabilder |
 | 22 | Batterie eines Kontakts entnehmen, dann Nacht wählen | Push „Scharf trotz Störung“ |
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
+| 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
+
+**Update auf Version 1.5.4:** Kamera kann bei jedem Öffnen der Haustür Bilder in einem Ordner ablegen, je Tag ein Unterordner, mit automatischem Aufräumen. Standardmäßig aus, in der Kamera-Instanz unter „Bilder im Ordner ablegen“ einschalten.
 
 **Update auf Version 1.5.3:** Kamera: Anzahl der Bilder (Alarm/Haustür und Klingeln) ohne Obergrenze. Im Formular und per Skript beliebig, der Regler in der App geht bis 100. Hinweis: Telegram lässt etwa ein Bild pro Sekunde und Chat zu, bei kleinem Abstand und vielen Bildern kann Telegram bremsen.
 
