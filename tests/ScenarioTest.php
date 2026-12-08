@@ -1565,5 +1565,14 @@ check($w->v($w->hint) === true && count(array_filter(Kernel::$actions, fn ($a) =
 $w->alarm->RequestAction('CfgHintLightEnabled', false);
 check($w->v($w->hint) === false, 'Schalter Hinweislicht aus: Licht sofort aus');
 
+
+scenario('58. Zweite Alarmzentrale wird als Störung gemeldet (v1.8.6)');
+$w = new World('2026-12-08 18:00:00');
+check($w->a('Stoerung') === false, 'eine Alarmzentrale: keine Störung');
+$second = Kernel::createInstance(0, 'Alarmzentrale Kopie', '{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
+$w->alarm->RequestAction('T_Watchdog', 0);
+check($w->a('Stoerung') === true && str_contains($w->a('StoerungText'), 'Mehrere Alarmzentralen'), 'zweite Instanz: Störung mit Hinweis');
+check(str_contains($w->a('Protokoll'), 'Mehrere Alarmzentralen'), 'Hinweis im Protokoll');
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

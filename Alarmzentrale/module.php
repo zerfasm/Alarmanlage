@@ -1085,6 +1085,11 @@ class Alarmzentrale extends IPSModule
         if ($this->PresenceValue('Verbindung') === false) {
             $faults[] = 'FRITZ!Box nicht erreichbar';
         }
+        // Zwei Alarmzentralen reagieren beide auf dieselben Melder: Quittieren an der einen lässt die andere weiterlaufen.
+        $all = IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
+        if (count($all) > 1) {
+            $faults[] = 'Mehrere Alarmzentralen (IDs ' . implode(', ', $all) . '), bitte nur eine behalten und in Visus verlinken';
+        }
         foreach ($this->GetSensors() as $s) {
             foreach ($this->FindMaintenance($s['vid']) as $m) {
                 $value = GetValue($m['vid']);
