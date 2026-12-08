@@ -151,11 +151,45 @@ Jede Instanz legt zusätzlich Variablen „Einstellung: …“ an, z. B. Karenzz
 - Änderst du später den Wert im Formular und speicherst, wird der Formularwert übernommen.
 - Die Liste aller Variablen steht in der README unter „Einstellungen über Variablen“.
 
-## 6. Deine eigenen Skripte: Anruf und Rollläden
+## 6. Alarmanruf einrichten (ab v1.6)
+
+Die Alarmzentrale ruft selbst an. Du brauchst eine **VoIP-Instanz** (IP-Telefon an der FRITZ!Box) und eine **Text-to-Speech-Instanz**.
+
+1. **VoIP-Instanz:** Du hast schon eine für die Klingel (Taste 11). Die kannst du mitbenutzen. Sie muss an einer FRITZ!Box angemeldet sein, die nach draußen telefonieren darf (Internet-Rufnummer).
+   - Alternativ eine zweite VoIP-Instanz als eigenes IP-Telefon anlegen (FRITZ!Box › Telefonie › Telefoniegeräte › Neues Gerät › Telefon (mit und ohne Anrufbeantworter) › LAN/WLAN (IP-Telefon)). Benutzername und Kennwort in der Instanz eintragen.
+   - Im IP-Telefon der FRITZ!Box **„Ausgehende Anrufe“** auf die gewünschte Rufnummer stellen. Eingehende Anrufe für dieses Telefon kannst du abschalten.
+2. **Text-to-Speech-Instanz** anlegen (Objektbaum › Instanz hinzufügen › „Text to Speech“, Windows-Stimme Deutsch).
+3. **Verarbeitungsskript der VoIP-Instanz** (Standardaktion „Keine“) so erweitern. `11111` = Klingel-Instanz, `22222` = Alarmzentrale:
+
+```php
+<?php
+if ($_IPS['SENDER'] == 'VoIP') {
+    if ($_IPS['EVENT'] == 'Incoming') {
+        AKLG_Ring(11111);            // nur bei der Klingel-VoIP-Instanz
+    }
+    ALARM_VoIPEvent(22222, $_IPS['EVENT'], $_IPS['CONNECTION'], (string) ($_IPS['DATA'] ?? ''));
+}
+```
+
+   Ohne diese Zeile hört die Anlage die Taste 1 nicht, und der Anruf geht weiter bis zum Ende der Kette.
+4. **Alarmzentrale › Alarmanruf:** VoIP-Instanz, Text-to-Speech-Instanz und Zielnummern eintragen, z. B. `Mike 0171 1234567, Frau 0160 7654321`.
+5. **Ausgehende Rufnummer wählen (optional):** In der FRITZ!Box unter Telefonie › Eigene Rufnummern steht in der Spalte **„Vorwahl“** je Nummer ein Code, z. B. `*122#`. Diesen Code ins Feld „Ausgehende Rufnummer“ eintragen. Leer = die Nummer aus Schritt 1. Gilt die Liste der Box, an der das IP-Telefon angemeldet ist.
+6. **Testanruf** klicken. Dein Handy klingelt, du hörst „TEST“ und den Text. Taste 1 drücken, es wird aufgelegt. Im Protokoll steht „Alarmanruf bestätigt“.
+7. **Dein bisheriges Anruf-Ereignis** auf „Ausgang Alarmanruf“ deaktivieren, sonst wird doppelt angerufen.
+
+| Problem | Lösung |
+| --- | --- |
+| „Keine VoIP-Instanz ausgewählt“ | VoIP-Instanz im Formular wählen |
+| Es klingelt nicht | VoIP-Instanz Status prüfen (angemeldet?). Darf das IP-Telefon nach draußen telefonieren? Vorwahl-Code richtig? |
+| Falsche Nummer wird angezeigt | „Ausgehende Anrufe“ im IP-Telefon der FRITZ!Box oder Vorwahl-Code prüfen |
+| Taste 1 beendet nichts | Zeile `ALARM_VoIPEvent` im Verarbeitungsskript fehlt. Im Debug der VoIP-Instanz siehst du, ob die Taste ankommt |
+| Stille statt Ansage | Text-to-Speech-Instanz gewählt? Eigene WAV muss 8 kHz, 16 Bit, mono sein |
+
+## 7. Deine eigenen Skripte: Rollläden (und eigener Anruf)
 
 Leg je ein **ausgelöstes Ereignis** an.
 
-**Anruf:** Ereignis auf **Ausgang Alarmanruf**, Auslöser „bei Änderung“ auf `true`. Mit dem Schalter **„Einstellung: Alarmanruf“** (in der Visualisierung oder im Formular unter Automatik) schaltest du den Anruf ein und aus. Als Aktion dein Skript mit dem FRITZ!Box-Anruf. Den Grund liest du so:
+**Eigener Anruf (nur falls du nicht den eingebauten nimmst):** Ereignis auf **Ausgang Alarmanruf**, Auslöser „bei Änderung“ auf `true`. Mit dem Schalter **„Einstellung: Alarmanruf“** (in der Visualisierung oder im Formular unter Automatik) schaltest du den Anruf ein und aus. Als Aktion dein Skript mit dem FRITZ!Box-Anruf. Den Grund liest du so:
 
 ```php
 $grund = GetValue(IPS_GetObjectIDByIdent('Ausloesegrund', 12345)); // 12345 = ID der Alarmzentrale
@@ -163,7 +197,7 @@ $grund = GetValue(IPS_GetObjectIDByIdent('Ausloesegrund', 12345)); // 12345 = ID
 
 **Rollläden:** Ereignis auf **Ausgang Abwesend**. Bei `true` fahren die Rollläden runter, bei `false` optional wieder hoch.
 
-## 7. In die App bringen
+## 8. In die App bringen
 
 Leg die Instanz **Alarmzentrale** in deiner Kachel-Visualisierung an. Wichtig sind diese Variablen:
 
@@ -175,7 +209,7 @@ Leg die Instanz **Alarmzentrale** in deiner Kachel-Visualisierung an. Wichtig si
 
 Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kannst du unter „Beim Antippen öffnen“ wählen.
 
-## 8. Probelauf (bitte einmal komplett durchspielen)
+## 9. Probelauf (bitte einmal komplett durchspielen)
 
 | # | Test | Erwartet |
 | --- | --- | --- |
@@ -204,6 +238,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
 | 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
 | 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
+
+**Update auf Version 1.6:** Der Alarmanruf ist eingebaut (Abschnitt 6). Er ist erst aktiv, wenn du VoIP-Instanz und Zielnummern einträgst. Neuer Schalter „Einstellung: Benachrichtigung bei Alarm“ (Standard an). Deine Einstellungen bleiben erhalten.
 
 **Update auf Version 1.5.5:** Klingel-Bilder können zusätzlich in einem eigenen Ordner abgelegt werden (Kamera-Instanz › „Bilder im Ordner ablegen“ › Klingel). Standardmäßig aus.
 

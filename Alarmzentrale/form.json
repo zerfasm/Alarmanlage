@@ -393,6 +393,11 @@
             "items": [
                 {
                     "type": "CheckBox",
+                    "name": "AlarmNotify",
+                    "caption": "Benachrichtigung bei Alarm (Push/Telegram/Pushover; auch als Schalter in der Visualisierung)"
+                },
+                {
+                    "type": "CheckBox",
                     "name": "NotifyInfo",
                     "caption": "Auch Hinweise senden (nicht nur Alarm)"
                 },
@@ -455,6 +460,79 @@
                     "type": "PasswordTextBox",
                     "name": "PushoverUser",
                     "caption": "User-Key"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Alarmanruf",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Bei Alarm ruft Symcon über eine VoIP-Instanz (IP-Telefon an der FRITZ!Box) die Zielnummern nacheinander an und spielt eine Ansage. Mit der Bestätigungstaste endet die Kette. Ein/aus über den Schalter \"Alarmanruf aktiv\" unter Automatik."
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "CallVoIP",
+                    "caption": "VoIP-Instanz (IP-Telefon an der FRITZ!Box)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CallPrefix",
+                    "caption": "Ausgehende Rufnummer: Vorwahl aus der FRITZ!Box, z. B. *122# (leer = Standardnummer des IP-Telefons)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CallNumbers",
+                    "caption": "Zielnummern in Reihenfolge, mit Komma getrennt, z. B. Mike 0171 1234567, Frau 0160 7654321",
+                    "width": "700px"
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "CallTTS",
+                    "caption": "Text-to-Speech-Instanz (für die Ansage)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CallText",
+                    "caption": "Ansagetext ({melder}, {zeit}, {taste})",
+                    "width": "700px"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CallWaveFile",
+                    "caption": "Oder eigene WAV-Datei (8 kHz, 16 Bit, mono; leer = Text-to-Speech)",
+                    "width": "500px"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CallAckKey",
+                    "caption": "Bestätigungstaste"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "CallRingSeconds",
+                    "caption": "Klingeln je Nummer",
+                    "suffix": " s",
+                    "minimum": 10,
+                    "maximum": 120
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "CallRepeat",
+                    "caption": "Ansage wiederholen",
+                    "minimum": 1
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "CallRounds",
+                    "caption": "Durchgänge über alle Nummern",
+                    "minimum": 1
+                },
+                {
+                    "type": "Button",
+                    "caption": "Testanruf (erste Zielnummer)",
+                    "onClick": "echo ALARM_TestCall($id);"
                 }
             ]
         },

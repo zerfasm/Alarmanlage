@@ -709,7 +709,7 @@ foreach (['Alarmzentrale' => $w->alarmId, 'Anwesenheit' => $w->presId, 'Simulati
     }
 }
 check($bad === [], 'alle Einstell-Variablen haben Aktion und bedienbare Darstellung' . ($bad ? ': ' . implode('; ', $bad) : ''));
-check($sliders === 30 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
+check($sliders === 33 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
 $w->alarm->RequestAction('CfgExitDelay', 5000);
 check($w->a('CfgExitDelay') === 600, 'zu großer Wert wird auf das Maximum begrenzt');
 $w->sim->RequestAction('CfgSunsetOffset', -30);
@@ -1177,6 +1177,82 @@ array_map('unlink', glob($base . '/*/*/*'));
 array_map('rmdir', glob($base . '/*/*'));
 array_map('rmdir', glob($base . '/*'));
 @rmdir($base);
+
+
+// ---------------------------------------------------------------- 46 Alarmanruf über VoIP
+scenario('46. Alarmanruf: Anrufkette, Bestätigung mit Taste 1');
+\VoipSim::reset();
+function callWorld(): World
+{
+    $w = new World('2026-12-07 22:59:30');
+    $props = ['CallVoIP' => Kernel::createInstance(0, 'VoIP', '{VOIP}'), 'CallTTS' => Kernel::createInstance(0, 'Text to Speech', '{TTS}')] + $GLOBALS['callProps'];
+    foreach ($props as $k => $v) {
+        $w->alarm->_setProperty($k, $v);
+    }
+    $w->alarm->ApplyChanges();
+    Kernel::flush();
+    return $w;
+}
+$callProps = ['CallPrefix' => '*122#', 'CallNumbers' => 'Mike 0171 1234567, Frau 0160/7654321', 'CallRingSeconds' => 20, 'CallRepeat' => 2, 'CallRounds' => 2];
+$w = callWorld();
+Kernel::advance(3 * 3600);
+$w->open('Wohnzimmer');
+check($w->state() === 'Alarm' && $w->notified('ALARM'), 'Alarm und Benachrichtigung');
+check(\VoipSim::$dialed === ['*122#01711234567'], 'wählt Mike mit Vorwahl *122# (ausgehende Rufnummer)');
+check(str_contains(\VoipSim::$tts[0][0] ?? '', 'Auslöser: Wohnzimmer') && str_contains(\VoipSim::$tts[0][0], 'Taste 1') && \VoipSim::$tts[0][2] === 6, 'Ansage per Text-to-Speech mit Auslöser und Taste: ' . (\VoipSim::$tts[0][0] ?? ''));
+Kernel::advance(21);
+check(count(\VoipSim::$dialed) === 2 && \VoipSim::$dialed[1] === '*122#01607654321', 'Mike geht nicht ran: nach 20 s Frau');
+check(\VoipSim::$conns[1]['Disconnected'] === true, 'erster Anruf aufgelegt');
+\VoipSim::$answer['01607654321'] = true;
+Kernel::advance(2);
+check(count(\VoipSim::$plays) === 1 && \VoipSim::$plays[0][0] === 2, 'Frau nimmt ab: Ansage läuft');
+$w->alarm->VoIPEvent('PlayFinish', 2, '');
+Kernel::advance(1);
+check(count(\VoipSim::$plays) === 2, 'Ansage wird wiederholt');
+$w->alarm->VoIPEvent('DTMF', 2, '5');
+check(\VoipSim::$conns[2]['Disconnected'] === false, 'falsche Taste: läuft weiter');
+$w->alarm->VoIPEvent('DTMF', 2, '1');
+Kernel::advance(30);
+check(\VoipSim::$conns[2]['Disconnected'] === true && count(\VoipSim::$dialed) === 2, 'Taste 1: aufgelegt, Kette beendet');
+check($w->notified('Frau hat den Alarm am Telefon bestätigt'), 'Hinweis "bestätigt"');
+check($w->state() === 'Alarm', 'Alarm selbst läuft weiter (nur der Anruf ist bestätigt)');
+
+scenario('47. Alarmanruf: niemand erreichbar, Durchgänge, Unscharf beendet');
+\VoipSim::reset();
+$w = callWorld();
+Kernel::advance(3 * 3600);
+$w->open('Küche');
+Kernel::advance(4 * 21 + 2);
+check(\VoipSim::$dialed === ['*122#01711234567', '*122#01607654321', '*122#01711234567', '*122#01607654321'], '2 Durchgänge über beide Nummern');
+check(count(\VoipSim::$dialed) === 4 && $w->notified('niemand hat mit Taste 1 bestätigt'), 'danach Ende mit Hinweis');
+Kernel::advance(60);
+check(count(\VoipSim::$dialed) === 4, 'kein weiterer Anruf');
+\VoipSim::reset();
+$w = callWorld();
+Kernel::advance(3 * 3600);
+$w->open('Küche');
+Kernel::advance(5);
+$w->press();
+Kernel::advance(60);
+check($w->state() === 'Unscharf' && count(\VoipSim::$dialed) === 1 && \VoipSim::$conns[1]['Disconnected'], 'Unscharf: Anruf aufgelegt, keine weiteren');
+
+scenario('48. Schalter: Anruf aus / Benachrichtigung aus, Testanruf');
+\VoipSim::reset();
+$w = callWorld();
+$w->alarm->RequestAction('CfgAlarmCall', false);
+$w->alarm->RequestAction('CfgAlarmNotify', false);
+Kernel::$notifications = [];
+Kernel::advance(3 * 3600);
+$w->open('Küche');
+check($w->state() === 'Alarm' && count(\VoipSim::$dialed) === 0, 'Anruf aus: kein Anruf');
+check(!$w->notified('ALARM'), 'Benachrichtigung aus: keine Alarm-Nachricht');
+check($w->a('Alarm') === true && $w->a('Alarmanruf') === false, 'Ausgang Alarm true, Ausgang Alarmanruf false');
+$w->press();
+$w->alarm->RequestAction('CfgAlarmCall', true);
+$w->alarm->RequestAction('CfgCallNumbers', 'Sohn 0152 111222');
+$msg = $w->alarm->TestCall();
+check(\VoipSim::$dialed === ['*122#0152111222'] && str_contains($msg, 'Sohn'), 'Testanruf nutzt Zielnummer aus der Variable: ' . $msg);
+check(str_contains(\VoipSim::$tts[0][0], 'TEST'), 'Testansage');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

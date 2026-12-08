@@ -51,3 +51,36 @@ function ALARM_LogEvent($id, $text, $category) { return \Sim\Kernel::$modules[$i
 function ACAM_Doorbell($id) { return \Sim\Kernel::$modules[$id]->Doorbell(); }
 function ACAM_DoorbellText($id, $t) { return \Sim\Kernel::$modules[$id]->DoorbellText($t); }
 function ACAM_CleanupArchive($id, $f) { return \Sim\Kernel::$modules[$id]->CleanupArchive($f); }
+
+// ---- VoIP / Text-to-Speech (Alarmanruf)
+final class VoipSim
+{
+    public static array $answer = [];   // Nummer => true (nimmt ab) / false
+    public static array $dialed = [];
+    public static array $conns = [];
+    public static array $plays = [];
+    public static array $tts = [];
+    public static function reset(): void { self::$answer = self::$dialed = self::$conns = self::$plays = self::$tts = []; }
+}
+function VoIP_Connect($id, $number)
+{
+    VoipSim::$dialed[] = $number;
+    $conn = count(VoipSim::$conns) + 1;
+    VoipSim::$conns[$conn] = ['Number' => $number, 'Connected' => false, 'Disconnected' => false];
+    return $conn;
+}
+function VoIP_GetConnection($id, $conn)
+{
+    $c = VoipSim::$conns[$conn];
+    // nimmt beim ersten Nachsehen ab, wenn so geplant
+    if (!$c['Disconnected'] && (VoipSim::$answer[ltrim(preg_replace('/^\*12\d#/', '', $c['Number']))] ?? false)) {
+        VoipSim::$conns[$conn]['Connected'] = $c['Connected'] = true;
+    }
+    return $c;
+}
+function VoIP_PlayWave($id, $conn, $file) { VoipSim::$plays[] = [$conn, $file]; return true; }
+function VoIP_Disconnect($id, $conn) { VoipSim::$conns[$conn]['Disconnected'] = true; return true; }
+function TTS_GenerateFile($id, $text, $file, $format) { VoipSim::$tts[] = [$text, $file, $format]; return true; }
+function IPS_GetKernelDir() { return sys_get_temp_dir() . DIRECTORY_SEPARATOR; }
+function ALARM_TestCall($id) { return \Sim\Kernel::$modules[$id]->TestCall(); }
+function ALARM_VoIPEvent($id, $e, $c, $d) { return \Sim\Kernel::$modules[$id]->VoIPEvent($e, $c, $d); }

@@ -10,7 +10,7 @@ Bibliothek für IP-Symcon 9 mit fünf Modulen:
 | **Kamera** (ab v1.4, optional) | `ACAM` | Kamerabilder per Telegram bei Alarm und Haustür, Hikvision-PTZ fährt vorher das Preset des Melders an, mit eigenem Ein/Aus-Schalter |
 | **Klingel** (ab v1.5, optional) | `AKLG` | erkennt das Klingeln über den FRITZ!Box-Anrufmonitor (ausgehende Rufnummer der Türsprechanlage, auch an einer zweiten Box als IP-Client) und lässt die Kamera Bilder schicken |
 
-Den Anruf über die FRITZ!Box und die Rollläden baust du selbst. Dafür liefert die Alarmzentrale zwei Boolean-Ausgänge:
+Den Alarmanruf macht die Alarmzentrale ab v1.6 selbst (siehe „Alarmanruf“). Die Rollläden baust du selbst. Dafür liefert die Alarmzentrale Boolean-Ausgänge:
 
 - **Ausgang Alarm** (`Alarm`): `true` bei Einbruch oder Sabotage (Sabotage ab v1.4 auch unscharf, abschaltbar), `false` nach Ablauf der Alarmdauer oder beim Quittieren. Zeigt immer an, dass Alarm ist.
 - **Ausgang Alarmanruf** (`Alarmanruf`, ab v1.3): wie „Ausgang Alarm“, aber nur, wenn der Schalter **„Einstellung: Alarmanruf“** an ist. Darauf startest du deinen Anruf. Schalter aus: Push, Lichter und Ansagen laufen weiter, nur der Anruf-Ausgang bleibt `false`. Wird der Schalter während eines Alarms ausgeschaltet, geht der Ausgang sofort auf `false`.
@@ -129,6 +129,21 @@ RequestAction(IPS_GetObjectIDByIdent('CfgEntryDelay', 12345), 20); // 12345 = ID
 
 Nicht als Variable gibt es nur die Verknüpfungen, die Listen der Melder, Taster, Personen und Lichter sowie die Zugangsdaten für Telegram und Pushover. Die bleiben im Formular.
 
+## Alarmanruf (ab v1.6)
+
+Bei Alarm ruft die Alarmzentrale über eine **Symcon-VoIP-Instanz** an. Diese ist als IP-Telefon an der FRITZ!Box angemeldet.
+
+- **Anruf und Benachrichtigung getrennt schaltbar:** „Einstellung: Alarmanruf“ und „Einstellung: Benachrichtigung bei Alarm“ (App oder Formular).
+- **Zielnummern:** beliebig viele, in Reihenfolge, mit Namen, z. B. `Mike 0171 1234567, Frau 0160 7654321`. Auch als Variable „Alarmanruf: Zielnummern“ in der App änderbar.
+- **Ausgehende Rufnummer:** Vorwahl der FRITZ!Box für diesen Anruf, z. B. `*122#` (FRITZ!Box › Telefonie › Eigene Rufnummern, Spalte „Vorwahl“). Leer = Standardnummer des IP-Telefons.
+- **Anrufkette:** Nummer 1 klingelt (Standard 30 s), sonst Nummer 2 usw. Danach weitere Durchgänge (Standard 2).
+- **Ansage:** per Text-to-Speech, z. B. „Achtung, Alarm! Auslöser: Küche, 02:14. Zum Bestätigen die Taste 1 drücken.“ Oder eine eigene WAV-Datei. Wird wiederholt (Standard 3-mal).
+- **Bestätigen mit Taste 1:** Die Kette endet, alle bekommen den Hinweis „Mike hat den Alarm am Telefon bestätigt“. Eine Mailbox drückt keine Taste, deshalb geht es dann weiter mit der nächsten Nummer.
+- **Unscharf schalten** oder Schalter „Alarmanruf“ aus beendet die Kette sofort.
+- **Testanruf:** Knopf im Formular, ruft die erste Zielnummer mit der Ansage „TEST“ an.
+
+Der **Ausgang Alarmanruf** bleibt wie bisher erhalten. Nutzt du den eingebauten Anruf, schalte dein eigenes Anruf-Ereignis ab, sonst klingelt es doppelt.
+
 ## Benachrichtigung
 
 - **Push an die Symcon-App:** über `VISU_PostNotificationEx` der Kachel-Visualisierung, wahlweise `WFC_PushNotification` für das alte WebFront. Das braucht ein gültiges Abo und ein in Symcon registriertes Handy.
@@ -209,6 +224,8 @@ ASIM_TestMusic(int $InstanzID);               // Musik 30 s testen
 ASIM_TestBark(int $InstanzID);                // einmal bellen
 
 ALARM_LogEvent(int $InstanzID, string $Text, string $Art); // eigener Protokolleintrag (alarm, arm, disarm, fault, camera, info)
+ALARM_TestCall(int $InstanzID);               // Testanruf bei der ersten Zielnummer (ab v1.6)
+ALARM_VoIPEvent(int $InstanzID, string $Ereignis, int $Verbindung, string $Daten); // aus dem VoIP-Verarbeitungsskript
 
 ACAM_Capture(int $InstanzID, string $Text, int $Preset);   // Bilderserie per Telegram (Preset 0 = nicht fahren)
 ACAM_GotoPreset(int $InstanzID, int $Preset);              // Hikvision-Preset anfahren
@@ -222,7 +239,7 @@ ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 45 Szenarien, darunter Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 48 Szenarien, darunter Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php

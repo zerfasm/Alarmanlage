@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/SettingsTrait.php';
 require_once __DIR__ . '/../libs/EchoTrait.php';
+require_once __DIR__ . '/../libs/CallTrait.php';
 
 /**
  * Alarmzentrale mit Anwesenheitserkennung.
@@ -19,6 +20,7 @@ class Alarmzentrale extends IPSModule
 {
     use SettingsTrait;
     use EchoTrait;
+    use CallTrait;
 
     private const S_DISARMED = 0;
     private const S_EXIT = 1;
@@ -76,6 +78,19 @@ class Alarmzentrale extends IPSModule
         // Automatik
         $this->RegisterPropertyBoolean('AutoArmAway', true);
         $this->RegisterPropertyBoolean('AlarmCall', true);
+        $this->RegisterPropertyBoolean('AlarmNotify', true);
+
+        // Alarmanruf (ab v1.6)
+        $this->RegisterPropertyInteger('CallVoIP', 0);
+        $this->RegisterPropertyString('CallPrefix', '');
+        $this->RegisterPropertyString('CallNumbers', '');
+        $this->RegisterPropertyInteger('CallTTS', 0);
+        $this->RegisterPropertyString('CallWaveFile', '');
+        $this->RegisterPropertyString('CallText', 'Achtung, Alarm! Auslöser: {melder}. Zum Bestätigen die Taste {taste} drücken.');
+        $this->RegisterPropertyString('CallAckKey', '1');
+        $this->RegisterPropertyInteger('CallRounds', 2);
+        $this->RegisterPropertyInteger('CallRingSeconds', 30);
+        $this->RegisterPropertyInteger('CallRepeat', 3);
         $this->RegisterPropertyBoolean('BlockByOperator', true);
         $this->RegisterPropertyInteger('OpenWindowWait', 5);
         $this->RegisterPropertyBoolean('SuppressIfPresent', true);
@@ -141,6 +156,7 @@ class Alarmzentrale extends IPSModule
         $this->RegisterAttributeBoolean('BlinkOn', false);
         $this->RegisterAttributeBoolean('PendingArmActive', false);
         $this->RegisterAttributeString('EchoRestore', '{}');
+        $this->RegisterAttributeString('CallJob', '{}');
 
         $this->CreateProfiles();
 
@@ -167,7 +183,7 @@ class Alarmzentrale extends IPSModule
         $this->RegisterVariableInteger('ProtokollLeeren', 'Protokoll leeren', 'ALARM.ProtokollLeeren', 210);
         $this->EnableAction('ProtokollLeeren');
 
-        foreach (['ExitDone', 'EntryDone', 'EntryPoll', 'AlarmDone', 'Countdown', 'Blink', 'Schedule', 'Watchdog', 'PendingArm', 'EchoRestore'] as $timer) {
+        foreach (['ExitDone', 'EntryDone', 'EntryPoll', 'AlarmDone', 'Countdown', 'Blink', 'Schedule', 'Watchdog', 'PendingArm', 'EchoRestore', 'Call'] as $timer) {
             $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'T_' . $timer . '\', 0);');
         }
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
@@ -335,6 +351,9 @@ class Alarmzentrale extends IPSModule
                 break;
             case 'T_EchoRestore':
                 $this->EchoRestoreVolumes();
+                break;
+            case 'T_Call':
+                $this->OnCallTick();
                 break;
             case 'ProtokollLeeren':
                 $this->WriteAttributeString('Log', '[]');
@@ -542,6 +561,7 @@ class Alarmzentrale extends IPSModule
         $this->StopCountdown();
         $this->StopBlink();
         $this->SetAlarmOutput(false);
+        $this->StopCallChain('unscharf geschaltet');
         $this->SetValue('Abwesend', false);
         $this->SetValue('Modus', self::M_OFF);
         $this->SetState(self::S_DISARMED);
@@ -795,6 +815,7 @@ class Alarmzentrale extends IPSModule
         $this->AddLog('ALARM: ' . $reason, 'alarm');
         $this->Camera('alarm', 'ALARM: ' . $reason, $this->SensorPreset(abs($key)));
         $this->Notify('alarm', 'ALARM', 'ALARM: ' . $reason);
+        $this->StartCallChain($reason);
         $this->Announce('Alarm', ['melder' => $name]);
     }
 
@@ -1382,6 +1403,9 @@ class Alarmzentrale extends IPSModule
         if ($level === 'info' && !$this->Cfg('NotifyInfo')) {
             return;
         }
+        if ($level === 'alarm' && !$this->Cfg('AlarmNotify')) {
+            return;
+        }
         $alarm = $level === 'alarm';
 
         if ($this->Cfg('UsePush')) {
@@ -1643,6 +1667,14 @@ class Alarmzentrale extends IPSModule
     {
         return [
             'AlarmCall'         => ['bool', 'Einstellung: Alarmanruf', '~Switch'],
+            'AlarmNotify'       => ['bool', 'Einstellung: Benachrichtigung bei Alarm', '~Switch'],
+            'CallNumbers'       => ['string', 'Alarmanruf: Zielnummern', ''],
+            'CallPrefix'        => ['string', 'Alarmanruf: ausgehende Rufnummer (Vorwahl FRITZ!Box)', ''],
+            'CallText'          => ['string', 'Alarmanruf: Ansagetext', ''],
+            'CallAckKey'        => ['string', 'Alarmanruf: Bestätigungstaste', ''],
+            'CallRounds'        => ['int', 'Alarmanruf: Durchgänge', $this->SettingSlider(1, 10, 1, ''), ['noMax' => true]],
+            'CallRingSeconds'   => ['int', 'Alarmanruf: Klingeln je Nummer', $this->SettingSlider(10, 120, 5, ' s', 'clock')],
+            'CallRepeat'        => ['int', 'Alarmanruf: Ansage wiederholen', $this->SettingSlider(1, 10, 1, ''), ['noMax' => true]],
             'AutoArmAway'       => ['bool', 'Einstellung: Abwesend automatisch scharf', '~Switch'],
             'BlockByOperator'   => ['bool', 'Einstellung: Handy mit Bedienrecht blockiert Automatik', '~Switch'],
             'DepartureHint'     => ['bool', 'Einstellung: Hinweis vergessenes Handy', '~Switch'],
@@ -1703,6 +1735,9 @@ class Alarmzentrale extends IPSModule
         if ($ident === 'CfgAlarmCall' && !$this->Cfg('AlarmCall') && $this->GetValue('Alarmanruf')) {
             $this->SetValue('Alarmanruf', false);
             $this->AddLog('Alarmanruf abgeschaltet');
+        }
+        if ($ident === 'CfgAlarmCall' && !$this->Cfg('AlarmCall')) {
+            $this->StopCallChain('Schalter Alarmanruf aus');
         }
         if ($ident === 'CfgHintLightEnabled' && !$this->Cfg('HintLightEnabled')) {
             $this->StopBlink();
