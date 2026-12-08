@@ -135,7 +135,9 @@ trait SettingsTrait
                     $value = max(0, $value);
                 }
                 if (is_array($profile) && isset($profile['MIN'], $profile['MAX'])) {
-                    $value = min((int) $profile['MAX'], max((int) $profile['MIN'], $value));
+                    // 4. Eintrag ['noMax' => true]: der Regler hat ein Ende, der Wert aber keine Obergrenze (z. B. per Skript).
+                    $max = ($definitions[$prop][3]['noMax'] ?? false) ? PHP_INT_MAX : (int) $profile['MAX'];
+                    $value = min($max, max((int) $profile['MIN'], $value));
                 }
                 $this->SetValue($ident, $value);
         }

@@ -99,8 +99,8 @@ Alle Zeiten und Schalter gibt es zusätzlich als Variablen „Einstellung: …�
 | Alarmzentrale | `CfgSabotageAlwaysAlarm`, `CfgWarnOnArm` | Sabotage auch unscharf Alarm, Warnung bei Störung beim Scharfschalten | Schalter |
 | Kamera | `Aktiv` | Kamera aktiv (alles ein/aus) | Schalter |
 | Kamera | `CfgOnAlarm`, `CfgOnDoor` | Bilder bei Alarm, bei Haustür (Abwesend/Urlaub) | Schalter |
-| Kamera | `CfgCount`, `CfgInterval` | Bilder pro Ereignis (1–5), Abstand (1–30 s) | Schieberegler |
-| Kamera | `CfgOnBell`, `CfgBellCount`, `CfgBellInterval` | Bilder beim Klingeln, Anzahl (1–10), Abstand (1–30 s) | Schalter, Schieberegler |
+| Kamera | `CfgCount`, `CfgInterval` | Bilder pro Ereignis (ohne Obergrenze), Abstand (1–30 s) | Schieberegler |
+| Kamera | `CfgOnBell`, `CfgBellCount`, `CfgBellInterval` | Bilder beim Klingeln, Anzahl (ohne Obergrenze), Abstand (1–30 s) | Schalter, Schieberegler |
 | Klingel | `CfgLockout` | Sperrzeit nach dem Klingeln (0–300 s) | Schieberegler |
 | Klingel | `CfgTextMonitor`, `CfgTextScript` | Telegram-Text bei Erkennung über Anrufmonitor bzw. über `AKLG_Ring` aus einem Skript, `{zeit}` = Uhrzeit | Text |
 | Alarmzentrale | `CfgLogSize`, `CfgLogDetails` | Protokoll: Anzahl Einträge, mit Details | Schieberegler, Schalter |

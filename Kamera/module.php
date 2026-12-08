@@ -412,9 +412,9 @@ class Kamera extends IPSModule
             'OnAlarm'  => ['bool', 'Einstellung: Bilder bei Alarm', '~Switch'],
             'OnDoor'   => ['bool', 'Einstellung: Bilder bei Haustür (Abwesend/Urlaub)', '~Switch'],
             'OnBell'   => ['bool', 'Einstellung: Bilder beim Klingeln', '~Switch'],
-            'BellCount' => ['int', 'Einstellung: Bilder beim Klingeln, Anzahl', $this->SettingSlider(1, 10, 1, ' Bilder')],
+            'BellCount' => ['int', 'Einstellung: Bilder beim Klingeln, Anzahl', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
             'BellInterval' => ['int', 'Einstellung: Bilder beim Klingeln, Abstand', $this->SettingSlider(1, 30, 1, ' s', 'clock')],
-            'Count'    => ['int', 'Einstellung: Bilder pro Ereignis', $this->SettingSlider(1, 5, 1, ' Bilder')],
+            'Count'    => ['int', 'Einstellung: Bilder pro Ereignis', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
             'Interval' => ['int', 'Einstellung: Abstand der Bilder', $this->SettingSlider(1, 30, 1, ' s', 'clock')]
         ];
     }

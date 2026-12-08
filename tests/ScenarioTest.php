@@ -1087,5 +1087,15 @@ $bell->RingText('Paketbote');
 Kernel::advance(1);
 check(telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'] === 'Paketbote', 'AKLG_RingText mit eigenem Text');
 
+scenario('43. Kamera: Anzahl der Bilder ohne Obergrenze');
+$w = cameraWorld('2026-12-08 13:10:00', ['Count' => 1, 'TelegramChatIDs' => '111']);
+$w->cam->RequestAction('CfgCount', 250);
+$w->cam->RequestAction('CfgBellCount', 40);
+check(GetValue(IPS_GetObjectIDByIdent('CfgCount', $w->cam->_id())) === 250 && GetValue(IPS_GetObjectIDByIdent('CfgBellCount', $w->cam->_id())) === 40, 'Bilder pro Ereignis 250, beim Klingeln 40: keine Begrenzung');
+$w->cam->RequestAction('CfgCount', 0);
+check(GetValue(IPS_GetObjectIDByIdent('CfgCount', $w->cam->_id())) === 1, 'mindestens 1 Bild');
+$w->cam->RequestAction('CfgInterval', 500);
+check(GetValue(IPS_GetObjectIDByIdent('CfgInterval', $w->cam->_id())) === 30, 'andere Regler (Abstand) bleiben begrenzt');
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

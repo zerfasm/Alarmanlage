@@ -201,6 +201,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 22 | Batterie eines Kontakts entnehmen, dann Nacht wählen | Push „Scharf trotz Störung“ |
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
 
+**Update auf Version 1.5.3:** Kamera: Anzahl der Bilder (Alarm/Haustür und Klingeln) ohne Obergrenze. Im Formular und per Skript beliebig, der Regler in der App geht bis 100. Hinweis: Telegram lässt etwa ein Bild pro Sekunde und Chat zu, bei kleinem Abstand und vielen Bildern kann Telegram bremsen.
+
 **Update auf Version 1.5.2:** eigene Telegram-Texte je Klingelweg, ausführliche Klingel-Anleitung (Abschnitt „Klingel“). Dein VoIP-Skript bleibt unverändert. Danach in der Klingel-Instanz die beiden Texte eintragen, z. B. „Klingel Eltern, {zeit}“ und „Klingel Mike, {zeit}“.
 
 **Update auf Version 1.5.1:** Klingel: mehrere Rufnummern möglich, jede Zeile des Anrufmonitors wird angezeigt, ein fremder Client Socket wird nicht mehr verstellt.
