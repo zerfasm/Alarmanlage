@@ -136,7 +136,11 @@ class Kamera extends IPSModule
      */
     public function Event(string $Kind, string $Caption, int $Preset, int $Source): bool
     {
+        if ($Kind === 'archive') {
+            $this->SendDebug('Haustür', 'Meldung von der Alarmzentrale: ' . $Caption, 0);
+        }
         if (!$this->GetVar('Aktiv')) {
+            $this->SendDebug('Ereignis ' . $Kind, 'ignoriert: Kamera ausgeschaltet (Schalter "Kamera aktiv")', 0);
             return false;
         }
         if ($Kind === 'archive') {
@@ -280,14 +284,62 @@ class Kamera extends IPSModule
     private function StartArchive(string $kind, int $preset): bool
     {
         $k = self::ARCHIVE[$kind];
-        if (!$this->Cfg($k['enabled']) || !$this->CameraConfigured() || $this->BaseDir($kind) === '') {
+        $reason = $this->ArchiveBlocker($kind);
+        if ($reason !== '') {
+            $this->SendDebug('Ablage ' . $kind, 'keine Bilder: ' . $reason, 0);
+            if ($this->Cfg($k['enabled'])) {
+                // Schalter ist an, trotzdem geht es nicht: sichtbar machen.
+                $this->SetVar('Status', ($kind === 'door' ? 'Haustür' : 'Klingel') . ': ' . $reason . ', ' . date('d.m. H:i'));
+            }
             return false;
         }
+        $this->SendDebug('Ablage ' . $kind, 'starte ' . max(1, $this->Cfg($k['count'])) . ' Bilder nach ' . $this->BaseDir($kind), 0);
         $count = max(1, $this->Cfg($k['count']));
         $preset = $this->Base() !== '' ? max(0, $preset) : 0;
         $this->WriteAttributeString($k['job'], json_encode(['left' => $count, 'total' => $count, 'preset' => $preset, 'moved' => false, 'start' => time()]));
         $this->SetTimerInterval($k['timer'], 100);
         return true;
+    }
+
+    /** Leer = Ablage möglich, sonst der Grund, warum nicht. */
+    private function ArchiveBlocker(string $kind): string
+    {
+        $k = self::ARCHIVE[$kind];
+        if (!$this->Cfg($k['enabled'])) {
+            return 'Schalter "Im Ordner ablegen' . ($kind === 'door' ? ' (jedes Öffnen)' : '') . '" ist aus';
+        }
+        if (!$this->CameraConfigured()) {
+            return 'keine Kamera eingetragen';
+        }
+        if ($this->BaseDir($kind) === '') {
+            return 'kein Bildordner eingetragen';
+        }
+        return '';
+    }
+
+    /**
+     * Für den Test-Knopf: legt sofort eine Haustür- ("door") bzw. Klingel-Serie ("bell") ab, so als wäre
+     * die Tür geöffnet worden bzw. hätte es geklingelt. Gibt zurück, was passiert oder was fehlt.
+     */
+    public function TestArchive(string $Kind): string
+    {
+        $Kind = $Kind === 'bell' ? 'bell' : 'door';
+        if (!$this->GetVar('Aktiv')) {
+            return 'Kamera ist ausgeschaltet (Schalter "Kamera aktiv").';
+        }
+        $reason = $this->ArchiveBlocker($Kind);
+        if ($reason !== '') {
+            return 'Keine Ablage: ' . $reason . '.';
+        }
+        $image = $this->FetchSnapshot();
+        if ($image === '') {
+            return 'Kamerabild nicht abrufbar. IP bzw. URL, Benutzer und Passwort prüfen.';
+        }
+        $folder = $this->DayFolder($Kind, time());
+        if (!$this->SaveImage($Kind, $image, time(), 0)) {
+            return 'Bild konnte nicht gespeichert werden in ' . $folder . '. Gibt es das Laufwerk, und darf der Symcon-Dienst dort schreiben?';
+        }
+        return 'Testbild gespeichert: ' . $this->GetVar('LetztesArchivbild');
     }
 
     private function OnArchive(string $kind): void
@@ -315,6 +367,9 @@ class Kamera extends IPSModule
         $image = $this->FetchSnapshot();
         if ($image !== '') {
             $this->SaveImage($kind, $image, (int) $job['start'], $number);
+        } else {
+            $this->SendDebug('Ablage ' . $kind, 'Bild ' . $number . ': Kamerabild nicht abrufbar', 0);
+            $this->SetVar('Status', 'Kein Kamerabild für den Ordner, ' . date('d.m. H:i'));
         }
         if ($job['left'] === 0) {
             if (($job['moved'] ?? false) && $this->ReadPropertyInteger('HomePreset') > 0) {
@@ -337,6 +392,7 @@ class Kamera extends IPSModule
         $file = $folder . DIRECTORY_SEPARATOR . self::ARCHIVE[$kind]['prefix'] . date('H-i-s', $start) . '_' . $number . '.' . $ext;
         if (@file_put_contents($file, $image) === false) {
             $this->LogMessage('Bild nicht speicherbar: ' . $file, KL_WARNING);
+            $this->SetVar('Status', 'Bild nicht speicherbar, ' . date('d.m. H:i'));
             return false;
         }
         $this->SetVar('LetztesArchivbild', $file);

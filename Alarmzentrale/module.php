@@ -45,6 +45,7 @@ class Alarmzentrale extends IPSModule
         parent::Create();
 
         $this->RegisterAttributeString('SettingsSeed', '{}');
+        $this->RegisterAttributeString('CameraHint', '');
         $this->RegisterPropertyBoolean('HintLightEnabled', true);
 
         // Darstellung (v1.7)
@@ -1596,8 +1597,16 @@ class Alarmzentrale extends IPSModule
     {
         $cid = $this->ReadPropertyInteger('CameraInstance');
         if ($cid <= 0 || !IPS_InstanceExists($cid) || !function_exists('ACAM_Event')) {
+            $this->SendDebug('Kamera', $kind . ' nicht gemeldet: keine Kamera-Instanz verknüpft (Feld "Kamera-Instanz")', 0);
+            $cameras = IPS_GetInstanceListByModuleID('{9E3B6C41-7A2D-4F58-B1C3-5D8E2A7F0B64}');
+            if ($kind === 'archive' && count($cameras) > 0 && $this->ReadAttributeString('CameraHint') !== date('Y-m-d')) {
+                // Einmal am Tag im Protokoll, damit es auffällt.
+                $this->WriteAttributeString('CameraHint', date('Y-m-d'));
+                $this->AddLog('Haustür-Bilder: keine Kamera-Instanz verknüpft (Alarmzentrale, Feld "Kamera-Instanz")');
+            }
             return;
         }
+        $this->SendDebug('Kamera', $kind . ': ' . $caption, 0);
         try {
             ACAM_Event($cid, $kind, $caption, $preset, $this->InstanceID);
         } catch (Throwable $e) {

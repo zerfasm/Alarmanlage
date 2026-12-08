@@ -1486,5 +1486,27 @@ check($w->alarm->_vid('CfgExitDelay') === $exit && IPS_GetName(IPS_GetParent($ex
 visuAction($exit, 25);
 check($w->a('CfgExitDelay') === 25, 'weiter in der App änderbar');
 
+scenario('55. Haustür-Ablage: Test-Knopf und sichtbare Gründe (v1.8.2)');
+$dir = sys_get_temp_dir() . '/alarm-diag-' . getmypid();
+$w = cameraWorld('2026-12-08 17:00:00', ['ArchiveEnabled' => false, 'ArchiveDir' => $dir . '\\']);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+check(str_contains($w->cam->TestArchive('door'), 'Schalter "Im Ordner ablegen (jedes Öffnen)" ist aus'), 'Test-Knopf nennt den ausgeschalteten Schalter');
+$w->cam->RequestAction('CfgArchiveEnabled', true);
+$msg = $w->cam->TestArchive('door');
+check(str_starts_with($msg, 'Testbild gespeichert') && count(glob($dir . '/2026-12-08/Haustuer_*.jpg')) === 1, 'Test-Knopf legt ein Haustür-Bild ab: ' . $msg);
+$w->cam->RequestAction('CfgArchiveDir', '');
+$w->open('Haustür');
+Kernel::advance(3);
+check(str_contains($w->cam->_value('Status'), 'kein Bildordner'), 'Schalter an, aber kein Ordner: Grund im Status der Kamera');
+$w->close('Haustür');
+$w->alarm->_setProperty('CameraInstance', 0);
+$w->alarm->ApplyChanges();
+Kernel::advance(20);
+$w->open('Haustür');
+check(str_contains($w->a('Protokoll'), 'keine Kamera-Instanz verknüpft'), 'Alarmzentrale ohne Kamera-Verknüpfung: Hinweis im Protokoll');
+array_map('unlink', glob($dir . '/*/*'));
+array_map('rmdir', glob($dir . '/*'));
+@rmdir($dir);
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

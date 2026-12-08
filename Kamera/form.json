@@ -261,6 +261,21 @@
             ]
         },
         {
+            "type": "RowLayout",
+            "items": [
+                {
+                    "type": "Button",
+                    "caption": "Haustür-Ablage testen (1 Bild)",
+                    "onClick": "echo ACAM_TestArchive($id, 'door');"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Klingel-Ablage testen (1 Bild)",
+                    "onClick": "echo ACAM_TestArchive($id, 'bell');"
+                }
+            ]
+        },
+        {
             "type": "Button",
             "caption": "Alte Tagesordner jetzt aufräumen",
             "onClick": "echo ACAM_CleanupArchive($id, true) . ' Tagesordner gelöscht.';"
