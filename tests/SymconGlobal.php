@@ -80,7 +80,23 @@ function VoIP_GetConnection($id, $conn)
 }
 function VoIP_PlayWave($id, $conn, $file) { VoipSim::$plays[] = [$conn, $file]; return true; }
 function VoIP_Disconnect($id, $conn) { VoipSim::$conns[$conn]['Disconnected'] = true; return true; }
-function TTS_GenerateFile($id, $text, $file, $format) { VoipSim::$tts[] = [$text, $file, $format]; return true; }
+function TTS_GenerateFile($id, $text, $file, $format)
+{
+    VoipSim::$tts[] = [$text, $file, $format];
+    // wie Windows-TTS: 22050 Hz, 16 Bit, stereo, fmt mit 18 Byte und Zusatzblock, 2 s Sinus
+    $rate = 22050;
+    $pcm = '';
+    for ($i = 0; $i < 2 * $rate; $i++) {
+        $v = (int) (sin($i / $rate * 2 * M_PI * 440) * 16000);
+        $pcm .= pack('vv', $v & 0xFFFF, $v & 0xFFFF);
+    }
+    $wav = 'RIFF' . pack('V', 4 + 26 + 12 + 8 + strlen($pcm)) . 'WAVE'
+        . 'fmt ' . pack('VvvVVvvv', 18, 1, 2, $rate, $rate * 4, 4, 16, 0)
+        . 'LIST' . pack('V', 4) . 'INFO'
+        . 'data' . pack('V', strlen($pcm)) . $pcm;
+    file_put_contents($file, $wav);
+    return true;
+}
 function IPS_GetKernelDir() { return sys_get_temp_dir() . DIRECTORY_SEPARATOR; }
 function ALARM_TestCall($id) { return \Sim\Kernel::$modules[$id]->TestCall(); }
 function ALARM_VoIPEvent($id, $e, $c, $d) { return \Sim\Kernel::$modules[$id]->VoIPEvent($e, $c, $d); }

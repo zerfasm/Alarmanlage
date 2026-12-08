@@ -1287,5 +1287,43 @@ $c = array_key_last(\VoipSim::$conns);
 Kernel::advance(2);
 check(str_contains($w->alarm->_value('Protokoll'), 'abgelehnt oder besetzt'), 'Abgelehnter Anruf steht im Protokoll');
 
+
+scenario('50. Eigene Rufnummer im Vorwahl-Feld wird ignoriert (v1.6.2)');
+\VoipSim::reset();
+$w = callWorld();
+$w->alarm->RequestAction('CfgCallPrefix', '026026867023');
+$msg = $w->alarm->TestCall();
+check(\VoipSim::$dialed === ['01711234567'], 'wählt nur die Zielnummer: ' . implode(',', \VoipSim::$dialed));
+check(str_contains($msg, 'keine Rufnummer'), 'Popup warnt vor Rufnummer im Vorwahl-Feld');
+Kernel::advance(60);
+\VoipSim::reset();
+$w->alarm->RequestAction('CfgCallPrefix', '*122#');
+$msg = $w->alarm->TestCall();
+check(\VoipSim::$dialed === ['*122#01711234567'] && !str_contains($msg, 'keine Rufnummer'), 'Vorwahl-Code *122# bleibt');
+
+
+scenario('51. Ansage wird ins VoIP-Format umgewandelt (v1.6.3)');
+\VoipSim::reset();
+$w = callWorld();
+$w->alarm->TestCall();
+$file = \VoipSim::$tts[0][1] ?? '';
+$out = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'media' . DIRECTORY_SEPARATOR . 'alarmanruf_' . $w->alarm->_id() . '.wav';
+$h = is_file($out) ? unpack('a4riff/Vsize/a4wave/a4fmt/Vfsize/vformat/vch/Vrate/Vbr/vblock/vbits/a4data/Vdsize', file_get_contents($out, false, null, 0, 44)) : [];
+check(($h['rate'] ?? 0) === 8000 && $h['bits'] === 16 && $h['ch'] === 1 && $h['fsize'] === 16 && $h['data'] === 'data', 'Ausgabe: 8000 Hz, 16 Bit, mono, 44-Byte-Kopf');
+check(abs(($h['dsize'] ?? 0) - 32000) <= 4, '2 s Ansage = 32000 Byte: ' . ($h['dsize'] ?? 0));
+\VoipSim::$answer['01711234567'] = true;
+Kernel::advance(1);
+check(count(\VoipSim::$plays) === 0, 'direkt beim Abnehmen noch keine Ansage');
+Kernel::advance(1);
+check(count(\VoipSim::$plays) === 1 && \VoipSim::$plays[0][1] === $out, 'eine Sekunde später: Ansage mit umgewandelter Datei');
+check(str_contains($w->alarm->_value('Protokoll'), 'Quelle 22050 Hz, 16 Bit, 2 Kanäle'), 'Protokoll nennt das Quellformat');
+
+
+\VoipSim::reset();
+$w = callWorld();
+Kernel::$objects[$w->alarm->_getProperty('CallTTS')]['status'] = 104;
+$msg = $w->alarm->TestCall();
+check(str_contains($msg, 'Text-to-Speech-Instanz') && str_contains($msg, 'nicht aktiv'), 'TTS-Instanz inaktiv wird gemeldet');
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

@@ -181,7 +181,7 @@ foreach (IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}')
 
    Ohne dieses Skript hört die Anlage die Taste 1 nicht, und der Anruf geht weiter bis zum Ende der Kette. Wird das Skript gelöscht, steht im Meldungen-Log „Skript #… existiert nicht“, und der Testanruf meldet das im Popup (ab v1.6.1).
 4. **Alarmzentrale › Alarmanruf:** VoIP-Instanz, Text-to-Speech-Instanz und Zielnummern eintragen, z. B. `Mike 0171 1234567, Frau 0160 7654321`.
-5. **Ausgehende Rufnummer wählen (optional):** In der FRITZ!Box unter Telefonie › Eigene Rufnummern steht in der Spalte **„Vorwahl“** je Nummer ein Code, z. B. `*122#`. Diesen Code ins Feld „Ausgehende Rufnummer“ eintragen. Leer = die Nummer aus Schritt 1. Gilt die Liste der Box, an der das IP-Telefon angemeldet ist.
+5. **Ausgehende Rufnummer wählen (optional):** **Keine Rufnummer eintragen**, nur den Code. In der FRITZ!Box unter Telefonie › Eigene Rufnummern steht in der Spalte **„Vorwahl“** je Nummer ein Code, z. B. `*122#`. Diesen Code ins Feld „Ausgehende Rufnummer“ eintragen. Leer = die Nummer aus Schritt 1. Gilt die Liste der Box, an der das IP-Telefon angemeldet ist.
 6. **Testanruf** klicken. Dein Handy klingelt, du hörst „TEST“ und den Text. Taste 1 drücken, es wird aufgelegt. Im Protokoll steht „Alarmanruf bestätigt“.
 7. **Dein bisheriges Anruf-Ereignis** auf „Ausgang Alarmanruf“ deaktivieren, sonst wird doppelt angerufen.
 
@@ -193,7 +193,7 @@ foreach (IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}')
 | Es klingelt nicht | VoIP-Instanz Status prüfen (angemeldet?). Darf das IP-Telefon nach draußen telefonieren? Vorwahl-Code richtig? |
 | Falsche Nummer wird angezeigt | „Ausgehende Anrufe“ im IP-Telefon der FRITZ!Box oder Vorwahl-Code prüfen |
 | Taste 1 beendet nichts | Zeile `ALARM_VoIPEvent` im Verarbeitungsskript fehlt. Im Debug der VoIP-Instanz siehst du, ob die Taste ankommt |
-| Stille statt Ansage | Text-to-Speech-Instanz gewählt? Eigene WAV muss 8 kHz, 16 Bit, mono sein |
+| Stille statt Ansage | Text-to-Speech-Instanz gewählt und **aktiv** (eine deutsche Stimme eingestellt)? Im Protokoll nach „Ansage“ schauen |
 
 ## 7. Deine eigenen Skripte: Rollläden (und eigener Anruf)
 
@@ -248,6 +248,10 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
 | 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
 | 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
+
+**Update auf Version 1.6.3:** Die Ansage wird vor dem Anruf automatisch in das Format umgewandelt, das die VoIP-Instanz abspielt (8 kHz, 16 Bit, mono), egal was Text-to-Speech oder deine WAV-Datei liefert. Sie startet 1 s nach dem Abnehmen. Der Testanruf warnt, wenn die Text-to-Speech-Instanz nicht aktiv ist. Im Protokoll steht „Ansage bereit (… s)“ oder der Grund, warum keine Ansage kommt.
+
+**Update auf Version 1.6.2:** Im Feld „Ausgehende Rufnummer“ wird nur noch ein Vorwahl-Code wie `*122#` angenommen. Steht dort eine Rufnummer, wird sie ignoriert und der Testanruf warnt. Die eigene Nummer legst du in der FRITZ!Box beim IP-Telefon unter „Ausgehende Anrufe“ fest.
 
 **Update auf Version 1.6.1:** Der Testanruf meldet Einrichtungsfehler im Popup (VoIP-Instanz nicht aktiv, Abarbeitungsskript fehlt oder ohne `ALARM_VoIPEvent`, keine Ansage). Jeder Anrufschritt (wählt, angenommen, abgelehnt, nicht abgenommen) steht im Protokoll. Neues Abarbeitungsskript ohne IDs in Abschnitt 6.
 

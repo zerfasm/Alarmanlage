@@ -60,6 +60,13 @@ trait CallTrait
         return $text;
     }
 
+    /** Vorwahl-Code der FRITZ!Box (z. B. *122#). Alles andere (z. B. eine eigene Rufnummer) wird ignoriert. */
+    private function CallPrefix(): string
+    {
+        $prefix = preg_replace('/\s+/', '', $this->Cfg('CallPrefix'));
+        return preg_match('/^\*\d{2,4}#$/', $prefix) ? $prefix : '';
+    }
+
     /** Hinweise zur Einrichtung, die den Anruf stören (VoIP nicht aktiv, Verarbeitungsskript fehlt, keine Ansage). */
     private function CallHints(): array
     {
@@ -81,6 +88,17 @@ trait CallTrait
                 $hints[] = 'Das Verarbeitungsskript #' . $value . ' der VoIP-Instanz existiert nicht mehr. Neues Skript anlegen und in der VoIP-Instanz auswählen (INSTALLATION.md, Abschnitt 6).';
             } elseif (stripos((string) @IPS_GetScriptContent($value), 'ALARM_VoIPEvent') === false) {
                 $hints[] = 'Im Verarbeitungsskript #' . $value . ' fehlt die Zeile ALARM_VoIPEvent(' . $this->InstanceID . ', ...), Taste ' . $this->Cfg('CallAckKey') . ' wird nicht erkannt.';
+            }
+        }
+        $prefix = trim($this->Cfg('CallPrefix'));
+        if ($prefix !== '' && $this->CallPrefix() === '') {
+            $hints[] = 'Feld "Ausgehende Rufnummer" enthält "' . $prefix . '". Dort gehört nur ein Vorwahl-Code wie *122# hin, keine Rufnummer. Der Eintrag wird ignoriert. Die eigene Nummer stellst du in der FRITZ!Box beim IP-Telefon unter "Ausgehende Anrufe" ein.';
+        }
+        $tts = $this->ReadPropertyInteger('CallTTS');
+        if (trim($this->ReadPropertyString('CallWaveFile')) === '' && $tts > 0 && IPS_InstanceExists($tts)) {
+            $ttsStatus = (int) (IPS_GetInstance($tts)['InstanceStatus'] ?? 102);
+            if ($ttsStatus !== 102) {
+                $hints[] = 'Die Text-to-Speech-Instanz #' . $tts . ' ist nicht aktiv (Status ' . $ttsStatus . '). Dort aktivieren und eine deutsche Stimme wählen.';
             }
         }
         $own = trim($this->ReadPropertyString('CallWaveFile'));
@@ -182,7 +200,7 @@ trait CallTrait
             case 'dial':
                 $target = $job['numbers'][$job['idx']];
                 // Vorwahl der FRITZ!Box (z. B. *122#) wählt die ausgehende Rufnummer für diesen Anruf
-                $dial = preg_replace('/\s+/', '', $this->Cfg('CallPrefix')) . $target['number'];
+                $dial = $this->CallPrefix() . $target['number'];
                 $job['error'] = '';
                 try {
                     $conn = @VoIP_Connect($voip, $dial);
@@ -206,9 +224,11 @@ trait CallTrait
                 $c = $this->CallConnection($voip, $job['conn']);
                 if ($c['Connected'] ?? false) {
                     $this->AddLog('Anruf ' . $job['numbers'][$job['idx']]['name'] . ': angenommen, Ansage läuft', 'info');
+                    // erst im nächsten Takt abspielen: direkt nach dem Abnehmen steht der Sprachkanal oft noch nicht
                     $job['phase'] = 'talk';
                     $job['plays'] = 0;
-                    $job = $this->CallPlay($voip, $job);
+                    $job['since'] = $now;
+                    $job['playEnd'] = 0;
                 } elseif ($job['conn'] < 0) {
                     $job = $this->CallNext($job, 'Wählen fehlgeschlagen');
                 } elseif ($c['Disconnected'] ?? false) {
@@ -222,6 +242,12 @@ trait CallTrait
                 $c = $this->CallConnection($voip, $job['conn']);
                 if ($c['Disconnected'] ?? true) {
                     $job = $this->CallNext($job, 'aufgelegt ohne Bestätigung');
+                    break;
+                }
+                if ($job['plays'] === 0) {
+                    if ($now - $job['since'] >= 1) {
+                        $job = $this->CallPlay($voip, $job);
+                    }
                     break;
                 }
                 $done = $job['playEnd'] > 0 || $now - $job['since'] >= $job['length'] + 2;
@@ -259,9 +285,13 @@ trait CallTrait
         $job['playEnd'] = 0;
         if ($job['wave'] !== '') {
             try {
-                VoIP_PlayWave($voip, $job['conn'], $job['wave']);
+                $ok = @VoIP_PlayWave($voip, $job['conn'], $job['wave']);
+                if ($ok === false) {
+                    $this->AddLog('Anruf: Ansage konnte nicht abgespielt werden (' . (error_get_last()['message'] ?? 'VoIP_PlayWave') . ')', 'info');
+                }
             } catch (Throwable $e) {
                 $this->LogMessage('Ansage: ' . $e->getMessage(), KL_WARNING);
+                $this->AddLog('Anruf: Ansage-Fehler: ' . $e->getMessage(), 'info');
             }
         }
         return $job;
@@ -318,9 +348,10 @@ trait CallTrait
     /** Ansage-Datei: eigene WAV-Datei oder per Text-to-Speech erzeugt (8 kHz, 16 Bit, mono). */
     private function CallWave(string $reason): string
     {
+        $target = IPS_GetKernelDir() . 'media' . DIRECTORY_SEPARATOR . 'alarmanruf_' . $this->InstanceID . '.wav';
         $own = trim($this->ReadPropertyString('CallWaveFile'));
         if ($own !== '') {
-            return $own;
+            return $this->WaveForVoIP($own, $target);
         }
         $tts = $this->ReadPropertyInteger('CallTTS');
         if ($tts <= 0 || !IPS_InstanceExists($tts) || !function_exists('TTS_GenerateFile')) {
@@ -328,10 +359,10 @@ trait CallTrait
             return '';
         }
         $text = $this->FillText($this->Cfg('CallText'), ['melder' => $reason, 'taste' => $this->Cfg('CallAckKey')]);
-        $file = IPS_GetKernelDir() . 'media' . DIRECTORY_SEPARATOR . 'alarmanruf_' . $this->InstanceID . '.wav';
+        $file = IPS_GetKernelDir() . 'media' . DIRECTORY_SEPARATOR . 'alarmanruf_' . $this->InstanceID . '_tts.wav';
         try {
             if (TTS_GenerateFile($tts, $text, $file, 6)) {
-                return $file;
+                return $this->WaveForVoIP($file, $target);
             }
             $this->AddLog('Anruf: Text-to-Speech konnte keine Ansage erzeugen', 'info');
         } catch (Throwable $e) {
@@ -339,6 +370,87 @@ trait CallTrait
             $this->AddLog('Anruf: Text-to-Speech-Fehler: ' . $e->getMessage(), 'info');
         }
         return '';
+    }
+
+    /**
+     * Bringt eine WAV-Datei in das einzige Format, das VoIP_PlayWave abspielt: PCM, 8000 Hz, 16 Bit, mono,
+     * mit schlichtem 44-Byte-Kopf (Text-to-Speech liefert oft andere Raten oder Zusatzblöcke).
+     */
+    private function WaveForVoIP(string $source, string $target): string
+    {
+        $data = is_file($source) ? (string) @file_get_contents($source) : '';
+        if (strlen($data) < 12 || substr($data, 0, 4) !== 'RIFF' || substr($data, 8, 4) !== 'WAVE') {
+            $this->AddLog('Anruf: Ansage-Datei fehlt oder ist keine WAV-Datei: ' . $source, 'info');
+            return '';
+        }
+        $fmt = null;
+        $pcm = null;
+        for ($pos = 12; $pos + 8 <= strlen($data);) {
+            $id = substr($data, $pos, 4);
+            $size = unpack('V', substr($data, $pos + 4, 4))[1];
+            if ($id === 'fmt ') {
+                $fmt = unpack('vformat/vchannels/Vrate/Vbyterate/vblock/vbits', substr($data, $pos + 8, 16));
+                if ($fmt['format'] === 0xFFFE && $size >= 40) {
+                    $fmt['format'] = unpack('v', substr($data, $pos + 32, 2))[1]; // WAVE_FORMAT_EXTENSIBLE
+                }
+            } elseif ($id === 'data') {
+                $pcm = substr($data, $pos + 8, $size);
+            }
+            $pos += 8 + $size + ($size % 2);
+        }
+        if ($fmt === null || $pcm === null || !in_array($fmt['format'], [1, 3], true) || !in_array($fmt['bits'], [8, 16, 24, 32], true) || $fmt['channels'] < 1 || $fmt['rate'] < 1) {
+            $this->AddLog('Anruf: Ansage-Format wird nicht unterstützt (' . ($fmt === null ? 'kein fmt' : 'Format ' . $fmt['format'] . ', ' . $fmt['bits'] . ' Bit') . ')', 'info');
+            return '';
+        }
+        $info = $fmt['rate'] . ' Hz, ' . $fmt['bits'] . ' Bit, ' . ($fmt['channels'] === 1 ? 'mono' : $fmt['channels'] . ' Kanäle');
+        if ($fmt['format'] !== 1 || $fmt['rate'] !== 8000 || $fmt['bits'] !== 16 || $fmt['channels'] !== 1) {
+            // Abtastwerte lesen, auf mono mischen, auf 8000 Hz umrechnen
+            $bytes = intdiv($fmt['bits'], 8);
+            $frame = $bytes * $fmt['channels'];
+            $frames = intdiv(strlen($pcm), $frame);
+            $mono = [];
+            for ($i = 0; $i < $frames; $i++) {
+                $sum = 0.0;
+                for ($c = 0; $c < $fmt['channels']; $c++) {
+                    $o = $i * $frame + $c * $bytes;
+                    if ($fmt['format'] === 3) {
+                        $v = $bytes === 4 ? unpack('g', substr($pcm, $o, 4))[1] : 0.0;
+                    } elseif ($bytes === 1) {
+                        $v = (ord($pcm[$o]) - 128) / 128;
+                    } elseif ($bytes === 2) {
+                        $v = unpack('s', substr($pcm, $o, 2))[1] / 32768;
+                    } elseif ($bytes === 3) {
+                        $x = ord($pcm[$o]) | (ord($pcm[$o + 1]) << 8) | (ord($pcm[$o + 2]) << 16);
+                        $v = ($x >= 0x800000 ? $x - 0x1000000 : $x) / 8388608;
+                    } else {
+                        $v = unpack('l', substr($pcm, $o, 4))[1] / 2147483648;
+                    }
+                    $sum += $v;
+                }
+                $mono[] = $sum / $fmt['channels'];
+            }
+            $step = $fmt['rate'] / 8000;
+            $count = (int) floor(($frames - 1) / $step) + 1;
+            $out = '';
+            for ($j = 0; $j < $count && $frames > 0; $j++) {
+                $x = $j * $step;
+                $k = (int) $x;
+                $a = $mono[$k];
+                $b = $mono[min($k + 1, $frames - 1)];
+                $v = $a + ($b - $a) * ($x - $k);
+                $out .= pack('v', (int) round(max(-1.0, min(1.0, $v)) * 32767) & 0xFFFF);
+            }
+            $pcm = $out;
+        }
+        $wave = 'RIFF' . pack('V', 36 + strlen($pcm)) . 'WAVE'
+            . 'fmt ' . pack('VvvVVvv', 16, 1, 1, 8000, 16000, 2, 16)
+            . 'data' . pack('V', strlen($pcm)) . $pcm;
+        if (@file_put_contents($target, $wave) === false) {
+            $this->AddLog('Anruf: Ansage-Datei kann nicht geschrieben werden: ' . $target, 'info');
+            return '';
+        }
+        $this->AddLog('Anruf: Ansage bereit (' . round(strlen($pcm) / 16000, 1) . ' s, Quelle ' . $info . ')', 'info');
+        return $target;
     }
 
     /** Länge einer WAV-Datei in Sekunden (8 kHz, 16 Bit, mono = 16000 Byte/s); ohne Datei 10 s Klingeln am Ohr. */

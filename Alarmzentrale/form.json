@@ -479,7 +479,8 @@
                 {
                     "type": "ValidationTextBox",
                     "name": "CallPrefix",
-                    "caption": "Ausgehende Rufnummer: Vorwahl aus der FRITZ!Box, z. B. *122# (leer = Standardnummer des IP-Telefons)"
+                    "caption": "Nur Vorwahl-Code der FRITZ!Box wie *122#, KEINE Rufnummer (leer = Nummer aus \"Ausgehende Anrufe\" des IP-Telefons)",
+                    "width": "700px"
                 },
                 {
                     "type": "ValidationTextBox",
