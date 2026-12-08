@@ -88,6 +88,8 @@ Symcon klingelt in der Rufgruppe einfach mit, nimmt aber nie ab. Deine Telefone 
    }
    ```
 
+   Nutzt du auch den Alarmanruf über dieselbe VoIP-Instanz, nimm stattdessen das Skript aus Abschnitt 6. Es macht beides.
+
 5. **Text: Klingel über Skript** in der Klingel-Instanz, z. B. `Klingel Mike, {zeit}`.
 6. **Testen:** die Taste drücken. Deine Telefone klingeln wie immer, die Bilder kommen mit deinem Text.
 
@@ -159,19 +161,25 @@ Die Alarmzentrale ruft selbst an. Du brauchst eine **VoIP-Instanz** (IP-Telefon 
    - Alternativ eine zweite VoIP-Instanz als eigenes IP-Telefon anlegen (FRITZ!Box › Telefonie › Telefoniegeräte › Neues Gerät › Telefon (mit und ohne Anrufbeantworter) › LAN/WLAN (IP-Telefon)). Benutzername und Kennwort in der Instanz eintragen.
    - Im IP-Telefon der FRITZ!Box **„Ausgehende Anrufe“** auf die gewünschte Rufnummer stellen. Eingehende Anrufe für dieses Telefon kannst du abschalten.
 2. **Text-to-Speech-Instanz** anlegen (Objektbaum › Instanz hinzufügen › „Text to Speech“, Windows-Stimme Deutsch).
-3. **Verarbeitungsskript der VoIP-Instanz** (Standardaktion „Keine“) so erweitern. `11111` = Klingel-Instanz, `22222` = Alarmzentrale:
+3. **Abarbeitungsskript der VoIP-Instanz** (Standardaktion „Kein(e)“): ein Skript mit diesem Inhalt anlegen und in der VoIP-Instanz unter **Abarbeitungsskript** auswählen. Es ersetzt das Skript aus dem Klingel-Abschnitt (Weg B) und findet Klingel und Alarmzentrale selbst, du musst keine IDs eintragen:
 
 ```php
 <?php
-if ($_IPS['SENDER'] == 'VoIP') {
-    if ($_IPS['EVENT'] == 'Incoming') {
-        AKLG_Ring(11111);            // nur bei der Klingel-VoIP-Instanz
+// Abarbeitungsskript der VoIP-Instanz: Klingel (Taste 11) + Alarmanruf
+if ($_IPS['SENDER'] != 'VoIP') {
+    return;
+}
+if ($_IPS['EVENT'] == 'Incoming') {
+    foreach (IPS_GetInstanceListByModuleID('{CD23C559-729E-44C1-A6DB-2C69C34EEE19}') as $id) {
+        AKLG_Ring($id);
     }
-    ALARM_VoIPEvent(22222, $_IPS['EVENT'], $_IPS['CONNECTION'], (string) ($_IPS['DATA'] ?? ''));
+}
+foreach (IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}') as $id) {
+    ALARM_VoIPEvent($id, (string) $_IPS['EVENT'], (int) ($_IPS['CONNECTION'] ?? -1), (string) ($_IPS['DATA'] ?? ''));
 }
 ```
 
-   Ohne diese Zeile hört die Anlage die Taste 1 nicht, und der Anruf geht weiter bis zum Ende der Kette.
+   Ohne dieses Skript hört die Anlage die Taste 1 nicht, und der Anruf geht weiter bis zum Ende der Kette. Wird das Skript gelöscht, steht im Meldungen-Log „Skript #… existiert nicht“, und der Testanruf meldet das im Popup (ab v1.6.1).
 4. **Alarmzentrale › Alarmanruf:** VoIP-Instanz, Text-to-Speech-Instanz und Zielnummern eintragen, z. B. `Mike 0171 1234567, Frau 0160 7654321`.
 5. **Ausgehende Rufnummer wählen (optional):** In der FRITZ!Box unter Telefonie › Eigene Rufnummern steht in der Spalte **„Vorwahl“** je Nummer ein Code, z. B. `*122#`. Diesen Code ins Feld „Ausgehende Rufnummer“ eintragen. Leer = die Nummer aus Schritt 1. Gilt die Liste der Box, an der das IP-Telefon angemeldet ist.
 6. **Testanruf** klicken. Dein Handy klingelt, du hörst „TEST“ und den Text. Taste 1 drücken, es wird aufgelegt. Im Protokoll steht „Alarmanruf bestätigt“.
@@ -180,6 +188,8 @@ if ($_IPS['SENDER'] == 'VoIP') {
 | Problem | Lösung |
 | --- | --- |
 | „Keine VoIP-Instanz ausgewählt“ | VoIP-Instanz im Formular wählen |
+| Meldungen-Log: „Fehler beim Verarbeiten von Ereignis (…): Skript #… existiert nicht“ | Abarbeitungsskript der VoIP-Instanz wurde gelöscht. Neu anlegen (Schritt 3) und in der VoIP-Instanz auswählen |
+| Protokoll: „abgelehnt oder besetzt“ direkt nach dem Wählen | FRITZ!Box lässt das IP-Telefon nicht nach draußen: „Ausgehende Anrufe“ im IP-Telefon prüfen, Vorwahl-Code prüfen, Nummer mit Ortsvorwahl eintragen |
 | Es klingelt nicht | VoIP-Instanz Status prüfen (angemeldet?). Darf das IP-Telefon nach draußen telefonieren? Vorwahl-Code richtig? |
 | Falsche Nummer wird angezeigt | „Ausgehende Anrufe“ im IP-Telefon der FRITZ!Box oder Vorwahl-Code prüfen |
 | Taste 1 beendet nichts | Zeile `ALARM_VoIPEvent` im Verarbeitungsskript fehlt. Im Debug der VoIP-Instanz siehst du, ob die Taste ankommt |
@@ -238,6 +248,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
 | 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
 | 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
+
+**Update auf Version 1.6.1:** Der Testanruf meldet Einrichtungsfehler im Popup (VoIP-Instanz nicht aktiv, Abarbeitungsskript fehlt oder ohne `ALARM_VoIPEvent`, keine Ansage). Jeder Anrufschritt (wählt, angenommen, abgelehnt, nicht abgenommen) steht im Protokoll. Neues Abarbeitungsskript ohne IDs in Abschnitt 6.
 
 **Update auf Version 1.6:** Der Alarmanruf ist eingebaut (Abschnitt 6). Er ist erst aktiv, wenn du VoIP-Instanz und Zielnummern einträgst. Neuer Schalter „Einstellung: Benachrichtigung bei Alarm“ (Standard an). Deine Einstellungen bleiben erhalten.
 

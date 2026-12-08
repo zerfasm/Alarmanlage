@@ -367,6 +367,8 @@ function SetValue($id, $value) { Kernel::setValue($id, $value); return true; }
 function RequestAction($id, $value) { Kernel::$actions[] = [$id, $value]; Kernel::setValue($id, $value); }
 
 function IPS_ScriptExists($id) { return isset(Kernel::$objects[$id]) && (Kernel::$objects[$id]['type'] ?? 0) === 3; }
+function IPS_GetConfiguration($id) { return json_encode(Kernel::$objects[$id]['props'] ?? []); }
+function IPS_GetScriptContent($id) { return Kernel::$objects[$id]['content'] ?? ''; }
 function IPS_RunScriptEx($id, $values) { Kernel::$scripts[] = [$id, $values]; return true; }
 function IPS_Sleep($ms) { Kernel::advance(intdiv($ms, 1000)); }
 

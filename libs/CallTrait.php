@@ -45,8 +45,49 @@ trait CallTrait
             return $problem;
         }
         $numbers = $this->CallNumbers();
+        $hints = $this->CallHints();
         $this->StartCallChain('TEST, ' . date('H:i'), [$numbers[0]], 1, true);
-        return 'Testanruf bei ' . $numbers[0]['name'] . ' gestartet.';
+        $job = $this->CallJob();
+        if (($job['error'] ?? '') !== '') {
+            array_unshift($hints, 'Wählen fehlgeschlagen: ' . $job['error']);
+        } elseif (($job['wave'] ?? '') === '') {
+            $hints[] = 'Keine Ansage: Text-to-Speech-Instanz wählen oder WAV-Datei eintragen (Meldungen-Log prüfen).';
+        }
+        $text = 'Testanruf bei ' . $numbers[0]['name'] . ' (' . $numbers[0]['number'] . ') gestartet.';
+        if ($hints !== []) {
+            $text .= "\n\nAchtung:\n- " . implode("\n- ", $hints);
+        }
+        return $text;
+    }
+
+    /** Hinweise zur Einrichtung, die den Anruf stören (VoIP nicht aktiv, Verarbeitungsskript fehlt, keine Ansage). */
+    private function CallHints(): array
+    {
+        $hints = [];
+        $voip = $this->ReadPropertyInteger('CallVoIP');
+        $status = (int) (IPS_GetInstance($voip)['InstanceStatus'] ?? 102);
+        if ($status !== 102) {
+            $hints[] = 'Die VoIP-Instanz #' . $voip . ' ist nicht aktiv (Status ' . $status . '). Ist das IP-Telefon in der FRITZ!Box angemeldet?';
+        }
+        // Verarbeitungsskript der VoIP-Instanz: ohne gültiges Skript kommen Taste 1 und "Ansage fertig" nicht an
+        $config = json_decode((string) @IPS_GetConfiguration($voip), true) ?: [];
+        foreach ($config as $key => $value) {
+            if (!is_int($value) || stripos((string) $key, 'script') === false) {
+                continue;
+            }
+            if ($value <= 0) {
+                $hints[] = 'In der VoIP-Instanz ist kein Verarbeitungsskript gewählt, Taste ' . $this->Cfg('CallAckKey') . ' wird nicht erkannt (INSTALLATION.md, Abschnitt 6).';
+            } elseif (!IPS_ScriptExists($value)) {
+                $hints[] = 'Das Verarbeitungsskript #' . $value . ' der VoIP-Instanz existiert nicht mehr. Neues Skript anlegen und in der VoIP-Instanz auswählen (INSTALLATION.md, Abschnitt 6).';
+            } elseif (stripos((string) @IPS_GetScriptContent($value), 'ALARM_VoIPEvent') === false) {
+                $hints[] = 'Im Verarbeitungsskript #' . $value . ' fehlt die Zeile ALARM_VoIPEvent(' . $this->InstanceID . ', ...), Taste ' . $this->Cfg('CallAckKey') . ' wird nicht erkannt.';
+            }
+        }
+        $own = trim($this->ReadPropertyString('CallWaveFile'));
+        if ($own !== '' && !is_file($own)) {
+            $hints[] = 'Die WAV-Datei ' . $own . ' wurde nicht gefunden.';
+        }
+        return $hints;
     }
 
     /** Leerer Text = alles bereit, sonst was fehlt. */
@@ -142,25 +183,38 @@ trait CallTrait
                 $target = $job['numbers'][$job['idx']];
                 // Vorwahl der FRITZ!Box (z. B. *122#) wählt die ausgehende Rufnummer für diesen Anruf
                 $dial = preg_replace('/\s+/', '', $this->Cfg('CallPrefix')) . $target['number'];
+                $job['error'] = '';
                 try {
-                    $job['conn'] = (int) VoIP_Connect($voip, $dial);
+                    $conn = @VoIP_Connect($voip, $dial);
+                    $job['conn'] = is_numeric($conn) ? (int) $conn : -1;
+                    if ($job['conn'] < 0) {
+                        $job['error'] = 'VoIP_Connect lieferte keine Verbindung';
+                    }
                 } catch (Throwable $e) {
                     $job['conn'] = -1;
-                    $this->LogMessage('Alarmanruf: ' . $e->getMessage(), KL_WARNING);
+                    $job['error'] = $e->getMessage();
                 }
                 $job['phase'] = 'ring';
                 $job['since'] = $now;
-                $this->SendDebug('Anruf', 'wähle ' . $dial, 0);
+                $this->AddLog('Anruf ' . $target['name'] . ': wähle ' . $dial . ($job['error'] !== '' ? ' – Fehler: ' . $job['error'] : ''), 'info');
+                if ($job['error'] !== '') {
+                    $this->LogMessage('Alarmanruf: ' . $job['error'], KL_WARNING);
+                }
                 break;
 
             case 'ring':
                 $c = $this->CallConnection($voip, $job['conn']);
                 if ($c['Connected'] ?? false) {
+                    $this->AddLog('Anruf ' . $job['numbers'][$job['idx']]['name'] . ': angenommen, Ansage läuft', 'info');
                     $job['phase'] = 'talk';
                     $job['plays'] = 0;
                     $job = $this->CallPlay($voip, $job);
-                } elseif (($c['Disconnected'] ?? false) || $job['conn'] < 0 || $now - $job['since'] >= max(5, $this->Cfg('CallRingSeconds'))) {
-                    $job = $this->CallNext($job, 'nicht erreicht');
+                } elseif ($job['conn'] < 0) {
+                    $job = $this->CallNext($job, 'Wählen fehlgeschlagen');
+                } elseif ($c['Disconnected'] ?? false) {
+                    $job = $this->CallNext($job, 'abgelehnt oder besetzt (aufgelegt nach ' . ($now - $job['since']) . ' s)');
+                } elseif ($now - $job['since'] >= max(5, $this->Cfg('CallRingSeconds'))) {
+                    $job = $this->CallNext($job, 'nicht abgenommen');
                 }
                 break;
 
@@ -217,7 +271,7 @@ trait CallTrait
     private function CallNext(array $job, string $why): array
     {
         $target = $job['numbers'][$job['idx']];
-        $this->SendDebug('Anruf', $target['name'] . ': ' . $why, 0);
+        $this->AddLog('Anruf ' . $target['name'] . ': ' . $why, 'info');
         $this->CallHangUp($job);
         $job['idx']++;
         if ($job['idx'] >= count($job['numbers'])) {
@@ -270,6 +324,7 @@ trait CallTrait
         }
         $tts = $this->ReadPropertyInteger('CallTTS');
         if ($tts <= 0 || !IPS_InstanceExists($tts) || !function_exists('TTS_GenerateFile')) {
+            $this->AddLog('Anruf: keine Ansage (keine Text-to-Speech-Instanz gewählt)', 'info');
             return '';
         }
         $text = $this->FillText($this->Cfg('CallText'), ['melder' => $reason, 'taste' => $this->Cfg('CallAckKey')]);
@@ -278,8 +333,10 @@ trait CallTrait
             if (TTS_GenerateFile($tts, $text, $file, 6)) {
                 return $file;
             }
+            $this->AddLog('Anruf: Text-to-Speech konnte keine Ansage erzeugen', 'info');
         } catch (Throwable $e) {
             $this->LogMessage('Text-to-Speech: ' . $e->getMessage(), KL_WARNING);
+            $this->AddLog('Anruf: Text-to-Speech-Fehler: ' . $e->getMessage(), 'info');
         }
         return '';
     }

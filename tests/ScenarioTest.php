@@ -1254,5 +1254,38 @@ $msg = $w->alarm->TestCall();
 check(\VoipSim::$dialed === ['*122#0152111222'] && str_contains($msg, 'Sohn'), 'Testanruf nutzt Zielnummer aus der Variable: ' . $msg);
 check(str_contains(\VoipSim::$tts[0][0], 'TEST'), 'Testansage');
 
+
+scenario('49. Testanruf meldet Einrichtungsfehler (v1.6.1)');
+\VoipSim::reset();
+$w = callWorld();
+$voip = $w->alarm->_getProperty('CallVoIP');
+Kernel::$objects[$voip]['props']['ScriptID'] = 50221;
+$msg = $w->alarm->TestCall();
+check(str_contains($msg, '#50221') && str_contains($msg, 'existiert nicht'), 'gelöschtes Abarbeitungsskript wird gemeldet');
+$sid = Kernel::newId();
+Kernel::$objects[$sid] = ['type' => 3, 'parent' => 0, 'ident' => '', 'name' => 'VoIP', 'content' => '<?php AKLG_Ring(1);'];
+Kernel::$objects[$voip]['props']['ScriptID'] = $sid;
+Kernel::advance(60);
+\VoipSim::reset();
+$msg = $w->alarm->TestCall();
+check(str_contains($msg, 'fehlt die Zeile ALARM_VoIPEvent'), 'Skript ohne ALARM_VoIPEvent wird gemeldet');
+Kernel::$objects[$sid]['content'] = '<?php ALARM_VoIPEvent($id, $_IPS["EVENT"], $_IPS["CONNECTION"], "");';
+Kernel::advance(60);
+\VoipSim::reset();
+$msg = $w->alarm->TestCall();
+check(!str_contains($msg, 'Achtung'), 'alles richtig: keine Warnung: ' . $msg);
+Kernel::$objects[$voip]['status'] = 104;
+$msg = $w->alarm->TestCall();
+check(str_contains($msg, 'nicht aktiv'), 'VoIP-Instanz nicht aktiv wird gemeldet');
+Kernel::$objects[$voip]['status'] = 102;
+Kernel::advance(60);
+\VoipSim::reset();
+Kernel::advance(2);
+$w->alarm->TestCall();
+$c = array_key_last(\VoipSim::$conns);
+\VoipSim::$conns[$c]['Disconnected'] = true;
+Kernel::advance(2);
+check(str_contains($w->alarm->_value('Protokoll'), 'abgelehnt oder besetzt'), 'Abgelehnter Anruf steht im Protokoll');
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);
