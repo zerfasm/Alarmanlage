@@ -1138,5 +1138,45 @@ array_map('unlink', glob($dir . '/*/*'));
 array_map('rmdir', glob($dir . '/*'));
 @rmdir($dir);
 
+scenario('45. Klingel-Bilder: per Telegram und zusätzlich im eigenen Ordner');
+$base = sys_get_temp_dir() . '/alarm-klingel-' . getmypid();
+@mkdir($base . '/Klingel/2026-09-01', 0777, true);
+file_put_contents($base . '/Klingel/2026-09-01/alt.jpg', JPEG);
+$w = cameraWorld('2026-12-08 14:30:00', [
+    'ArchiveEnabled' => true, 'ArchiveDir' => $base . '/Haustuer', 'ArchiveKeepDays' => 30,
+    'BellArchiveEnabled' => true, 'BellArchiveDir' => $base . '/Klingel\\', 'BellArchiveCount' => 4, 'BellArchiveInterval' => 1,
+    'BellCount' => 2, 'BellInterval' => 3, 'TelegramChatIDs' => '111'
+]);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+$bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
+$bell = new Klingel($bellId);
+$bell->Create();
+$bell->_setProperty('TextScript', 'Klingel Mike, {zeit}');
+$bell->_setProperty('CameraInstance', $w->cam->_id());
+$bell->ApplyChanges();
+Kernel::$http = [];
+$bell->Ring();
+Kernel::advance(6);
+$files = glob($base . '/Klingel/2026-12-08/*.jpg');
+check(count(telegramPhotos()) === 2 && telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'] === 'Klingel Mike, 14:30 (1/2)', 'Telegram wie gehabt: 2 Bilder "Klingel Mike"');
+check(count($files) === 4 && basename($files[0]) === 'Klingel_14-30-00_1.jpg', 'zusätzlich 4 Bilder in Klingel/2026-12-08/Klingel_14-30-00_1..4.jpg');
+check(!is_dir($base . '/Haustuer/2026-12-08'), 'Haustür-Ordner bleibt leer (getrennte Ordner)');
+check(!is_dir($base . '/Klingel/2026-09-01'), 'Aufräumen gilt auch für den Klingel-Ordner');
+Kernel::advance(40);
+$w->cam->RequestAction('CfgOnBell', false);
+Kernel::$http = [];
+$bell->Ring();
+Kernel::advance(6);
+check(count(telegramPhotos()) === 0 && count(glob($base . '/Klingel/2026-12-08/*.jpg')) === 8, 'Telegram beim Klingeln aus: wird trotzdem abgelegt');
+Kernel::advance(40);
+$w->cam->RequestAction('CfgBellArchiveEnabled', false);
+$bell->Ring();
+Kernel::advance(6);
+check(count(glob($base . '/Klingel/2026-12-08/*.jpg')) === 8, 'Schalter Klingel-Ordner aus: nichts abgelegt');
+array_map('unlink', glob($base . '/*/*/*'));
+array_map('rmdir', glob($base . '/*/*'));
+array_map('rmdir', glob($base . '/*'));
+@rmdir($base);
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

@@ -40,6 +40,7 @@ Updates spielst du später ein, indem du die Dateien auf GitHub ersetzt und im M
 - Unten Preset eintragen und **Bild per Telegram senden** drücken: Die Kamera fährt hin und schickt ein Bild.
 - In der App kannst du mit **Kamera aktiv** alles ein- und ausschalten.
 - **Bilder im Ordner ablegen (optional):** Haken „Haustür-Bilder im Ordner ablegen“, Ordner z. B. `D:\Pictures\Cams\Eingang_EG\` (Pfad auf dem Rechner, auf dem Symcon läuft; der Dienst braucht dort Schreibrechte), Format Tagesordner z. B. `Y-m-d`, Anzahl Bilder, Abstand und wie viele Tage die Ordner behalten werden (0 = nie löschen). Testen: Haustür öffnen, danach zeigt „Letztes abgelegtes Bild“ den Dateinamen.
+- **Klingel-Bilder im Ordner ablegen (optional, ab v1.5.5):** im selben Bereich unter „Klingel“: Haken „Klingel-Bilder im Ordner ablegen“, eigener Ordner z. B. `D:\Pictures\Cams\Klingel\`, Anzahl Bilder und Abstand. Das ist zusätzlich zu den Telegram-Bildern und dient der Beweissicherung (z. B. für die Polizei). Format der Tagesordner und „Tagesordner behalten“ gelten für beide Ordner.
 - **Klingel:** „Bilder beim Klingeln“ an, Preset für die Haustür (z. B. 3), Anzahl Bilder und Abstand einstellen.
 
 ### Klingel (optional)
@@ -202,6 +203,9 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 22 | Batterie eines Kontakts entnehmen, dann Nacht wählen | Push „Scharf trotz Störung“ |
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
 | 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
+| 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
+
+**Update auf Version 1.5.5:** Klingel-Bilder können zusätzlich in einem eigenen Ordner abgelegt werden (Kamera-Instanz › „Bilder im Ordner ablegen“ › Klingel). Standardmäßig aus.
 
 **Update auf Version 1.5.4:** Kamera kann bei jedem Öffnen der Haustür Bilder in einem Ordner ablegen, je Tag ein Unterordner, mit automatischem Aufräumen. Standardmäßig aus, in der Kamera-Instanz unter „Bilder im Ordner ablegen“ einschalten.
 

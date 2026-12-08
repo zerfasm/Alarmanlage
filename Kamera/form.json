@@ -117,11 +117,16 @@
         },
         {
             "type": "ExpansionPanel",
-            "caption": "Bilder im Ordner ablegen (Haustür)",
+            "caption": "Bilder im Ordner ablegen (Haustür und Klingel)",
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Bei jedem Öffnen der Haustür (egal ob scharf oder unscharf) werden Bilder im Ordner abgelegt, je Tag ein Unterordner. Die Haustür ist der Melder mit Haken \"Verzögert\" in der Alarmzentrale."
+                    "caption": "Zur Beweissicherung: Bilder auf dem Symcon-Rechner ablegen, je Tag ein Unterordner. Haustür = bei jedem Öffnen (Melder mit Haken \"Verzögert\", egal ob scharf). Klingel = bei jedem Klingeln, zusätzlich zu Telegram."
+                },
+                {
+                    "type": "Label",
+                    "caption": "Haustür",
+                    "bold": true
                 },
                 {
                     "type": "CheckBox",
@@ -135,11 +140,6 @@
                     "width": "600px"
                 },
                 {
-                    "type": "ValidationTextBox",
-                    "name": "ArchiveFolderFormat",
-                    "caption": "Format Tagesordner (Y = Jahr, m = Monat, d = Tag), z. B. Y-m-d = 2026-12-08, d.m.Y = 08.12.2026"
-                },
-                {
                     "type": "NumberSpinner",
                     "name": "ArchiveCount",
                     "caption": "Bilder pro Öffnen",
@@ -151,6 +151,45 @@
                     "caption": "Abstand zwischen den Bildern",
                     "suffix": "Sekunden",
                     "minimum": 1
+                },
+                {
+                    "type": "Label",
+                    "caption": "Klingel",
+                    "bold": true
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "BellArchiveEnabled",
+                    "caption": "Klingel-Bilder im Ordner ablegen"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "BellArchiveDir",
+                    "caption": "Ordner für Klingel-Bilder, z. B. D:\\Pictures\\Cams\\Klingel\\",
+                    "width": "600px"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "BellArchiveCount",
+                    "caption": "Bilder pro Klingeln",
+                    "minimum": 1
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "BellArchiveInterval",
+                    "caption": "Abstand zwischen den Bildern",
+                    "suffix": "Sekunden",
+                    "minimum": 1
+                },
+                {
+                    "type": "Label",
+                    "caption": "Für beide",
+                    "bold": true
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "ArchiveFolderFormat",
+                    "caption": "Format Tagesordner (Y = Jahr, m = Monat, d = Tag), z. B. Y-m-d = 2026-12-08, d.m.Y = 08.12.2026"
                 },
                 {
                     "type": "NumberSpinner",
