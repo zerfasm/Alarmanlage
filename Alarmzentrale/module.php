@@ -47,6 +47,7 @@ class Alarmzentrale extends IPSModule
         $this->RegisterAttributeString('SettingsSeed', '{}');
         $this->RegisterAttributeString('CameraHint', '');
         $this->RegisterPropertyBoolean('HintLightEnabled', true);
+        $this->RegisterPropertyInteger('HintBlinkInterval', 3);
 
         // Darstellung (v1.7)
         $this->RegisterPropertyBoolean('UseFolders', true);
@@ -162,6 +163,7 @@ class Alarmzentrale extends IPSModule
         $this->RegisterAttributeBoolean('NightActive', false);
         $this->RegisterAttributeBoolean('NightWarned', false);
         $this->RegisterAttributeBoolean('BlinkOn', false);
+        $this->RegisterAttributeBoolean('BlinkActive', false);
         $this->RegisterAttributeBoolean('PendingArmActive', false);
         $this->RegisterAttributeString('EchoRestore', '{}');
         $this->RegisterAttributeString('CallJob', '{}');
@@ -260,6 +262,7 @@ class Alarmzentrale extends IPSModule
         $this->RegisterVar('bool', 'Gastmodus', 'Gastmodus (keine Automatik)', '~Switch', 100, true);
         $this->RegisterVar('int', 'TrotzdemScharf', 'Trotzdem scharf schalten', 'ALARM.TrotzdemScharf', 110, true);
         $this->RegisterVar('int', 'Quittieren', 'Quittieren', 'ALARM.Quittieren', 120, true);
+        $this->RegisterVar('bool', 'Entschaerfen', 'Alarmanlage entschärfen', 'ALARM.Entschaerfen', 115, true);
         $this->RegisterVar('string', 'LetztesEreignis', 'Letztes Ereignis', '', 190);
         $this->RegisterVar('string', 'Protokoll', 'Protokoll', '~HTMLBox', 200);
         $this->RegisterVar('int', 'ProtokollLeeren', 'Protokoll leeren', 'ALARM.ProtokollLeeren', 210, true);
@@ -342,6 +345,11 @@ class Alarmzentrale extends IPSModule
                 break;
             case 'Quittieren':
                 $this->Acknowledge();
+                break;
+            case 'Entschaerfen':
+                // Ein Tipp genügt: Schalter springt danach wieder zurück.
+                $this->Acknowledge();
+                $this->SetVar('Entschaerfen', false);
                 break;
             case 'T_ExitDone':
                 $this->OnExitDone();
@@ -1126,25 +1134,40 @@ class Alarmzentrale extends IPSModule
         }
     }
 
+    /**
+     * Hinweislicht während der Eingangsverzögerung. Blinktakt einstellbar (Standard 3 s), 0 = Dauerlicht.
+     * Homematic-Funk verträgt kein Schalten im Sekundentakt: die Zentrale arbeitet die Befehle sonst
+     * verspätet ab, und das Licht blinkt weiter, obwohl die Anlage schon aus ist.
+     */
     private function StartBlink(): void
     {
-        if ($this->ReadPropertyInteger('HintLight') > 0 && $this->Cfg('HintLightEnabled')) {
-            $this->SetTimerInterval('Blink', 1000);
+        if ($this->ReadPropertyInteger('HintLight') <= 0 || !$this->Cfg('HintLightEnabled')) {
+            return;
         }
+        $this->WriteAttributeBoolean('BlinkActive', true);
+        $interval = $this->Cfg('HintBlinkInterval');
+        if ($interval <= 0) {
+            $this->WriteAttributeBoolean('BlinkOn', true);
+            $this->SwitchLight($this->ReadPropertyInteger('HintLight'), true);
+            return;
+        }
+        $this->SetTimerInterval('Blink', max(2, $interval) * 1000);
+        $this->OnBlink();
     }
 
     private function StopBlink(): void
     {
         $this->SetTimerInterval('Blink', 0);
-        if ($this->ReadAttributeBoolean('BlinkOn')) {
+        if ($this->ReadAttributeBoolean('BlinkOn') || $this->ReadAttributeBoolean('BlinkActive')) {
             $this->WriteAttributeBoolean('BlinkOn', false);
+            $this->WriteAttributeBoolean('BlinkActive', false);
             $this->SwitchLight($this->ReadPropertyInteger('HintLight'), false);
         }
     }
 
     private function OnBlink(): void
     {
-        if ($this->GetVar('Zustand') !== self::S_ENTRY) {
+        if ($this->GetVar('Zustand') !== self::S_ENTRY || !$this->Cfg('HintLightEnabled')) {
             // Blinken gehört nur zur Eingangsverzögerung: in jedem anderen Zustand sofort aus.
             $this->SetTimerInterval('Blink', 0);
             $this->WriteAttributeBoolean('BlinkOn', true);
@@ -1704,6 +1727,12 @@ class Alarmzentrale extends IPSModule
             [6, 'ALARM', 'Alert', 0xFF2E7E]
         ]);
         $this->IntegerProfile('ALARM.Quittieren', '', [[1, 'Quittieren / Unscharf', 'Ok', 0x0B7A55]]);
+        if (!IPS_VariableProfileExists('ALARM.Entschaerfen')) {
+            IPS_CreateVariableProfile('ALARM.Entschaerfen', VARIABLETYPE_BOOLEAN);
+        }
+        IPS_SetVariableProfileIcon('ALARM.Entschaerfen', 'LockOpen');
+        IPS_SetVariableProfileAssociation('ALARM.Entschaerfen', false, 'Entschärfen', 'LockOpen', 0x0B7A55);
+        IPS_SetVariableProfileAssociation('ALARM.Entschaerfen', true, 'Entschärfen …', 'LockOpen', 0x0B7A55);
         $this->IntegerProfile('ALARM.TrotzdemScharf', '', [[1, 'Trotzdem scharf schalten', 'Lock', 0xFF2E7E]]);
         $this->IntegerProfile('ALARM.ProtokollLeeren', '', [[1, 'Protokoll leeren', 'Close', -1]]);
         foreach (['ALARM.Minuten' => ' min', 'ALARM.Prozent' => ' %', 'ALARM.Anzahl' => ''] as $name => $suffix) {
@@ -1752,7 +1781,7 @@ class Alarmzentrale extends IPSModule
         ];
     }
 
-    /** Modus, Gastmodus, Trotzdem scharf und Quittieren bleiben direkt an der Alarmzentrale. */
+    /** Modus, Gastmodus, Trotzdem scharf, Entschärfen und Quittieren bleiben direkt an der Alarmzentrale. */
     protected function FolderAssignments(): array
     {
         return [
@@ -1795,6 +1824,7 @@ class Alarmzentrale extends IPSModule
             'CfgWarnOnArm' => 'Ueberwachung',
             'CfgSabotageAlwaysAlarm' => 'Ueberwachung',
             'CfgHintLightEnabled' => 'Ueberwachung',
+            'CfgHintBlinkInterval' => 'Ueberwachung',
             'CfgAlarmAllLights' => 'Ueberwachung',
             'CfgAlarmNotify' => 'Benachrichtigung',
             'CfgNotifyInfo' => 'Benachrichtigung',
@@ -1935,6 +1965,7 @@ class Alarmzentrale extends IPSModule
             'ShutterThreshold'  => ['int', 'Rollladen unten bis', $this->SettingSlider(0, 100, 1, ' %')],
             'MaxFalseTriggers'  => ['int', 'Sperre nach Auslösungen', $this->SettingSlider(0, 10, 1, '')],
             'HintLightEnabled'  => ['bool', 'Hinweislicht', '~Switch'],
+            'HintBlinkInterval' => ['int', 'Hinweislicht Blinktakt (0 = Dauerlicht)', $this->SettingSlider(0, 10, 1, ' s', 'Bulb')],
             'AlarmAllLights'    => ['bool', 'Bei Alarm alle Lichter an', '~Switch'],
             'MonitorSabotage'   => ['bool', 'Sabotage überwachen', '~Switch'],
             'MonitorBattery'    => ['bool', 'Batterie überwachen', '~Switch'],

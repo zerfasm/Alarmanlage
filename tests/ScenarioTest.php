@@ -720,7 +720,7 @@ foreach (['Alarmzentrale' => $w->alarmId, 'Anwesenheit' => $w->presId, 'Simulati
     }
 }
 check($bad === [], 'alle Einstell-Variablen haben Aktion und bedienbare Darstellung' . ($bad ? ': ' . implode('; ', $bad) : ''));
-check($sliders === 33 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
+check($sliders === 34 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
 $w->alarm->RequestAction('CfgExitDelay', 5000);
 check($w->a('CfgExitDelay') === 600, 'zu großer Wert wird auf das Maximum begrenzt');
 $w->sim->RequestAction('CfgSunsetOffset', -30);
@@ -1346,7 +1346,7 @@ $before = [];
 foreach ($direct() as $id) {
     $before[Kernel::$objects[$id]['ident']] = $id;
 }
-check(count($before) === 75 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 75 Variablen direkt unter der Alarmzentrale');
+check(count($before) === 77 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 77 Variablen direkt unter der Alarmzentrale');
 Kernel::$objects[$before['CfgNightStart']]['name'] = 'Einstellung: Nacht ab';
 Kernel::$objects[$before['CfgExitDelay']]['name'] = 'Meine Ausgangszeit';
 Kernel::$objects[$before['CfgUsePushover']]['customAction'] = 77777;
@@ -1357,10 +1357,10 @@ $after = [];
 foreach (array_keys($before) as $ident) {
     $after[$ident] = $w->alarm->_vid($ident);
 }
-check($after === $before, 'alle 75 Variablen haben dieselbe ID wie vorher');
+check($after === $before, 'alle 77 Variablen haben dieselbe ID wie vorher');
 $names = array_map(fn ($id) => Kernel::$objects[$id]['name'], $direct());
 sort($names);
-check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 4 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
+check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Alarmanlage entschärfen', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 5 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
 $folderOf = fn (string $ident) => IPS_GetName(IPS_GetParent($after[$ident]));
 check($folderOf('Zustand') === 'Status' && $folderOf('Alarmanruf') === 'Ausgänge' && $folderOf('ProtokollLeeren') === 'Protokoll' && $folderOf('CfgLogSize') === 'Protokoll', 'Status, Ausgänge, Protokoll richtig einsortiert');
 check($folderOf('CfgNightStart') === 'Nacht' && $folderOf('CfgCallNumbers') === 'Alarmanruf' && $folderOf('CfgTextAlarm') === 'Ansagetexte' && $folderOf('CfgMonitorSabotage') === 'Überwachung & Licht', 'Einstellungen in Unterordnern');
@@ -1370,7 +1370,7 @@ $cfgCount = 0;
 foreach ($after as $ident => $id) {
     $cfgCount += strpos($ident, 'Cfg') === 0 ? 1 : 0;
 }
-check($cfgCount === 58, '58 Einstellungen');
+check($cfgCount === 59, '59 Einstellungen');
 check(Kernel::$objects[$after['CfgNightStart']]['name'] === 'Nacht ab' && Kernel::$objects[$after['CfgExitDelay']]['name'] === 'Meine Ausgangszeit', 'Präfix "Einstellung:" entfällt, eigener Name bleibt');
 check(Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777, 'eigene Aktion auf einer Variable bleibt');
 
@@ -1414,7 +1414,7 @@ check($w->a('CfgAlarmDuration') === 300, 'ausgeblendet trotzdem änderbar');
 $restart->_setProperty('UseFolders', false);
 $restart->ApplyChanges();
 $back = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $direct());
-check(count($back) === 75 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
+check(count($back) === 77 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
 check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777 && $restart->_vid('CfgExitDelay') === $before['CfgExitDelay'], 'IDs gleich, eigene Aktion bleibt');
 visuAction($after['CfgExitDelay'], 40);
 check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
@@ -1538,6 +1538,33 @@ $w = new World('2026-12-08 17:00:00');
 IPS_SetProperty($w->alarmId, 'HintLight', $w->hint);
 $w->alarm->RequestAction('T_Blink', 0);
 check($w->v($w->hint) === false, 'verirrtes Blinken außerhalb der Eingangsverzögerung: Licht aus');
+
+
+scenario('57. Ein Tipp auf „Alarmanlage entschärfen“, Hinweislicht für Homematic (v1.8.4)');
+$w = new World('2026-12-08 18:00:00', [], []);
+$w->alarm->RequestAction('Modus', 3);
+Kernel::advance(61);
+Kernel::$actions = [];
+$w->open('Haustür');
+Kernel::advance(10);
+$switches = count(array_filter(Kernel::$actions, fn ($a) => $a[0] === $w->hint));
+check($switches >= 3 && $switches <= 5, 'Blinktakt 3 s: in 10 s nur ' . $switches . ' Schaltbefehle (vorher 10)');
+visuAction($w->alarm->_vid('Entschaerfen'), true);
+Kernel::flush();
+check($w->state() === 'Unscharf' && $w->v($w->hint) === false, 'ein Tipp: sofort unscharf, Hinweislicht aus');
+check($w->a('Entschaerfen') === false, 'Knopf springt zurück');
+Kernel::advance(300);
+check($w->a('Alarm') === false && !$w->notified('ALARM: '), 'kein Alarm, kein Anruf');
+$w = new World('2026-12-08 18:00:00', [], []);
+$w->alarm->RequestAction('CfgHintBlinkInterval', 0);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+Kernel::$actions = [];
+$w->open('Haustür');
+Kernel::advance(20);
+check($w->v($w->hint) === true && count(array_filter(Kernel::$actions, fn ($a) => $a[0] === $w->hint)) === 1, 'Blinktakt 0: Dauerlicht, ein einziger Schaltbefehl');
+$w->alarm->RequestAction('CfgHintLightEnabled', false);
+check($w->v($w->hint) === false, 'Schalter Hinweislicht aus: Licht sofort aus');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

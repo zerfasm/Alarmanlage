@@ -376,6 +376,14 @@
                     "caption": "Hinweislicht verwenden"
                 },
                 {
+                    "type": "NumberSpinner",
+                    "name": "HintBlinkInterval",
+                    "caption": "Blinktakt (0 = Dauerlicht, Homematic: mind. 3 s empfohlen)",
+                    "suffix": " s",
+                    "minimum": 0,
+                    "maximum": 10
+                },
+                {
                     "type": "SelectVariable",
                     "name": "HintLight",
                     "caption": "Hinweislicht, blinkt während der Eingangsverzögerung (optional)"
