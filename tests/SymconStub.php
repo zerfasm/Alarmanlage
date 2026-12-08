@@ -150,6 +150,7 @@ class IPSModule
     public function _getProperty(string $name) { return $this->properties[$name]; }
     protected function RequireParent($moduleID) {}
     public function _id(): int { return $this->InstanceID; }
+    public function _status() { return $this->status; }
     public function _value(string $ident) { return $this->GetValue($ident); }
 
     public function _setProperty(string $name, $value): void
@@ -302,6 +303,7 @@ function IPS_GetKernelRunlevel() { return KR_READY; }
 function IPS_InstanceExists($id) { return isset(Kernel::$objects[$id]) && Kernel::$objects[$id]['type'] === OBJECTTYPE_INSTANCE; }
 function IPS_VariableExists($id) { return isset(Kernel::$objects[$id]) && Kernel::$objects[$id]['type'] === OBJECTTYPE_VARIABLE; }
 function IPS_GetInstance($id) { $o = Kernel::$objects[$id]; return ['InstanceStatus' => $o['status'], 'ConnectionID' => $o['parentIO'] ?? 0, 'ModuleInfo' => ['ModuleID' => $o['moduleID']]]; }
+function IPS_GetInstanceList() { return array_keys(array_filter(Kernel::$objects, fn ($o) => $o['type'] === OBJECTTYPE_INSTANCE)); }
 function IPS_SetProperty($id, $name, $value) { Kernel::$objects[$id]['props'][$name] = $value; Kernel::$objects[$id]['changed'] = true; return true; }
 function IPS_HasChanges($id) { return !empty(Kernel::$objects[$id]['changed']); }
 function IPS_ApplyChanges($id) { Kernel::$objects[$id]['changed'] = false; Kernel::$objects[$id]['applied'] = (Kernel::$objects[$id]['applied'] ?? 0) + 1; return true; }

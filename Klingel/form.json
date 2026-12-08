@@ -7,12 +7,12 @@
         {
             "type": "ValidationTextBox",
             "name": "Host",
-            "caption": "IP-Adresse dieser FRITZ!Box, z. B. 192.168.178.2 (stellt den Client Socket auf Port 1012 ein)"
+            "caption": "IP-Adresse der FRITZ!Box mit der Türsprechanlage, z. B. 192.168.2.99 (stellt den eigenen Client Socket auf Port 1012 ein)"
         },
         {
             "type": "ValidationTextBox",
             "name": "Number",
-            "caption": "Ausgehende Rufnummer der Türsprechanlage, z. B. 0301234567"
+            "caption": "Rufnummer(n) der Türsprechanlage, mehrere mit Komma, z. B. 026029924991, 11, 12"
         },
         {
             "type": "ValidationTextBox",
@@ -43,6 +43,22 @@
             "caption": "Kamera-Instanz (schickt das Bild)"
         },
         {
+            "type": "ValidationTextBox",
+            "name": "TextMonitor",
+            "caption": "Telegram-Text, wenn über den Anrufmonitor erkannt (z. B. \"Klingel Eltern, {zeit}\")",
+            "width": "600px"
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "TextScript",
+            "caption": "Telegram-Text bei AKLG_Ring aus deinem Skript, z. B. VoIP (z. B. \"Klingel Mike, {zeit}\")",
+            "width": "600px"
+        },
+        {
+            "type": "Label",
+            "caption": "{zeit} wird durch die Uhrzeit ersetzt. Für weitere Tasten im Skript: AKLG_RingText($id, 'eigener Text')."
+        },
+        {
             "type": "Label",
             "caption": "Tipp: Unter \"Letzter Eintrag Anrufmonitor\" siehst du nach dem Klingeln, welche Rufnummer die Box gemeldet hat."
         }
@@ -64,6 +80,11 @@
             "code": 104,
             "icon": "inactive",
             "caption": "Bitte die ausgehende Rufnummer der Türsprechanlage eintragen"
+        },
+        {
+            "code": 201,
+            "icon": "error",
+            "caption": "Der verbundene Client Socket gehört auch zu einer anderen Instanz (z. B. FRITZ!Box-Modul). Bitte unter \"Gateway ändern\" einen eigenen Client Socket für diese FRITZ!Box wählen."
         }
     ]
 }

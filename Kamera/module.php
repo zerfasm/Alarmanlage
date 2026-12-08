@@ -110,10 +110,16 @@ class Kamera extends IPSModule
     /** Von der Klingel-Instanz: Bilder schicken, wenn jemand klingelt (unabhängig vom Modus der Alarmanlage). */
     public function Doorbell(): bool
     {
+        return $this->DoorbellText('Es klingelt an der Haustür, ' . date('H:i'));
+    }
+
+    /** Wie Doorbell, aber mit eigenem Text als Bildunterschrift (z. B. "Klingel Mike"). */
+    public function DoorbellText(string $Text): bool
+    {
         if (!$this->GetValue('Aktiv') || !$this->Cfg('OnBell')) {
             return false;
         }
-        return $this->StartSeries('Es klingelt an der Haustür, ' . date('H:i'), $this->ReadPropertyInteger('BellPreset'), 0, $this->Cfg('BellCount'), $this->Cfg('BellInterval'));
+        return $this->StartSeries($Text, $this->ReadPropertyInteger('BellPreset'), 0, $this->Cfg('BellCount'), $this->Cfg('BellInterval'));
     }
 
     /** Für eigene Skripte: Bilderserie mit Bildunterschrift, optional nach dem Anfahren eines Presets. */

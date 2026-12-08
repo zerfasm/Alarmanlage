@@ -41,12 +41,70 @@ Updates spielst du später ein, indem du die Dateien auf GitHub ersetzt und im M
 - In der App kannst du mit **Kamera aktiv** alles ein- und ausschalten.
 - **Klingel:** „Bilder beim Klingeln“ an, Preset für die Haustür (z. B. 3), Anzahl Bilder und Abstand einstellen.
 
-### Klingel (optional, ab v1.5)
-- An der **zweiten FRITZ!Box** (der mit der Türsprechanlage) den Anrufmonitor einschalten: an einem Telefon, das an dieser Box angemeldet ist, `#96*5*` wählen. Ausschalten geht mit `#96*4*`.
-- Instanz **Klingel** anlegen. Symcon legt dazu einen Client Socket an.
-- **IP-Adresse** der zweiten FRITZ!Box eintragen (z. B. `192.168.178.2`). Das Modul stellt den Client Socket auf Port 1012 ein.
-- **Ausgehende Rufnummer** der Türsprechanlage eintragen. Welche Nummer die Box meldet, siehst du nach einmal Klingeln in der Variable „Letzter Eintrag Anrufmonitor“ (4. Feld nach `CALL`). Optional die Nebenstelle (3. Feld).
-- **Kamera-Instanz** auswählen, dann **Klingeln testen** drücken.
+### Klingel (optional)
+
+Die Kamera schickt Bilder, wenn jemand klingelt. Welcher Weg passt, hängt davon ab, wohin die Klingeltaste in der FRITZ!Box weiterleitet (Telefonie › Telefoniegeräte › Türsprechanlage › „Klingeln weiterleiten an“):
+
+| Klingeltaste leitet weiter an | Weg | Beispiel |
+| --- | --- | --- |
+| eine **Rufnummer** (extern) | **A: Anrufmonitor** | Taste 12 „Eltern“ → 026026867572 |
+| eine **Rufgruppe** oder ein Telefon (nur intern) | **B: Symcon als IP-Telefon (VoIP)** | Taste 11 „Mike“ → Rufgruppe |
+
+Interne Anrufe meldet die FRITZ!Box nicht im Anrufmonitor, deshalb braucht eine Rufgruppe den Weg B. Beide Wege lassen sich zusammen nutzen und schicken ihren eigenen Text.
+
+Zuerst die Instanz **Klingel** anlegen (siehe A, Schritt 2) und dort die **Kamera-Instanz** auswählen. In der Kamera „Bilder beim Klingeln“ einschalten, dazu das Preset (z. B. 3 = Haustür), die Anzahl Bilder und den Abstand.
+
+#### A: Klingel über den Anrufmonitor (Taste ruft eine Rufnummer an)
+
+1. **Anrufmonitor einschalten** an der FRITZ!Box, an der die **Türsprechanlage** eingerichtet ist (bei Mike die 192.168.2.99, eine zweite Box als IP-Client). Dazu an einem Telefon, das **an dieser Box** angemeldet ist, `#96*5*` wählen und auflegen. Ein Telefon an einer anderen Box schaltet nur deren Anrufmonitor ein. Ist dort kein Telefon angemeldet, kurz ein DECT-Mobilteil oder ein analoges Telefon anschließen oder die FRITZ!App Fon mit dieser Box verbinden. Die Einstellung bleibt danach erhalten. Ausschalten geht mit `#96*4*`.
+2. **Eigenen Client Socket anlegen:** Instanz hinzufügen › **Client Socket**, Name z. B. „Client Socket Klingel“, Host = IP der Box mit Türsprechanlage (z. B. `192.168.2.99`), Port `1012`, „Öffnen“ an. Danach Instanz hinzufügen › **Klingel**. Fragt Symcon nach der übergeordneten Instanz, diesen neuen Socket wählen. Später geht das in der Klingel-Instanz über **„Gateway ändern“**.
+3. **Klingel-Instanz einstellen:**
+   - **IP-Adresse** der Box mit Türsprechanlage (z. B. `192.168.2.99`). Das Modul hält seinen Socket damit auf dieser IP und Port 1012.
+   - **Rufnummer(n) der Türsprechanlage:** die Nummer bei „Ausgehende Rufe über“ in den Einstellungen der Türsprechanlage (z. B. `026029924991`). Mehrere Nummern mit Komma trennen.
+   - Haken **CALL** und **RING** an lassen, **Nebenstelle** leer lassen.
+   - **Text: Klingel über Anrufmonitor**, z. B. `Klingel Eltern, {zeit}`.
+4. **Testen:** Die Klingeltaste drücken. In „Letzter Eintrag Anrufmonitor“ erscheint eine Zeile wie `08.12.26 10:47:00;CALL;1;11;026029924991;026026867572;SIP0;`, die Variable „Klingel“ wird kurz `true`, und die Bilder kommen in Telegram.
+5. **Telefonierst du sonst auch über diese Rufnummer?** Dann löst jeder normale ausgehende Anruf ebenfalls Bilder aus. Trag in diesem Fall bei **Nebenstelle** das 3. Feld aus der `CALL`-Zeile der Türsprechanlage ein, im Beispiel oben `11`.
+
+#### B: Klingel über Symcon als IP-Telefon (Taste ruft eine Rufgruppe an)
+
+Symcon klingelt in der Rufgruppe einfach mit, nimmt aber nie ab. Deine Telefone und die FRITZ!App Fon (mit dem Bild der Türsprechanlage) bleiben wie bisher.
+
+1. **IP-Telefon in der FRITZ!Box anlegen**, und zwar an der Box mit der Türsprechanlage: Telefonie › Telefoniegeräte › **Neues Gerät einrichten** › Telefon (mit und ohne Anrufbeantworter) › **LAN/WLAN (IP-Telefon)**, Name `Symcon`. **Benutzername** und **Kennwort** notieren. Bei den Rufnummern für ankommende Anrufe möglichst **keine** externe Nummer anhaken. Sonst klingelt Symcon auch bei normalen Anrufen und schickt Bilder.
+2. **Rufgruppe erweitern:** In der Türsprechanlage bei der Taste auf **„Rufgruppe bearbeiten“** klicken und das Gerät **Symcon** hinzufügen.
+3. **VoIP-Instanz in Symcon anlegen:** Instanz hinzufügen › **VoIP**.
+   - **Server / Registrar:** IP der Box (z. B. `192.168.2.99`).
+   - **Benutzername** und **Kennwort** aus Schritt 1.
+   - **Standardaktion:** **„Keine“**, damit Symcon nie abnimmt.
+   - Speichern. Die Instanz muss sich anmelden, in der FRITZ!Box steht das IP-Telefon dann als „registriert“.
+4. **Verarbeitungsskript:** ein neues Skript anlegen und in der VoIP-Instanz als Verarbeitungsskript auswählen. `12345` durch die ID deiner Klingel-Instanz ersetzen:
+
+   ```php
+   <?php
+   if ($_IPS['SENDER'] == 'VoIP' && $_IPS['EVENT'] == 'Incoming') {
+       AKLG_Ring(12345);
+   }
+   ```
+
+5. **Text: Klingel über Skript** in der Klingel-Instanz, z. B. `Klingel Mike, {zeit}`.
+6. **Testen:** die Taste drücken. Deine Telefone klingeln wie immer, die Bilder kommen mit deinem Text.
+
+Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede ein eigenes IP-Telefon und eine eigene VoIP-Instanz und schreib im Skript `AKLG_RingText(12345, 'eigener Text, {zeit}');`.
+
+#### Texte
+
+`{zeit}` wird durch die Uhrzeit ersetzt. Beide Texte stehen auch als Variable in der App („Text: Klingel über Anrufmonitor“, „Text: Klingel über Skript“). Die letzte Meldung zeigt „Letzte Klingel-Meldung“. Nach einem Klingeln gilt eine Sperrzeit (Standard 30 s), damit nicht doppelt Bilder kommen.
+
+#### Wenn es nicht klappt
+
+| Was du siehst | Ursache | Lösung |
+| --- | --- | --- |
+| Client Socket rot, Meldung „Verbindung verweigert“ (Code -32603) | Anrufmonitor an dieser Box aus | `#96*5*` an einem Telefon **dieser** Box wählen (Weg A, Schritt 1) |
+| Klingel zeigt Fehler „Client Socket gehört auch zu einer anderen Instanz“ | Klingel hängt am Socket des FRITZ!Box-Moduls | eigenen Socket anlegen und über „Gateway ändern“ wählen (Weg A, Schritt 2). Den fremden Socket verstellt das Modul nicht. |
+| Im Debug der Klingel (Käfer-Symbol) kommt beim Klingeln nichts | Socket zeigt auf die falsche Box | Socket muss auf die Box **mit der Türsprechanlage** zeigen |
+| Zeile kommt an, aber kein Bild | Rufnummer passt nicht | Nummer aus „Letzter Eintrag Anrufmonitor“ übernehmen: bei `CALL` das 4. Feld, bei `RING` das 3. Feld |
+| Eine Taste geht, die andere nicht | Taste ruft nur intern eine Rufgruppe an | Weg B |
+| Knopf „Klingeln testen“ schickt kein Bild | Kamera oder Telegram | Kamera-Instanz: Knopf „Bild per Telegram senden“ prüfen, Telegram-Daten in der Alarmzentrale |
 
 ### Anwesenheit
 - **FRITZ!Box Hosts-Instanz** auswählen.
@@ -142,6 +200,10 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 21 | Unscharf, Deckel eines Kontakts abnehmen (Sabotage) | Alarm, Anruf, Kamerabilder |
 | 22 | Batterie eines Kontakts entnehmen, dann Nacht wählen | Push „Scharf trotz Störung“ |
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
+
+**Update auf Version 1.5.2:** eigene Telegram-Texte je Klingelweg, ausführliche Klingel-Anleitung (Abschnitt „Klingel“). Dein VoIP-Skript bleibt unverändert. Danach in der Klingel-Instanz die beiden Texte eintragen, z. B. „Klingel Eltern, {zeit}“ und „Klingel Mike, {zeit}“.
+
+**Update auf Version 1.5.1:** Klingel: mehrere Rufnummern möglich, jede Zeile des Anrufmonitors wird angezeigt, ein fremder Client Socket wird nicht mehr verstellt.
 
 **Update auf Version 1.5:** Dateien auf GitHub ersetzen, im Module Control aktualisieren. Deine Einstellungen bleiben erhalten. Neu: Instanz „Klingel“ anlegen (siehe oben) und in der Kamera die Klingel-Einstellungen prüfen.
 

@@ -38,10 +38,13 @@ class Klingel extends IPSModule
         $this->RegisterPropertyBoolean('MatchRing', true);
         $this->RegisterPropertyInteger('CameraInstance', 0);
         $this->RegisterPropertyInteger('Lockout', 30);
+        $this->RegisterPropertyString('TextMonitor', 'Es klingelt an der Haustür, {zeit}');
+        $this->RegisterPropertyString('TextScript', 'Es klingelt an der Haustür, {zeit}');
 
         $this->RegisterVariableBoolean('Klingel', 'Klingel', '~Alert', 10);
         $this->RegisterVariableInteger('LetzteKlingel', 'Letztes Klingeln', '~UnixTimestamp', 20);
         $this->RegisterVariableString('LetzterAnruf', 'Letzter Eintrag Anrufmonitor', '', 30);
+        $this->RegisterVariableString('LetzteMeldung', 'Letzte Klingel-Meldung', '', 25);
 
         $this->RegisterTimer('Reset', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Reset\', 0);');
     }
@@ -51,7 +54,10 @@ class Klingel extends IPSModule
         parent::ApplyChanges();
         $this->MaintainSettings(300);
         $this->WriteAttributeString('Buffer', '');
-        $this->ConfigureSocket();
+        if (!$this->ConfigureSocket()) {
+            $this->SetStatus(201);
+            return;
+        }
         $this->SetStatus(trim($this->ReadPropertyString('Number')) === '' && trim($this->ReadPropertyString('Extension')) === '' ? 104 : 102);
     }
 
@@ -86,10 +92,16 @@ class Klingel extends IPSModule
         return '';
     }
 
-    /** Für Tests und Skripte: so tun, als hätte es geklingelt. */
+    /** Für Skripte (z. B. VoIP-Verarbeitungsskript) und den Test-Knopf: Klingeln mit dem Text "bei Skript". */
     public function Ring(): bool
     {
-        return $this->OnRing('Test');
+        return $this->OnRing('Skript', $this->Cfg('TextScript'));
+    }
+
+    /** Für Skripte: Klingeln mit eigenem Text, z. B. AKLG_RingText($id, 'Klingel Mike'). Platzhalter {zeit}. */
+    public function RingText(string $Text): bool
+    {
+        return $this->OnRing('Skript', $Text);
     }
 
     private function HandleLine(string $line): void
@@ -97,11 +109,9 @@ class Klingel extends IPSModule
         $this->SendDebug('Anrufmonitor', $line, 0);
         $f = explode(';', $line);
         $type = $f[1] ?? '';
-        if ($type === 'CALL' || $type === 'RING') {
-            $this->SetValue('LetzterAnruf', $line);
-        }
+        $this->SetValue('LetzterAnruf', $line);
         if ($this->Matches($f)) {
-            $this->OnRing($type . ' ' . ($type === 'CALL' ? ($f[4] ?? '') : ($f[3] ?? '')));
+            $this->OnRing($type . ' ' . ($type === 'CALL' ? ($f[4] ?? '') : ($f[3] ?? '')), $this->Cfg('TextMonitor'));
         }
     }
 
@@ -118,11 +128,22 @@ class Klingel extends IPSModule
             if ($extension !== '' && trim($f[3] ?? '') !== $extension) {
                 return false;
             }
-            return $number === '' || $this->SameNumber($f[4] ?? '', $number);
+            return $number === '' || $this->AnyNumber($f[4] ?? '', $number);
         }
         if ($type === 'RING' && $this->ReadPropertyBoolean('MatchRing') && $number !== '') {
             // Anrufer (Feld 3), falls die Türsprechanlage diese Box anruft
-            return $this->SameNumber($f[3] ?? '', $number);
+            return $this->AnyNumber($f[3] ?? '', $number);
+        }
+        return false;
+    }
+
+    /** Mehrere Rufnummern mit Komma getrennt, z. B. "026029924991, 11, 12" (11/12 = interne Nummern der Klingeltasten). */
+    private function AnyNumber(string $value, string $numbers): bool
+    {
+        foreach (array_filter(array_map('trim', explode(',', $numbers))) as $number) {
+            if ($this->SameNumber($value, $number)) {
+                return true;
+            }
         }
         return false;
     }
@@ -149,8 +170,12 @@ class Klingel extends IPSModule
         return ltrim((string) $digits, '0');
     }
 
-    private function OnRing(string $how): bool
+    private function OnRing(string $how, string $text): bool
     {
+        $text = trim(str_replace('{zeit}', date('H:i'), $text));
+        if ($text === '') {
+            $text = 'Es klingelt an der Haustür, ' . date('H:i');
+        }
         $now = time();
         if ($now - $this->ReadAttributeInteger('LastRing') < max(0, $this->Cfg('Lockout'))) {
             $this->SendDebug('Klingel', 'innerhalb der Sperrzeit, ignoriert', 0);
@@ -159,13 +184,14 @@ class Klingel extends IPSModule
         $this->WriteAttributeInteger('LastRing', $now);
         $this->SetValue('Klingel', true);
         $this->SetValue('LetzteKlingel', $now);
+        $this->SetValue('LetzteMeldung', $text);
         $this->SetTimerInterval('Reset', 10 * 1000);
-        $this->SendDebug('Klingel', $how, 0);
+        $this->SendDebug('Klingel', $how . ': ' . $text, 0);
 
         $cam = $this->ReadPropertyInteger('CameraInstance');
-        if ($cam > 0 && IPS_InstanceExists($cam) && function_exists('ACAM_Doorbell')) {
+        if ($cam > 0 && IPS_InstanceExists($cam) && function_exists('ACAM_DoorbellText')) {
             try {
-                return (bool) ACAM_Doorbell($cam);
+                return (bool) ACAM_DoorbellText($cam, $text);
             } catch (Throwable $e) {
                 $this->LogMessage('Kamera: ' . $e->getMessage(), KL_WARNING);
             }
@@ -173,16 +199,29 @@ class Klingel extends IPSModule
         return true;
     }
 
-    /** Client Socket auf die FRITZ!Box, Port 1012, einstellen (nur wenn eine Adresse eingetragen ist). */
-    private function ConfigureSocket(): void
+    /**
+     * Client Socket auf die FRITZ!Box, Port 1012, einstellen (nur wenn eine Adresse eingetragen ist).
+     * Einen Socket, an dem noch andere Instanzen hängen (z. B. das FRITZ!Box-Modul), fasst das Modul
+     * nicht an. Dann ist das Ergebnis false und die Instanz zeigt einen Fehler.
+     */
+    private function ConfigureSocket(): bool
     {
         $host = trim($this->ReadPropertyString('Host'));
         if ($host === '') {
-            return;
+            return true;
         }
         $parent = (int) (IPS_GetInstance($this->InstanceID)['ConnectionID'] ?? 0);
         if ($parent <= 0 || !IPS_InstanceExists($parent) || IPS_GetInstance($parent)['ModuleInfo']['ModuleID'] !== self::CLIENT_SOCKET) {
-            return;
+            return true;
+        }
+        $current = (string) @IPS_GetProperty($parent, 'Host');
+        if ($current !== $host) {
+            foreach (IPS_GetInstanceList() as $id) {
+                if ($id !== $this->InstanceID && (int) (IPS_GetInstance($id)['ConnectionID'] ?? 0) === $parent) {
+                    $this->LogMessage('Der Client Socket ' . $parent . ' wird auch von ' . IPS_GetName($id) . ' benutzt und bleibt auf ' . $current . '. Bitte für die Klingel einen eigenen Client Socket anlegen.', KL_WARNING);
+                    return false;
+                }
+            }
         }
         try {
             $changed = false;
@@ -198,12 +237,15 @@ class Klingel extends IPSModule
         } catch (Throwable $e) {
             $this->LogMessage('Client Socket nicht eingestellt: ' . $e->getMessage(), KL_WARNING);
         }
+        return true;
     }
 
     protected function SettingDefinitions(): array
     {
         return [
-            'Lockout' => ['int', 'Einstellung: Klingel-Sperrzeit', $this->SettingSlider(0, 300, 5, ' s', 'clock')]
+            'Lockout'     => ['int', 'Einstellung: Klingel-Sperrzeit', $this->SettingSlider(0, 300, 5, ' s', 'clock')],
+            'TextMonitor' => ['string', 'Text: Klingel über Anrufmonitor', ''],
+            'TextScript'  => ['string', 'Text: Klingel über Skript (AKLG_Ring)', '']
         ];
     }
 }

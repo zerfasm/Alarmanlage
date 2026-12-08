@@ -102,6 +102,7 @@ Alle Zeiten und Schalter gibt es zusätzlich als Variablen „Einstellung: …�
 | Kamera | `CfgCount`, `CfgInterval` | Bilder pro Ereignis (1–5), Abstand (1–30 s) | Schieberegler |
 | Kamera | `CfgOnBell`, `CfgBellCount`, `CfgBellInterval` | Bilder beim Klingeln, Anzahl (1–10), Abstand (1–30 s) | Schalter, Schieberegler |
 | Klingel | `CfgLockout` | Sperrzeit nach dem Klingeln (0–300 s) | Schieberegler |
+| Klingel | `CfgTextMonitor`, `CfgTextScript` | Telegram-Text bei Erkennung über Anrufmonitor bzw. über `AKLG_Ring` aus einem Skript, `{zeit}` = Uhrzeit | Text |
 | Alarmzentrale | `CfgLogSize`, `CfgLogDetails` | Protokoll: Anzahl Einträge, mit Details | Schieberegler, Schalter |
 | Alarmzentrale | `CfgUsePush`, `CfgUseTelegram`, `CfgUsePushover`, `CfgNotifyInfo` | Alarmwege, Hinweise senden | Schalter |
 | Simulation | `CfgStartMode`, `CfgStartTime`, `CfgEndTime` | Beginn (Uhrzeit, Sonnenuntergang oder Dunkelheit), Ende | Auswahl, Uhrzeit |
@@ -139,7 +140,7 @@ Bei Alarm und beim Öffnen der Haustür im Modus Abwesend oder Urlaub schickt si
 
 **Hikvision-PTZ:** IP-Adresse, Kanal, Benutzer und Passwort eintragen. In der Alarmzentrale bekommt jeder Melder in der Spalte **Kamera-Preset** die Nummer des Presets, das ihn zeigt (z. B. 1 = Wohnen, 2 = Schlafen, 3 = Haustür, 0 = nicht fahren). Bei Auslösung fährt die Kamera das Preset an (`PUT /ISAPI/PTZCtrl/channels/1/presets/<Nr>/goto`), wartet die eingestellte Zeit (Standard 3 s) und holt dann das Bild (`/ISAPI/Streaming/channels/101/picture`). Optional fährt sie danach auf ein Grund-Preset zurück. Anmeldung per Digest oder Basic.
 
-**Klingel (ab v1.5):** Die Instanz **Klingel** hängt an einem Client Socket zum Anrufmonitor (Port 1012) der FRITZ!Box, an der die Türsprechanlage eingerichtet ist. Klingelt jemand, ruft die Türsprechanlage über ihre ausgehende Rufnummer an. Diese Zeile (`CALL;…;Nebenstelle;Rufnummer;…`) erkennt das Modul und die Kamera schickt Bilder, unabhängig davon, ob die Anlage scharf ist: standardmäßig 3 Bilder im Abstand von 3 s, optional nach dem Anfahren eines eigenen Klingel-Presets. Rufnummern werden nur nach Ziffern verglichen, `+49 30 1234567` und `0301234567` sind gleich. Nach einem Klingeln gilt eine Sperrzeit (Standard 30 s). Die Variable **Klingel** ist 10 s lang `true`, damit kannst du auch eigene Ereignisse auslösen.
+**Klingel (ab v1.5):** Die Instanz **Klingel** hängt an einem Client Socket zum Anrufmonitor (Port 1012) der FRITZ!Box, an der die Türsprechanlage eingerichtet ist. Klingelt jemand, ruft die Türsprechanlage über ihre ausgehende Rufnummer an. Diese Zeile (`CALL;…;Nebenstelle;Rufnummer;…`) erkennt das Modul und die Kamera schickt Bilder, unabhängig davon, ob die Anlage scharf ist: standardmäßig 3 Bilder im Abstand von 3 s, optional nach dem Anfahren eines eigenen Klingel-Presets. Rufnummern werden nur nach Ziffern verglichen, `+49 30 1234567` und `0301234567` sind gleich. Nach einem Klingeln gilt eine Sperrzeit (Standard 30 s). Interne Klingeltasten, die nur eine Rufgruppe anrufen, meldet die FRITZ!Box nicht im Anrufmonitor. Dafür meldest du Symcon als IP-Telefon an der Box an (Instanz **VoIP**), nimmst es in die Rufgruppe auf und rufst im Verarbeitungsskript der VoIP-Instanz bei `$_IPS['EVENT'] == 'Incoming'` die Funktion `AKLG_Ring` auf. Die Schritt-für-Schritt-Anleitung für beide Wege steht in INSTALLATION.md im Abschnitt „Klingel“. Ab v1.5.2 hat jeder Weg seinen eigenen Telegram-Text („Text: Klingel über Anrufmonitor“, „Text: Klingel über Skript“), z. B. „Klingel Eltern“ und „Klingel Mike“. Die Variable **Klingel** ist 10 s lang `true`, damit kannst du auch eigene Ereignisse auslösen.
 
 **Andere Kameras:** Snapshot-URL (JPEG) oder ein **Medienobjekt** in Symcon (z. B. vom Image Grabber), ohne Schwenken.
 
@@ -209,12 +210,14 @@ ACAM_GotoPreset(int $InstanzID, int $Preset);              // Hikvision-Preset a
 ACAM_Test(int $InstanzID, int $Preset);                    // ein Testbild senden
 ACAM_Doorbell(int $InstanzID);                             // Klingel-Bilder schicken
 
-AKLG_Ring(int $InstanzID);                                 // Klingeln testen
+AKLG_Ring(int $InstanzID);                                 // Klingeln (Text "bei Skript"), z. B. aus dem VoIP-Skript
+AKLG_RingText(int $InstanzID, string $Text);               // Klingeln mit eigenem Text
+ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit eigenem Text
 ```
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 39 Szenarien, darunter Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 42 Szenarien, darunter Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php
