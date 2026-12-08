@@ -139,7 +139,7 @@ final class World
     }
 
     public function v(int $id) { return Kernel::$objects[$id]['value']; }
-    public function a(string $ident) { return GetValue(IPS_GetObjectIDByIdent($ident, $this->alarmId)); }
+    public function a(string $ident) { return $this->alarm->_value($ident); }
     public function p(string $ident) { return GetValue(IPS_GetObjectIDByIdent($ident, $this->presId)); }
     public function state(): string { return S[$this->a('Zustand')]; }
     public function set(int $id, $value): void { SetValue($id, $value); Kernel::flush(); }
@@ -671,6 +671,17 @@ Kernel::advance(17 * 3600 + 120);
 check(count(echoCalls('Modus Nacht')) === 1, 'mit Einstellung "auch bei Zeitplan" wird angesagt');
 
 // ---------------------------------------------------------------- 30 Bedienbarkeit in der Visualisierung
+/** Liegt das Objekt unter der Instanz, auch in Ordnern (ab v1.7)? */
+function underInstance(int $id, int $instance): bool
+{
+    for ($p = Kernel::$objects[$id]['parent']; $p > 0; $p = Kernel::$objects[$p]['parent'] ?? 0) {
+        if ($p === $instance) {
+            return true;
+        }
+    }
+    return false;
+}
+
 scenario('30. Einstellungen sind in der Visualisierung bedienbar (v1.3)');
 $w = new World('2026-12-07 20:00:00');
 $bad = [];
@@ -678,10 +689,10 @@ $sliders = 0;
 $times = 0;
 foreach (['Alarmzentrale' => $w->alarmId, 'Anwesenheit' => $w->presId, 'Simulation' => $w->simId] as $label => $instance) {
     foreach (Kernel::$objects as $id => $o) {
-        if ($o['parent'] !== $instance || strpos($o['ident'], 'Cfg') !== 0) {
+        if (!underInstance($id, $instance) || strpos($o['ident'], 'Cfg') !== 0) {
             continue;
         }
-        if (!$o['action']) {
+        if (!$o['action'] && empty($o['customAction'])) {
             $bad[] = $label . '/' . $o['ident'] . ' ohne Aktion';
         }
         $pr = $o['presentation'] ?? null;
@@ -724,8 +735,8 @@ check($w->state() === 'Nacht scharf', 'Nacht ab 22:15 wirkt');
 
 scenario('31. Update von v1.2: Werte bleiben, Darstellung wird umgestellt');
 $w = new World('2026-12-07 12:00:00');
-$night = IPS_GetObjectIDByIdent('CfgNightStart', $w->alarmId);
-$exit = IPS_GetObjectIDByIdent('CfgExitDelay', $w->alarmId);
+$night = $w->alarm->_vid('CfgNightStart');
+$exit = $w->alarm->_vid('CfgExitDelay');
 Kernel::$objects[$night]['profile'] = '~UnixTimestampTime';
 Kernel::$objects[$night]['presentation'] = null;
 Kernel::$objects[$exit]['profile'] = 'ALARM.Sekunden';
@@ -1324,6 +1335,90 @@ $w = callWorld();
 Kernel::$objects[$w->alarm->_getProperty('CallTTS')]['status'] = 104;
 $msg = $w->alarm->TestCall();
 check(str_contains($msg, 'Text-to-Speech-Instanz') && str_contains($msg, 'nicht aktiv'), 'TTS-Instanz inaktiv wird gemeldet');
+
+
+scenario('52. Variablen in Ordnern (v1.7): verschoben, IDs bleiben, in der App bedienbar');
+// Ausgangslage wie bis v1.6: alles direkt unter der Instanz, alte Namen, eigene Aktion auf einer Variable
+$w = new World('2026-12-08 16:00:00', ['UseFolders' => false]);
+$aid = $w->alarmId;
+$direct = fn () => array_values(array_filter(array_keys(Kernel::$objects), fn ($id) => Kernel::$objects[$id]['parent'] === $aid));
+$before = [];
+foreach ($direct() as $id) {
+    $before[Kernel::$objects[$id]['ident']] = $id;
+}
+check(count($before) === 74 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 74 Variablen direkt unter der Alarmzentrale');
+Kernel::$objects[$before['CfgNightStart']]['name'] = 'Einstellung: Nacht ab';
+Kernel::$objects[$before['CfgExitDelay']]['name'] = 'Meine Ausgangszeit';
+Kernel::$objects[$before['CfgUsePushover']]['customAction'] = 77777;
+
+$w->alarm->_setProperty('UseFolders', true);
+$w->alarm->ApplyChanges();
+$after = [];
+foreach (array_keys($before) as $ident) {
+    $after[$ident] = $w->alarm->_vid($ident);
+}
+check($after === $before, 'alle 74 Variablen haben dieselbe ID wie vorher');
+$names = array_map(fn ($id) => Kernel::$objects[$id]['name'], $direct());
+sort($names);
+check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 4 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
+$folderOf = fn (string $ident) => IPS_GetName(IPS_GetParent($after[$ident]));
+check($folderOf('Zustand') === 'Status' && $folderOf('Alarmanruf') === 'Ausgänge' && $folderOf('ProtokollLeeren') === 'Protokoll' && $folderOf('CfgLogSize') === 'Protokoll', 'Status, Ausgänge, Protokoll richtig einsortiert');
+check($folderOf('CfgNightStart') === 'Nacht' && $folderOf('CfgCallNumbers') === 'Alarmanruf' && $folderOf('CfgTextAlarm') === 'Ansagetexte' && $folderOf('CfgMonitorSabotage') === 'Überwachung & Licht', 'Einstellungen in Unterordnern');
+$settings = IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid);
+check(Kernel::$objects[$settings]['type'] === 0 && count(IPS_GetChildrenIDs($settings)) === 7, 'Einstellungen ist eine Kategorie mit 7 Unterordnern');
+$cfgCount = 0;
+foreach ($after as $ident => $id) {
+    $cfgCount += strpos($ident, 'Cfg') === 0 ? 1 : 0;
+}
+check($cfgCount === 57, '57 Einstellungen');
+check(Kernel::$objects[$after['CfgNightStart']]['name'] === 'Nacht ab' && Kernel::$objects[$after['CfgExitDelay']]['name'] === 'Meine Ausgangszeit', 'Präfix "Einstellung:" entfällt, eigener Name bleibt');
+check(Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777, 'eigene Aktion auf einer Variable bleibt');
+
+visuAction($after['CfgExitDelay'], 20);
+check($w->a('CfgExitDelay') === 20 && str_contains($w->a('Protokoll'), 'Einstellung geändert: Scharfschalten / Meine Ausgangszeit'), 'Einstellung im Ordner in der App geändert (über das Aktionsskript)');
+visuAction($after['CfgNightStart'], '23:15');
+check(date('H:i', $w->a('CfgNightStart')) === '23:15', 'Uhrzeit im Ordner änderbar');
+visuAction($before['Modus'], 1);
+check($w->state() === 'Ausgangsverzögerung' && GetValue($after['Zustand']) === 1, 'Bedienung direkt an der Instanz, Status im Ordner wird geschrieben');
+Kernel::advance(25);
+check($w->state() === 'Abwesend scharf' && GetValue($after['Abwesend']) === true, 'nach 20 s scharf, Ausgang Abwesend im Ordner true');
+visuAction($after['ProtokollLeeren'], 0);
+check(str_contains($w->a('Protokoll'), 'Protokoll geleert'), 'Protokoll leeren aus dem Ordner');
+
+// Formular speichern und Neustart: keine Duplikate, IDs bleiben
+$count = count(Kernel::$objects);
+$w->alarm->ApplyChanges();
+check(GetValue($after['CfgExitDelay']) === 20, 'Werte bleiben beim Übernehmen erhalten');
+// Neustart (in der Nachbildung ohne gespeicherte Attribute, daher nur Objekte prüfen)
+$restart = new Alarmzentrale($aid);
+Kernel::$runlevel = 10102; // Symcon startet noch
+$restart->Create();
+$restart->ApplyChanges();
+check(count(Kernel::$objects) === $count && IPS_GetParent($after['CfgNightStart']) !== $aid, 'beim Start: Variablen bleiben in den Ordnern, keine Duplikate');
+Kernel::$runlevel = KR_READY;
+$restart->MessageSink(time(), 0, IPS_KERNELSTARTED, []);
+$w->alarm = $restart;
+check(count(Kernel::$objects) === $count, 'erneutes Übernehmen und Neustart: keine doppelten Variablen oder Ordner');
+$same = true;
+foreach ($before as $ident => $id) {
+    $same = $same && $restart->_vid($ident) === $id;
+}
+check($same && $folderOf('CfgNightStart') === 'Nacht', 'IDs und Ordner nach Neustart unverändert');
+
+$restart->_setProperty('ShowSettings', false);
+$restart->ApplyChanges();
+check(Kernel::$objects[$settings]['hidden'] === true && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) !== false, 'Einstellungen in der App ausblenden: nur der Einstellungsordner wird versteckt');
+visuAction($after['CfgAlarmDuration'], 300);
+check($w->a('CfgAlarmDuration') === 300, 'ausgeblendet trotzdem änderbar');
+
+$restart->_setProperty('UseFolders', false);
+$restart->ApplyChanges();
+$back = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $direct());
+check(count($back) === 74 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
+check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777 && $restart->_vid('CfgExitDelay') === $before['CfgExitDelay'], 'IDs gleich, eigene Aktion bleibt');
+visuAction($after['CfgExitDelay'], 40);
+check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
+
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

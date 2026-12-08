@@ -7,7 +7,7 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Alle Zeiten und Schalter gibt es zusätzlich als Variablen \"Einstellung: …\" unter der Instanz. Sie lassen sich in der App und per Skript ändern und haben Vorrang. Der Wert hier im Formular ist der Startwert und wird beim Speichern übernommen, wenn er hier geändert wurde."
+                    "caption": "Alle Zeiten und Schalter gibt es zusätzlich als Variablen im Ordner \"Einstellungen\" unter der Instanz. Sie lassen sich in der App und per Skript ändern und haben Vorrang. Der Wert hier im Formular ist der Startwert und wird beim Speichern übernommen, wenn er hier geändert wurde."
                 },
                 {
                     "type": "SelectInstance",
@@ -552,6 +552,26 @@
                     "type": "CheckBox",
                     "name": "LogDetails",
                     "caption": "Mit Details (Einstellungen, Automatik-Hinweise). Aus: nur Alarm, scharf/unscharf, Störungen, Kamera"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Darstellung (Ordner)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Die Variablen liegen in Ordnern: Status, Ausgänge, Protokoll und Einstellungen (mit Unterordnern). Modus, Gastmodus, Trotzdem scharf und Quittieren bleiben direkt an der Alarmzentrale. Beim Einsortieren werden die Variablen nur verschoben: IDs, Ereignisse und Links bleiben."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "UseFolders",
+                    "caption": "Variablen in Ordnern bündeln"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "ShowSettings",
+                    "caption": "Einstellungen in der App zeigen (aus: Ordner ausgeblendet, per Skript weiter änderbar)"
                 }
             ]
         },

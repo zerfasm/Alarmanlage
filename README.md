@@ -13,7 +13,7 @@ Bibliothek für IP-Symcon 9 mit fünf Modulen:
 Den Alarmanruf macht die Alarmzentrale ab v1.6 selbst (siehe „Alarmanruf“). Die Rollläden baust du selbst. Dafür liefert die Alarmzentrale Boolean-Ausgänge:
 
 - **Ausgang Alarm** (`Alarm`): `true` bei Einbruch oder Sabotage (Sabotage ab v1.4 auch unscharf, abschaltbar), `false` nach Ablauf der Alarmdauer oder beim Quittieren. Zeigt immer an, dass Alarm ist.
-- **Ausgang Alarmanruf** (`Alarmanruf`, ab v1.3): wie „Ausgang Alarm“, aber nur, wenn der Schalter **„Einstellung: Alarmanruf“** an ist. Darauf startest du deinen Anruf. Schalter aus: Push, Lichter und Ansagen laufen weiter, nur der Anruf-Ausgang bleibt `false`. Wird der Schalter während eines Alarms ausgeschaltet, geht der Ausgang sofort auf `false`.
+- **Ausgang Alarmanruf** (`Alarmanruf`, ab v1.3): wie „Ausgang Alarm“, aber nur, wenn der Schalter **„Alarmanruf“** (Einstellungen › Alarmanruf) an ist. Darauf startest du deinen Anruf. Schalter aus: Push, Lichter und Ansagen laufen weiter, nur der Anruf-Ausgang bleibt `false`. Wird der Schalter während eines Alarms ausgeschaltet, geht der Ausgang sofort auf `false`.
 - **Ausgang Abwesend** (`Abwesend`): `true`, sobald „Abwesend scharf“ oder „Urlaub scharf“ erreicht ist (nach der Ausgangsverzögerung), `false` beim Unscharfschalten. Darauf fahren deine Rollläden.
 
 Zusätzlich nennt die Variable **Auslösegrund** (`Ausloesegrund`) den Kontakt und die Uhrzeit, z. B. „Haustür, 02:14“. Die kannst du in deine Anruf-Ansage übernehmen.
@@ -74,7 +74,27 @@ Die Variable **Modus** (0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub) ist in der Ap
 
 ## Einstellungen über Variablen
 
-Alle Zeiten und Schalter gibt es zusätzlich als Variablen „Einstellung: …“ unter der jeweiligen Instanz. Ihr Ident beginnt mit `Cfg`. Du kannst sie in der App, per Skript oder in der Konsole ändern.
+Alle Zeiten und Schalter gibt es zusätzlich als Variablen unter der jeweiligen Instanz. Ihr Ident beginnt mit `Cfg`. Du kannst sie in der App, per Skript oder in der Konsole ändern.
+
+**Ordner in der Alarmzentrale (ab v1.7):** Damit die Alarmzentrale übersichtlich bleibt, liegen ihre Variablen in Ordnern. Direkt an der Instanz bleiben nur Modus, Gastmodus, Trotzdem scharf und Quittieren.
+
+| Ordner | Inhalt |
+| --- | --- |
+| Status | Zustand, Countdown, Auslösegrund, Offene Melder, Gesperrte Melder, Störung, Störung Details, Letztes Ereignis |
+| Ausgänge | Ausgang Alarm, Ausgang Alarmanruf, Ausgang Abwesend |
+| Protokoll | Protokoll, Protokoll leeren, Einträge, Mit Details |
+| Einstellungen › Scharfschalten | Automatik, Handy blockiert, vergessenes Handy, Haustür-Ausnahme, Aus- und Eingangsverzögerung, Ankunftsfenster, Fenster offen, Alarmdauer, Sperre |
+| Einstellungen › Nacht | Nacht nach Uhrzeit, Nachtzeiten, Wochenendzeiten, Hinweis vorher, Rollladen-Schwelle |
+| Einstellungen › Überwachung & Licht | Sabotage, Batterie, Funk, Warnung beim Scharfschalten, Sabotage unscharf, Hinweislicht, alle Lichter |
+| Einstellungen › Benachrichtigung | bei Alarm, Hinweise, Push, Telegram, Pushover |
+| Einstellungen › Alarmanruf | Schalter, Zielnummern, Vorwahl, Ansagetext, Taste, Durchgänge, Klingelzeit, Wiederholung |
+| Einstellungen › Alexa-Ansagen | Ein/Aus, Lautstärken, welche Ereignisse angesagt werden |
+| Einstellungen › Ansagetexte | die sechs Ansagetexte |
+
+- Die Variablen werden **verschoben, nicht neu angelegt**. IDs, Ereignisse und Links bleiben.
+- Bedienbar bleiben sie über ein kleines, verstecktes Skript „Aktion für Ordner-Variablen“ an der Alarmzentrale. Bitte nicht löschen; es wird beim Übernehmen neu angelegt. Hast du einer Variable selbst eine Aktion gegeben, bleibt deine.
+- Formular › Darstellung: **„Einstellungen in der App zeigen“** blendet den Einstellungsordner aus (per Skript weiter änderbar). **„Variablen in Ordnern bündeln“** aus: alles wieder direkt an der Instanz wie bis v1.6.
+- `IPS_GetObjectIDByIdent('…', <Alarmzentrale>)` findet Variablen in Ordnern nicht. Nimm stattdessen `ALARM_GetVariableID(<Alarmzentrale>, '…')` oder für Änderungen `IPS_RequestAction(<Alarmzentrale>, '…', Wert)`.
 
 - Die **Variable hat Vorrang**.
 - Der Wert im **Formular ist der Startwert**. Er wird übernommen, wenn die Variable neu angelegt wird oder wenn du ihn im Formular änderst und speicherst.
@@ -124,7 +144,7 @@ Alle Zeiten und Schalter gibt es zusätzlich als Variablen „Einstellung: …�
 Per Skript, zum Beispiel Eingangsverzögerung auf 20 Sekunden:
 
 ```php
-RequestAction(IPS_GetObjectIDByIdent('CfgEntryDelay', 12345), 20); // 12345 = ID der Alarmzentrale
+IPS_RequestAction(12345, 'CfgEntryDelay', 20); // 12345 = ID der Alarmzentrale
 ```
 
 Nicht als Variable gibt es nur die Verknüpfungen, die Listen der Melder, Taster, Personen und Lichter sowie die Zugangsdaten für Telegram und Pushover. Die bleiben im Formular.
@@ -133,7 +153,7 @@ Nicht als Variable gibt es nur die Verknüpfungen, die Listen der Melder, Taster
 
 Bei Alarm ruft die Alarmzentrale über eine **Symcon-VoIP-Instanz** an. Diese ist als IP-Telefon an der FRITZ!Box angemeldet.
 
-- **Anruf und Benachrichtigung getrennt schaltbar:** „Einstellung: Alarmanruf“ und „Einstellung: Benachrichtigung bei Alarm“ (App oder Formular).
+- **Anruf und Benachrichtigung getrennt schaltbar:** „Alarmanruf“ und „Bei Alarm benachrichtigen“ (Ordner Einstellungen) (App oder Formular).
 - **Zielnummern:** beliebig viele, in Reihenfolge, mit Namen, z. B. `Mike 0171 1234567, Frau 0160 7654321`. Auch als Variable „Alarmanruf: Zielnummern“ in der App änderbar.
 - **Ausgehende Rufnummer:** Vorwahl der FRITZ!Box für diesen Anruf, z. B. `*122#` (FRITZ!Box › Telefonie › Eigene Rufnummern, Spalte „Vorwahl“). Leer = Standardnummer des IP-Telefons.
 - **Anrufkette:** Nummer 1 klingelt (Standard 30 s), sonst Nummer 2 usw. Danach weitere Durchgänge (Standard 2).
@@ -211,6 +231,7 @@ ALARM_ArmAnyway(int $InstanzID);              // Trotzdem scharf schalten
 ALARM_GetStatus(int $InstanzID);              // JSON mit Zustand, Sperren, Zählern
 ALARM_TestNotification(int $InstanzID);       // Test-Push auf allen Wegen
 ALARM_Say(int $InstanzID, string $Text);      // Text über die Ansage-Echos sagen
+ALARM_GetVariableID(int $InstanzID, string $Ident); // ID einer Variable, auch im Ordner (ab v1.7)
 
 APRES_GetPersons(int $InstanzID);             // JSON aller Personen mit Zustand
 APRES_Refresh(int $InstanzID);                // FRITZ!Box aktiv abfragen
@@ -239,7 +260,7 @@ ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 48 Szenarien, darunter Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 52 Szenarien, darunter Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php

@@ -53,6 +53,73 @@ trait SettingsTrait
         ];
     }
 
+    /**
+     * ID einer eigenen Variable, auch wenn sie in einem Ordner liegt (FolderTrait der Alarmzentrale).
+     * 0 = nicht vorhanden.
+     */
+    protected function FindVar(string $ident): int
+    {
+        $id = @IPS_GetObjectIDByIdent($ident, $this->InstanceID);
+        if ($id !== false) {
+            return $id;
+        }
+        if (method_exists($this, 'FolderVarID')) {
+            return $this->FolderVarID($ident);
+        }
+        return 0;
+    }
+
+    protected function VarID(string $ident): int
+    {
+        $id = $this->FindVar($ident);
+        if ($id === 0) {
+            throw new Exception('Variable ' . $ident . ' nicht gefunden');
+        }
+        return $id;
+    }
+
+    /** Wie $this->GetValue(), findet die Variable aber auch in einem Ordner. */
+    protected function GetVar(string $ident)
+    {
+        return GetValue($this->VarID($ident));
+    }
+
+    /** Wie $this->SetValue(), findet die Variable aber auch in einem Ordner. */
+    protected function SetVar(string $ident, $value): void
+    {
+        $id = $this->VarID($ident);
+        if (IPS_GetParent($id) === $this->InstanceID) {
+            $this->SetValue($ident, $value);
+        } else {
+            SetValue($id, $value);
+        }
+    }
+
+    /**
+     * Wie RegisterVariable*, lässt eine Variable in einem Ordner aber unberührt
+     * (RegisterVariable sucht nur direkt unter der Instanz und würde ein Duplikat anlegen).
+     */
+    protected function RegisterVar(string $type, string $ident, string $name, $profile, int $position, bool $action = false): void
+    {
+        $id = $this->FindVar($ident);
+        if ($id !== 0 && IPS_GetParent($id) !== $this->InstanceID) {
+            return;
+        }
+        switch ($type) {
+            case 'bool':
+                $this->RegisterVariableBoolean($ident, $name, $profile, $position);
+                break;
+            case 'string':
+                $this->RegisterVariableString($ident, $name, $profile, $position);
+                break;
+            default:
+                $this->RegisterVariableInteger($ident, $name, $profile, $position);
+        }
+        if ($action) {
+            $this->EnableAction($ident);
+        }
+    }
+
     protected function MaintainSettings(int $position): void
     {
         $seed = json_decode($this->ReadAttributeString('SettingsSeed'), true);
@@ -62,27 +129,26 @@ trait SettingsTrait
                 $profile = $this->SettingTime();
             }
             $ident = 'Cfg' . $prop;
-            $existed = @IPS_GetObjectIDByIdent($ident, $this->InstanceID) !== false;
+            $existed = $this->FindVar($ident) !== 0;
             switch ($type) {
                 case 'bool':
-                    $this->RegisterVariableBoolean($ident, $name, $profile, $position++);
+                    $this->RegisterVar('bool', $ident, $name, $profile, $position++, true);
                     $form = $this->ReadPropertyBoolean($prop);
                     break;
                 case 'string':
-                    $this->RegisterVariableString($ident, $name, $profile, $position++);
+                    $this->RegisterVar('string', $ident, $name, $profile, $position++, true);
                     $form = $this->ReadPropertyString($prop);
                     break;
                 case 'time':
-                    $this->RegisterVariableInteger($ident, $name, $profile, $position++);
+                    $this->RegisterVar('int', $ident, $name, $profile, $position++, true);
                     $form = $this->TimeJsonToSeconds($this->ReadPropertyString($prop));
                     break;
                 default:
-                    $this->RegisterVariableInteger($ident, $name, $profile, $position++);
+                    $this->RegisterVar('int', $ident, $name, $profile, $position++, true);
                     $form = $this->ReadPropertyInteger($prop);
             }
-            $this->EnableAction($ident);
             if (!$existed || !array_key_exists($prop, $seed) || $seed[$prop] !== $form) {
-                $this->SetValue($ident, $type === 'time' ? $this->SecondsToTimestamp($form) : $form);
+                $this->SetVar($ident, $type === 'time' ? $this->SecondsToTimestamp($form) : $form);
                 $seed[$prop] = $form;
             }
         }
@@ -94,7 +160,7 @@ trait SettingsTrait
     {
         $definitions = $this->SettingDefinitions();
         $type = $definitions[$prop][0];
-        $value = $this->GetValue('Cfg' . $prop);
+        $value = $this->GetVar('Cfg' . $prop);
         switch ($type) {
             case 'bool':
                 return (bool) $value;
@@ -121,13 +187,13 @@ trait SettingsTrait
         [$type, , $profile] = $definitions[$prop];
         switch ($type) {
             case 'bool':
-                $this->SetValue($ident, (bool) $value);
+                $this->SetVar($ident, (bool) $value);
                 break;
             case 'string':
-                $this->SetValue($ident, trim((string) $value));
+                $this->SetVar($ident, trim((string) $value));
                 break;
             case 'time':
-                $this->SetValue($ident, $this->NormalizeTimeValue($value));
+                $this->SetVar($ident, $this->NormalizeTimeValue($value));
                 break;
             default:
                 $value = (int) round((float) $value);
@@ -139,7 +205,7 @@ trait SettingsTrait
                     $max = ($definitions[$prop][3]['noMax'] ?? false) ? PHP_INT_MAX : (int) $profile['MAX'];
                     $value = min($max, max((int) $profile['MIN'], $value));
                 }
-                $this->SetValue($ident, $value);
+                $this->SetVar($ident, $value);
         }
         return true;
     }

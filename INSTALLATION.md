@@ -147,7 +147,7 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
 
 ## 5. Einstellungen in der App
 
-Jede Instanz legt zusätzlich Variablen „Einstellung: …“ an, z. B. Karenzzeit, Ein- und Ausgangsverzögerung, Nachtzeiten, Rollladen-Schwellwert, Sperre, Alarmwege, Hinweislicht und Automatik. Leg die, die du ändern willst, in deiner Kachel-Visualisierung ab, z. B. in einer eigenen Kategorie „Einstellungen Alarmanlage“ mit Links.
+Jede Instanz legt zusätzlich Einstellungs-Variablen an, z. B. Karenzzeit, Ein- und Ausgangsverzögerung, Nachtzeiten, Rollladen-Schwellwert, Sperre, Alarmwege, Hinweislicht und Automatik. In der Alarmzentrale liegen sie ab v1.7 im Ordner **Einstellungen** mit Unterordnern (Scharfschalten, Nacht, Überwachung & Licht, Benachrichtigung, Alarmanruf, Alexa-Ansagen, Ansagetexte). Status, Ausgänge und Protokoll haben eigene Ordner. In der App wird jeder Ordner zu einer Kachel.
 
 - Ein Wert aus der App hat Vorrang.
 - Änderst du später den Wert im Formular und speicherst, wird der Formularwert übernommen.
@@ -199,10 +199,10 @@ foreach (IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}')
 
 Leg je ein **ausgelöstes Ereignis** an.
 
-**Eigener Anruf (nur falls du nicht den eingebauten nimmst):** Ereignis auf **Ausgang Alarmanruf**, Auslöser „bei Änderung“ auf `true`. Mit dem Schalter **„Einstellung: Alarmanruf“** (in der Visualisierung oder im Formular unter Automatik) schaltest du den Anruf ein und aus. Als Aktion dein Skript mit dem FRITZ!Box-Anruf. Den Grund liest du so:
+**Eigener Anruf (nur falls du nicht den eingebauten nimmst):** Ereignis auf **Ausgang Alarmanruf**, Auslöser „bei Änderung“ auf `true`. Mit dem Schalter **„Alarmanruf“** (Ordner Einstellungen › Alarmanruf oder im Formular) schaltest du den Anruf ein und aus. Als Aktion dein Skript mit dem FRITZ!Box-Anruf. Den Grund liest du so:
 
 ```php
-$grund = GetValue(IPS_GetObjectIDByIdent('Ausloesegrund', 12345)); // 12345 = ID der Alarmzentrale
+$grund = GetValue(ALARM_GetVariableID(12345, 'Ausloesegrund')); // 12345 = ID der Alarmzentrale
 ```
 
 **Rollläden:** Ereignis auf **Ausgang Abwesend**. Bei `true` fahren die Rollläden runter, bei `false` optional wieder hoch.
@@ -215,7 +215,7 @@ Leg die Instanz **Alarmzentrale** in deiner Kachel-Visualisierung an. Wichtig si
 - **Zustand** und **Countdown**.
 - **Trotzdem scharf schalten** und **Quittieren**.
 - **Gastmodus:** sperrt die Automatik, solange Gäste ohne erfasstes Handy da sind.
-- **Offene Melder**, **Gesperrte Melder**, **Störung**, **Letztes Ereignis**, **Protokoll** und **Protokoll leeren**.
+- Die Ordner **Status** (Offene Melder, Gesperrte Melder, Störung, Letztes Ereignis …), **Ausgänge**, **Protokoll** und **Einstellungen** erscheinen als eigene Kacheln (ab v1.7).
 
 Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kannst du unter „Beim Antippen öffnen“ wählen.
 
@@ -235,7 +235,7 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 10 | Urlaub mit offenem Fenster wählen | abgelehnt mit Push |
 | 11 | Batterie eines Kontakts entnehmen | Störung (Sabotage bzw. nicht erreichbar) |
 | 12 | Test-Nachricht senden | Push, Telegram und Pushover kommen an |
-| 13 | In der App „Einstellung: Eingangsverzögerung“ auf 10 s, Nacht, Haustür öffnen | Alarm nach 10 s |
+| 13 | In der App Einstellungen › Scharfschalten › „Eingangsverzögerung“ auf 10 s, Nacht, Haustür öffnen | Alarm nach 10 s |
 | 14 | Jahreszeit auf Winter, Nacht, Schlafzimmer-Rollladen auf Schlitz, Fenster öffnen | Alarm (Ausnahme gilt nur in den erlaubten Jahreszeiten) |
 | 15 | Urlaubsvariable auf `true`, alle gehen | Urlaub scharf statt Abwesend |
 | 16 | Alarmzentrale: Knopf „Ansage testen“ | Echos sagen „Test der Alarmanlage“, Lautstärke danach wieder wie vorher |
@@ -248,6 +248,12 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
 | 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
 | 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
+
+**Update auf Version 1.7:** Die Variablen der Alarmzentrale werden beim Update in Ordner einsortiert (Status, Ausgänge, Protokoll, Einstellungen mit Unterordnern). Sie werden nur verschoben: IDs, Werte, deine Ereignisse (z. B. auf „Ausgang Alarmanruf“) und Links bleiben. Die Einstellungen heißen kürzer, z. B. „Nacht ab“ statt „Einstellung: Nacht ab“; selbst umbenannte Variablen behalten deinen Namen. Danach einmal kurz prüfen:
+1. Konsole: Unter der Alarmzentrale liegen die Ordner. Falls nicht, Instanz öffnen und „Änderungen übernehmen“.
+2. App: Eine Einstellung ändern (z. B. Eingangsverzögerung), im Protokoll steht „Einstellung geändert: Scharfschalten / …“.
+3. Eigene Skripte, die eine Variable der Alarmzentrale mit `IPS_GetObjectIDByIdent` suchen, auf `ALARM_GetVariableID` umstellen (Skripte mit fester ID laufen weiter).
+Gefällt es dir nicht: Formular › Darstellung › „Variablen in Ordnern bündeln“ aus, dann ist alles wieder wie vorher.
 
 **Update auf Version 1.6.3:** Die Ansage wird vor dem Anruf automatisch in das Format umgewandelt, das die VoIP-Instanz abspielt (8 kHz, 16 Bit, mono), egal was Text-to-Speech oder deine WAV-Datei liefert. Sie startet 1 s nach dem Abnehmen. Der Testanruf warnt, wenn die Text-to-Speech-Instanz nicht aktiv ist. Im Protokoll steht „Ansage bereit (… s)“ oder der Grund, warum keine Ansage kommt.
 

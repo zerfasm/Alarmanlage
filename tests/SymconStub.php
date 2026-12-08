@@ -46,6 +46,8 @@ final class Kernel
     public static array $http = [];
     public static array $httpReplies = [];
     public static array $media = [];
+    public static int $moves = 0;
+    public static int $runlevel = KR_READY;
 
     public static function reset(int $now): void
     {
@@ -64,6 +66,8 @@ final class Kernel
         self::$http = [];
         self::$httpReplies = [];
         self::$media = [];
+        self::$moves = 0;
+        self::$runlevel = KR_READY;
     }
 
     public static function newId(): int
@@ -151,7 +155,8 @@ class IPSModule
     protected function RequireParent($moduleID) {}
     public function _id(): int { return $this->InstanceID; }
     public function _status() { return $this->status; }
-    public function _value(string $ident) { return $this->GetValue($ident); }
+    public function _value(string $ident) { return method_exists($this, 'GetVar') ? $this->GetVar($ident) : $this->GetValue($ident); }
+    public function _vid(string $ident): int { return method_exists($this, 'VarID') ? $this->VarID($ident) : $this->GetIDForIdent($ident); }
 
     public function _setProperty(string $name, $value): void
     {
@@ -299,7 +304,7 @@ function strtotime(string $s, ?int $base = null) { return \strtotime($s, $base ?
 
 // ------------------------------------------------------------------ Symcon-Funktionen
 
-function IPS_GetKernelRunlevel() { return KR_READY; }
+function IPS_GetKernelRunlevel() { return Kernel::$runlevel; }
 function IPS_InstanceExists($id) { return isset(Kernel::$objects[$id]) && Kernel::$objects[$id]['type'] === OBJECTTYPE_INSTANCE; }
 function IPS_VariableExists($id) { return isset(Kernel::$objects[$id]) && Kernel::$objects[$id]['type'] === OBJECTTYPE_VARIABLE; }
 function IPS_GetInstance($id) { $o = Kernel::$objects[$id]; return ['InstanceStatus' => $o['status'], 'ConnectionID' => $o['parentIO'] ?? 0, 'ModuleInfo' => ['ModuleID' => $o['moduleID']]]; }
@@ -307,8 +312,52 @@ function IPS_GetInstanceList() { return array_keys(array_filter(Kernel::$objects
 function IPS_SetProperty($id, $name, $value) { Kernel::$objects[$id]['props'][$name] = $value; Kernel::$objects[$id]['changed'] = true; return true; }
 function IPS_HasChanges($id) { return !empty(Kernel::$objects[$id]['changed']); }
 function IPS_ApplyChanges($id) { Kernel::$objects[$id]['changed'] = false; Kernel::$objects[$id]['applied'] = (Kernel::$objects[$id]['applied'] ?? 0) + 1; return true; }
-function IPS_GetVariable($id) { $o = Kernel::$objects[$id]; return ['VariableType' => $o['vtype'], 'VariableProfile' => $o['profile'], 'VariableCustomProfile' => $o['custom'], 'VariableUpdated' => $o['updated']]; }
-function IPS_GetObject($id) { $o = Kernel::$objects[$id]; return ['ObjectType' => $o['type'], 'ObjectIdent' => $o['ident'], 'ObjectName' => $o['name']]; }
+function IPS_GetVariable($id) { $o = Kernel::$objects[$id]; return ['VariableType' => $o['vtype'], 'VariableProfile' => $o['profile'], 'VariableCustomProfile' => $o['custom'], 'VariableUpdated' => $o['updated'], 'VariableCustomAction' => $o['customAction'] ?? 0]; }
+function IPS_GetObject($id) { $o = Kernel::$objects[$id]; return ['ObjectType' => $o['type'], 'ObjectIdent' => $o['ident'], 'ObjectName' => $o['name'], 'ObjectIsHidden' => $o['hidden'] ?? false, 'ObjectPosition' => $o['position'] ?? 0]; }
+
+// Objektbaum (Ordner ab v1.7)
+function IPS_SetParent($id, $parent)
+{
+    $ident = Kernel::$objects[$id]['ident'];
+    foreach (Kernel::$objects as $other => $o) {
+        if ($other !== $id && $ident !== '' && $o['parent'] === $parent && $o['ident'] === $ident) {
+            throw new \Exception('Ident ' . $ident . ' gibt es unter ' . $parent . ' schon');
+        }
+    }
+    Kernel::$objects[$id]['parent'] = $parent;
+    Kernel::$moves++;
+    return true;
+}
+function IPS_CreateInstance($guid) { return Kernel::createInstance(0, 'Unnamed Object', $guid); }
+function IPS_CreateCategory() { $id = Kernel::newId(); Kernel::$objects[$id] = ['type' => 0, 'parent' => 0, 'ident' => '', 'name' => 'Unnamed Object']; return $id; }
+function IPS_CreateScript($type) { $id = Kernel::newId(); Kernel::$objects[$id] = ['type' => 3, 'parent' => 0, 'ident' => '', 'name' => 'Unnamed Object', 'content' => '']; return $id; }
+function IPS_SetIdent($id, $ident) { Kernel::$objects[$id]['ident'] = $ident; return true; }
+function IPS_SetName($id, $name) { Kernel::$objects[$id]['name'] = $name; return true; }
+function IPS_SetPosition($id, $pos) { Kernel::$objects[$id]['position'] = $pos; return true; }
+function IPS_SetHidden($id, $hidden) { Kernel::$objects[$id]['hidden'] = $hidden; return true; }
+function IPS_SetScriptContent($id, $content) { Kernel::$objects[$id]['content'] = $content; return true; }
+function IPS_SetVariableCustomAction($id, $script) { Kernel::$objects[$id]['customAction'] = $script; return true; }
+function IPS_DeleteInstance($id) { unset(Kernel::$objects[$id]); return true; }
+function IPS_DeleteCategory($id) { unset(Kernel::$objects[$id]); return true; }
+function IPS_DeleteScript($id, $file) { unset(Kernel::$objects[$id]); return true; }
+/** Bedienung in der App: eigene Aktion (Skript) oder RequestAction der Instanz darüber. */
+function visuAction(int $vid, $value): void
+{
+    $o = Kernel::$objects[$vid];
+    $script = $o['customAction'] ?? 0;
+    if ($script > 0) {
+        // Inhalt des Aktionsskripts ausführen
+        $_IPS = ['SELF' => $script, 'VARIABLE' => $vid, 'VALUE' => $value];
+        eval('namespace Sim; ' . preg_replace('/^<\?php\s*/', '', Kernel::$objects[$script]['content']));
+    } else {
+        if (empty($o['action'])) {
+            throw new \Exception('Variable ' . $vid . ' hat keine Aktion');
+        }
+        Kernel::$modules[$o['parent']]->RequestAction($o['ident'], $value);
+    }
+    Kernel::flush();
+}
+function IPS_RequestAction($id, $ident, $value) { Kernel::$modules[$id]->RequestAction($ident, $value); return true; }
 function IPS_MediaExists($id) { return isset(Kernel::$media[$id]); }
 function IPS_GetMediaContent($id) { return base64_encode(Kernel::$media[$id]); }
 

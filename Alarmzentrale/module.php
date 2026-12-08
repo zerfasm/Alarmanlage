@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../libs/SettingsTrait.php';
 require_once __DIR__ . '/../libs/EchoTrait.php';
 require_once __DIR__ . '/../libs/CallTrait.php';
+require_once __DIR__ . '/../libs/FolderTrait.php';
 
 /**
  * Alarmzentrale mit Anwesenheitserkennung.
@@ -21,6 +22,7 @@ class Alarmzentrale extends IPSModule
     use SettingsTrait;
     use EchoTrait;
     use CallTrait;
+    use FolderTrait;
 
     private const S_DISARMED = 0;
     private const S_EXIT = 1;
@@ -44,6 +46,10 @@ class Alarmzentrale extends IPSModule
 
         $this->RegisterAttributeString('SettingsSeed', '{}');
         $this->RegisterPropertyBoolean('HintLightEnabled', true);
+
+        // Darstellung (v1.7)
+        $this->RegisterPropertyBoolean('UseFolders', true);
+        $this->RegisterPropertyBoolean('ShowSettings', true);
 
         // Verknüpfungen
         $this->RegisterPropertyInteger('PresenceInstance', 0);
@@ -160,29 +166,6 @@ class Alarmzentrale extends IPSModule
 
         $this->CreateProfiles();
 
-        $this->RegisterVariableInteger('Modus', 'Modus', 'ALARM.Modus', 10);
-        $this->EnableAction('Modus');
-        $this->RegisterVariableInteger('Zustand', 'Zustand', 'ALARM.Zustand', 20);
-        $this->RegisterVariableInteger('Countdown', 'Countdown', 'ALARM.Sekunden', 30);
-        $this->RegisterVariableBoolean('Alarm', 'Ausgang Alarm', '~Alert', 40);
-        $this->RegisterVariableBoolean('Abwesend', 'Ausgang Abwesend', '~Switch', 50);
-        $this->RegisterVariableBoolean('Alarmanruf', 'Ausgang Alarmanruf', '~Alert', 45);
-        $this->RegisterVariableString('Ausloesegrund', 'Auslösegrund', '', 60);
-        $this->RegisterVariableString('OffeneMelder', 'Offene Melder', '', 70);
-        $this->RegisterVariableString('GesperrteMelder', 'Gesperrte Melder', '', 80);
-        $this->RegisterVariableBoolean('Stoerung', 'Störung', '~Alert', 90);
-        $this->RegisterVariableString('StoerungText', 'Störung Details', '', 91);
-        $this->RegisterVariableBoolean('Gastmodus', 'Gastmodus (keine Automatik)', '~Switch', 100);
-        $this->EnableAction('Gastmodus');
-        $this->RegisterVariableInteger('TrotzdemScharf', 'Trotzdem scharf schalten', 'ALARM.TrotzdemScharf', 110);
-        $this->EnableAction('TrotzdemScharf');
-        $this->RegisterVariableInteger('Quittieren', 'Quittieren', 'ALARM.Quittieren', 120);
-        $this->EnableAction('Quittieren');
-        $this->RegisterVariableString('LetztesEreignis', 'Letztes Ereignis', '', 190);
-        $this->RegisterVariableString('Protokoll', 'Protokoll', '~HTMLBox', 200);
-        $this->RegisterVariableInteger('ProtokollLeeren', 'Protokoll leeren', 'ALARM.ProtokollLeeren', 210);
-        $this->EnableAction('ProtokollLeeren');
-
         foreach (['ExitDone', 'EntryDone', 'EntryPoll', 'AlarmDone', 'Countdown', 'Blink', 'Schedule', 'Watchdog', 'PendingArm', 'EchoRestore', 'Call'] as $timer) {
             $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'T_' . $timer . '\', 0);');
         }
@@ -192,7 +175,18 @@ class Alarmzentrale extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+
+        // Ab v1.7: Variablen liegen in Ordnern. Zum Anlegen und Aktualisieren kurz zurück unter die
+        // Instanz holen (IDs bleiben gleich), danach wieder einsortieren.
+        $ready = IPS_GetKernelRunlevel() === KR_READY;
+        if ($ready) {
+            $this->GatherFromFolders();
+        }
+        $this->RegisterMainVariables();
         $this->MaintainSettings(300);
+        if ($ready) {
+            $this->ArrangeFolders($this->ReadPropertyBoolean('UseFolders'), $this->ReadPropertyBoolean('ShowSettings'));
+        }
 
         foreach ($this->GetMessageList() as $sender => $messages) {
             foreach ($messages as $message) {
@@ -242,6 +236,31 @@ class Alarmzentrale extends IPSModule
         $this->UpdateOpenSensors();
         $this->EvaluateFaults();
         $this->RenderLog();
+    }
+
+    /**
+     * Variablen für Bedienung, Status, Ausgänge und Protokoll. Ab v1.7 in ApplyChanges statt Create,
+     * weil Symcon Create bei jedem Start aufruft und RegisterVariable eine Variable in einem Ordner nicht findet.
+     */
+    private function RegisterMainVariables(): void
+    {
+        $this->RegisterVar('int', 'Modus', 'Modus', 'ALARM.Modus', 10, true);
+        $this->RegisterVar('int', 'Zustand', 'Zustand', 'ALARM.Zustand', 20);
+        $this->RegisterVar('int', 'Countdown', 'Countdown', 'ALARM.Sekunden', 30);
+        $this->RegisterVar('bool', 'Alarm', 'Ausgang Alarm', '~Alert', 40);
+        $this->RegisterVar('bool', 'Alarmanruf', 'Ausgang Alarmanruf', '~Alert', 45);
+        $this->RegisterVar('bool', 'Abwesend', 'Ausgang Abwesend', '~Switch', 50);
+        $this->RegisterVar('string', 'Ausloesegrund', 'Auslösegrund', '', 60);
+        $this->RegisterVar('string', 'OffeneMelder', 'Offene Melder', '', 70);
+        $this->RegisterVar('string', 'GesperrteMelder', 'Gesperrte Melder', '', 80);
+        $this->RegisterVar('bool', 'Stoerung', 'Störung', '~Alert', 90);
+        $this->RegisterVar('string', 'StoerungText', 'Störung Details', '', 91);
+        $this->RegisterVar('bool', 'Gastmodus', 'Gastmodus (keine Automatik)', '~Switch', 100, true);
+        $this->RegisterVar('int', 'TrotzdemScharf', 'Trotzdem scharf schalten', 'ALARM.TrotzdemScharf', 110, true);
+        $this->RegisterVar('int', 'Quittieren', 'Quittieren', 'ALARM.Quittieren', 120, true);
+        $this->RegisterVar('string', 'LetztesEreignis', 'Letztes Ereignis', '', 190);
+        $this->RegisterVar('string', 'Protokoll', 'Protokoll', '~HTMLBox', 200);
+        $this->RegisterVar('int', 'ProtokollLeeren', 'Protokoll leeren', 'ALARM.ProtokollLeeren', 210, true);
     }
 
     public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
@@ -313,7 +332,7 @@ class Alarmzentrale extends IPSModule
                 $this->SetMode((int) $Value);
                 break;
             case 'Gastmodus':
-                $this->SetValue('Gastmodus', (bool) $Value);
+                $this->SetVar('Gastmodus', (bool) $Value);
                 $this->AddLog('Gastmodus ' . ($Value ? 'an' : 'aus'));
                 break;
             case 'TrotzdemScharf':
@@ -369,6 +388,15 @@ class Alarmzentrale extends IPSModule
 
     // ---------------------------------------------------------------- öffentliche Funktionen
 
+    /**
+     * ID einer Variable der Alarmzentrale über ihren Ident, auch wenn sie in einem Ordner liegt (ab v1.7).
+     * Ersatz für IPS_GetObjectIDByIdent($Ident, <Alarmzentrale>), das nur direkt unter der Instanz sucht.
+     */
+    public function GetVariableID(string $Ident): int
+    {
+        return $this->FindVar($Ident);
+    }
+
     /** Modus setzen: 0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub. */
     public function SetMode(int $Mode): bool
     {
@@ -406,11 +434,11 @@ class Alarmzentrale extends IPSModule
     public function GetStatus(): string
     {
         return json_encode([
-            'state'    => $this->GetValue('Zustand'),
-            'mode'     => $this->GetValue('Modus'),
-            'alarm'    => $this->GetValue('Alarm'),
-            'away'     => $this->GetValue('Abwesend'),
-            'reason'   => $this->GetValue('Ausloesegrund'),
+            'state'    => $this->GetVar('Zustand'),
+            'mode'     => $this->GetVar('Modus'),
+            'alarm'    => $this->GetVar('Alarm'),
+            'away'     => $this->GetVar('Abwesend'),
+            'reason'   => $this->GetVar('Ausloesegrund'),
             'excluded' => json_decode($this->ReadAttributeString('Excluded'), true),
             'locked'   => json_decode($this->ReadAttributeString('Locked'), true),
             'counts'   => json_decode($this->ReadAttributeString('TriggerCounts'), true)
@@ -440,7 +468,7 @@ class Alarmzentrale extends IPSModule
 
     private function Arm(int $mode, string $source, bool $auto = false): bool
     {
-        $state = $this->GetValue('Zustand');
+        $state = $this->GetVar('Zustand');
         if ($state === self::S_ENTRY || $state === self::S_ALARM) {
             $this->AddLog('Scharfschalten abgelehnt (' . $source . '): erst quittieren', 'arm');
             return false;
@@ -449,7 +477,7 @@ class Alarmzentrale extends IPSModule
         if ($target < 0) {
             return false;
         }
-        if ($this->GetValue('Modus') === $mode && ($state === $target || ($state === self::S_EXIT && $mode !== self::M_NIGHT))) {
+        if ($this->GetVar('Modus') === $mode && ($state === $target || ($state === self::S_EXIT && $mode !== self::M_NIGHT))) {
             return true;
         }
 
@@ -462,7 +490,7 @@ class Alarmzentrale extends IPSModule
             } else {
                 $this->AddLog('Urlaub laut Variable, aber offen: ' . implode(', ', array_column($openVacation, 'name')) . '. Abwesend statt Urlaub');
             }
-            if ($this->GetValue('Modus') === $mode && ($state === $target || $state === self::S_EXIT)) {
+            if ($this->GetVar('Modus') === $mode && ($state === $target || $state === self::S_EXIT)) {
                 return true;
             }
         }
@@ -472,7 +500,7 @@ class Alarmzentrale extends IPSModule
         if ($mode === self::M_VACATION && count($open) > 0) {
             $this->Notify('info', 'Urlaub nicht scharf', 'Nicht scharf geschaltet, bitte erst schließen: ' . $names);
             $this->AddLog('Urlaub abgelehnt, offen: ' . $names, 'arm');
-            $this->SetValue('Modus', $this->GetValue('Modus'));
+            $this->SetVar('Modus', $this->GetVar('Modus'));
             return false;
         }
 
@@ -480,13 +508,13 @@ class Alarmzentrale extends IPSModule
         $this->WriteAttributeString('Excluded', json_encode(array_column($open, 'vid')));
         $this->WriteAttributeString('TriggerCounts', '{}');
         $this->WriteAttributeString('Locked', '[]');
-        $this->SetValue('GesperrteMelder', '');
+        $this->SetVar('GesperrteMelder', '');
         $this->SetAlarmOutput(false);
-        $this->SetValue('Modus', $mode);
+        $this->SetVar('Modus', $mode);
 
         if ($mode === self::M_NIGHT) {
             $this->StopCountdown();
-            $this->SetValue('Abwesend', false);
+            $this->SetVar('Abwesend', false);
             $this->Simulation('Stop');
             $this->SetState(self::S_NIGHT);
             $this->AddLog('Nacht scharf (' . $source . ')' . ($names !== '' ? ', offen und ausgenommen bis geschlossen: ' . $names : ''), 'arm');
@@ -528,12 +556,12 @@ class Alarmzentrale extends IPSModule
     {
         $this->SetTimerInterval('ExitDone', 0);
         $this->StopCountdown();
-        if ($this->GetValue('Zustand') !== self::S_EXIT) {
+        if ($this->GetVar('Zustand') !== self::S_EXIT) {
             return;
         }
-        $vacation = $this->GetValue('Modus') === self::M_VACATION;
+        $vacation = $this->GetVar('Modus') === self::M_VACATION;
         $this->SetState($vacation ? self::S_VACATION : self::S_AWAY);
-        $this->SetValue('Abwesend', true);
+        $this->SetVar('Abwesend', true);
         $this->Simulation('Start', $vacation);
         $this->AddLog(($vacation ? 'Urlaub' : 'Abwesend') . ' scharf', 'arm');
         $this->Notify('info', 'Alarmanlage scharf', ($vacation ? 'Urlaub' : 'Abwesend') . ' scharf geschaltet.');
@@ -543,7 +571,7 @@ class Alarmzentrale extends IPSModule
     /** Unscharf-Befehl von App oder Taster. In der Eingangsverzögerung aus der Nacht: nur Eingang freigeben. */
     private function CommandOff(string $source): void
     {
-        $state = $this->GetValue('Zustand');
+        $state = $this->GetVar('Zustand');
         if ($state === self::S_ENTRY && $this->ReadAttributeInteger('ArmedFrom') === self::S_NIGHT) {
             $this->EndEntryAuthorized('', $source);
             return;
@@ -553,7 +581,7 @@ class Alarmzentrale extends IPSModule
 
     private function Disarm(string $source): void
     {
-        $wasArmed = $this->GetValue('Zustand') !== self::S_DISARMED;
+        $wasArmed = $this->GetVar('Zustand') !== self::S_DISARMED;
         foreach (['ExitDone', 'EntryDone', 'EntryPoll', 'AlarmDone'] as $timer) {
             $this->SetTimerInterval($timer, 0);
         }
@@ -562,15 +590,15 @@ class Alarmzentrale extends IPSModule
         $this->StopBlink();
         $this->SetAlarmOutput(false);
         $this->StopCallChain('unscharf geschaltet');
-        $this->SetValue('Abwesend', false);
-        $this->SetValue('Modus', self::M_OFF);
+        $this->SetVar('Abwesend', false);
+        $this->SetVar('Modus', self::M_OFF);
         $this->SetState(self::S_DISARMED);
         $this->Simulation('RestoreLights');
         $this->Simulation('Stop');
         $this->WriteAttributeString('Excluded', '[]');
         $this->WriteAttributeString('TriggerCounts', '{}');
         $this->WriteAttributeString('Locked', '[]');
-        $this->SetValue('GesperrteMelder', '');
+        $this->SetVar('GesperrteMelder', '');
         $this->UpdateOpenSensors();
         if ($wasArmed) {
             $this->AddLog('Unscharf (' . $source . ')', 'disarm');
@@ -600,7 +628,7 @@ class Alarmzentrale extends IPSModule
             return;
         }
 
-        $state = $this->GetValue('Zustand');
+        $state = $this->GetVar('Zustand');
         $base = $state === self::S_ENTRY ? $this->ReadAttributeInteger('ArmedFrom') : $state;
         if (!in_array($base, [self::S_AWAY, self::S_NIGHT, self::S_VACATION], true) || $state === self::S_ALARM) {
             return;
@@ -639,7 +667,7 @@ class Alarmzentrale extends IPSModule
 
     private function OnShutter(array $s): void
     {
-        if ($this->GetValue('Zustand') !== self::S_NIGHT || $this->ShutterClosed($s) || !$this->IsOpenValue(GetValue($s['vid']))) {
+        if ($this->GetVar('Zustand') !== self::S_NIGHT || $this->ShutterClosed($s) || !$this->IsOpenValue(GetValue($s['vid']))) {
             return;
         }
         $excluded = json_decode($this->ReadAttributeString('Excluded'), true) ?: [];
@@ -656,7 +684,7 @@ class Alarmzentrale extends IPSModule
         if (!$this->Cfg('MonitorSabotage')) {
             return;
         }
-        $state = $this->GetValue('Zustand');
+        $state = $this->GetVar('Zustand');
         if ($state === self::S_ALARM) {
             $this->AddLog('Sabotage an ' . $s['name'] . ' (Alarm läuft bereits)', 'alarm');
             return;
@@ -691,7 +719,7 @@ class Alarmzentrale extends IPSModule
 
     private function StartEntry(array $s): void
     {
-        $from = $this->GetValue('Zustand');
+        $from = $this->GetVar('Zustand');
         $this->WriteAttributeInteger('ArmedFrom', $from);
         $this->WriteAttributeString('EntrySensor', json_encode(['name' => $s['name'], 'vid' => $s['vid']]));
         $this->SetState(self::S_ENTRY);
@@ -706,7 +734,7 @@ class Alarmzentrale extends IPSModule
 
     private function OnEntryPoll(): void
     {
-        if ($this->GetValue('Zustand') !== self::S_ENTRY) {
+        if ($this->GetVar('Zustand') !== self::S_ENTRY) {
             $this->SetTimerInterval('EntryPoll', 0);
             return;
         }
@@ -730,7 +758,7 @@ class Alarmzentrale extends IPSModule
         $this->SetTimerInterval('EntryPoll', 0);
         $this->StopCountdown();
         $this->StopBlink();
-        if ($this->GetValue('Zustand') !== self::S_ENTRY) {
+        if ($this->GetVar('Zustand') !== self::S_ENTRY) {
             return;
         }
         $from = $this->ReadAttributeInteger('ArmedFrom');
@@ -790,7 +818,7 @@ class Alarmzentrale extends IPSModule
                 $locked[] = $key;
                 $this->WriteAttributeString('Locked', json_encode($locked));
                 $lockedNames = array_filter(array_map(fn ($s) => in_array($s['vid'], $locked, true) ? $s['name'] : null, $this->GetSensors()));
-                $this->SetValue('GesperrteMelder', implode(', ', $lockedNames));
+                $this->SetVar('GesperrteMelder', implode(', ', $lockedNames));
                 $this->AddLog($name . ' nach ' . $max . ' Auslösungen gesperrt bis zum Entschärfen', 'fault');
                 $this->Notify('info', 'Melder gesperrt', $name . ' hat ' . $max . '-mal ausgelöst und wird bis zum Entschärfen ignoriert.');
             }
@@ -799,14 +827,14 @@ class Alarmzentrale extends IPSModule
         $counts[(string) $key] = $count + 1;
         $this->WriteAttributeString('TriggerCounts', json_encode($counts));
 
-        $from = $this->GetValue('Zustand');
+        $from = $this->GetVar('Zustand');
         if ($from === self::S_ENTRY) {
             $from = $this->ReadAttributeInteger('ArmedFrom');
         }
         $this->WriteAttributeInteger('ArmedFrom', $from);
         $this->SetState(self::S_ALARM);
         $reason = $name . ', ' . date('H:i');
-        $this->SetValue('Ausloesegrund', $reason);
+        $this->SetVar('Ausloesegrund', $reason);
         $this->SetAlarmOutput(true);
         if ($this->Cfg('AlarmAllLights')) {
             $this->Simulation('AllLightsOn');
@@ -822,17 +850,17 @@ class Alarmzentrale extends IPSModule
     /** Setzt "Ausgang Alarm" und, wenn der Schalter "Alarmanruf" an ist, auch "Ausgang Alarmanruf". */
     private function SetAlarmOutput(bool $on): void
     {
-        $this->SetValue('Alarm', $on);
+        $this->SetVar('Alarm', $on);
         $call = $on && $this->Cfg('AlarmCall');
-        if ($this->GetValue('Alarmanruf') !== $call) {
-            $this->SetValue('Alarmanruf', $call);
+        if ($this->GetVar('Alarmanruf') !== $call) {
+            $this->SetVar('Alarmanruf', $call);
         }
     }
 
     private function OnAlarmDone(): void
     {
         $this->SetTimerInterval('AlarmDone', 0);
-        if ($this->GetValue('Zustand') !== self::S_ALARM) {
+        if ($this->GetVar('Zustand') !== self::S_ALARM) {
             return;
         }
         $this->SetAlarmOutput(false);
@@ -863,7 +891,7 @@ class Alarmzentrale extends IPSModule
     /** Jemand ist gegangen, laut WLAN sind noch andere zuhause: Hinweis für ein vergessenes Handy. */
     private function OnSomeoneLeft(): void
     {
-        if (!$this->Cfg('DepartureHint') || $this->GetValue('Zustand') !== self::S_DISARMED || $this->GetValue('Gastmodus')) {
+        if (!$this->Cfg('DepartureHint') || $this->GetVar('Zustand') !== self::S_DISARMED || $this->GetVar('Gastmodus')) {
             return;
         }
         $names = [];
@@ -881,10 +909,10 @@ class Alarmzentrale extends IPSModule
 
     private function TryAutoArm(): void
     {
-        if (!$this->Cfg('AutoArmAway') || $this->GetValue('Gastmodus')) {
+        if (!$this->Cfg('AutoArmAway') || $this->GetVar('Gastmodus')) {
             return;
         }
-        if (!in_array($this->GetValue('Zustand'), [self::S_DISARMED, self::S_NIGHT], true)) {
+        if (!in_array($this->GetVar('Zustand'), [self::S_DISARMED, self::S_NIGHT], true)) {
             return;
         }
         if ($this->PresenceValue('Verbindung') === false) {
@@ -924,10 +952,10 @@ class Alarmzentrale extends IPSModule
     private function OnPendingArm(): void
     {
         $this->SetPendingArm(0);
-        if ($this->GetValue('Gastmodus') || $this->PresenceValue('Anwesend') === true) {
+        if ($this->GetVar('Gastmodus') || $this->PresenceValue('Anwesend') === true) {
             return;
         }
-        if (in_array($this->GetValue('Zustand'), [self::S_DISARMED, self::S_NIGHT], true)) {
+        if (in_array($this->GetVar('Zustand'), [self::S_DISARMED, self::S_NIGHT], true)) {
             $this->Arm(self::M_AWAY, 'Automatik: niemand zuhause', true);
         }
     }
@@ -942,12 +970,12 @@ class Alarmzentrale extends IPSModule
         if ($in && !$was) {
             $this->WriteAttributeBoolean('NightActive', true);
             $this->WriteAttributeBoolean('NightWarned', false);
-            if ($auto && $this->GetValue('Zustand') === self::S_DISARMED && $this->PresenceValue('Anwesend') !== false) {
+            if ($auto && $this->GetVar('Zustand') === self::S_DISARMED && $this->PresenceValue('Anwesend') !== false) {
                 $this->Arm(self::M_NIGHT, 'Zeitplan');
             }
         } elseif (!$in && $was) {
             $this->WriteAttributeBoolean('NightActive', false);
-            if ($auto && $this->GetValue('Zustand') === self::S_NIGHT) {
+            if ($auto && $this->GetVar('Zustand') === self::S_NIGHT) {
                 $this->Disarm('Zeitplan: Nacht vorbei');
             }
         }
@@ -1039,8 +1067,8 @@ class Alarmzentrale extends IPSModule
         $old = json_decode($this->ReadAttributeString('Faults'), true) ?: [];
         $new = array_values(array_diff($faults, $old));
         $this->WriteAttributeString('Faults', json_encode($faults));
-        $this->SetValue('Stoerung', count($faults) > 0);
-        $this->SetValue('StoerungText', implode("\n", $faults));
+        $this->SetVar('Stoerung', count($faults) > 0);
+        $this->SetVar('StoerungText', implode("\n", $faults));
         if (count($new) > 0) {
             $this->AddLog('Störung: ' . implode(', ', $new), 'fault');
             $this->Notify('info', 'Störung Alarmanlage', implode(', ', $new));
@@ -1052,20 +1080,20 @@ class Alarmzentrale extends IPSModule
     private function StartCountdown(int $seconds): void
     {
         $this->WriteAttributeInteger('CountdownEnd', time() + $seconds);
-        $this->SetValue('Countdown', $seconds);
+        $this->SetVar('Countdown', $seconds);
         $this->SetTimerInterval('Countdown', 1000);
     }
 
     private function StopCountdown(): void
     {
         $this->SetTimerInterval('Countdown', 0);
-        $this->SetValue('Countdown', 0);
+        $this->SetVar('Countdown', 0);
     }
 
     private function OnCountdown(): void
     {
         $left = max(0, $this->ReadAttributeInteger('CountdownEnd') - time());
-        $this->SetValue('Countdown', $left);
+        $this->SetVar('Countdown', $left);
         if ($left === 0) {
             $this->SetTimerInterval('Countdown', 0);
         }
@@ -1098,7 +1126,7 @@ class Alarmzentrale extends IPSModule
 
     private function SetState(int $state): void
     {
-        $this->SetValue('Zustand', $state);
+        $this->SetVar('Zustand', $state);
         $this->SendDebug('Zustand', self::STATE_NAMES[$state], 0);
     }
 
@@ -1171,7 +1199,7 @@ class Alarmzentrale extends IPSModule
                 $names[] = $s['name'];
             }
         }
-        $this->SetValue('OffeneMelder', count($names) > 0 ? implode(', ', $names) : 'keine');
+        $this->SetVar('OffeneMelder', count($names) > 0 ? implode(', ', $names) : 'keine');
     }
 
     private function IsOpenValue($value): bool
@@ -1196,15 +1224,15 @@ class Alarmzentrale extends IPSModule
     /** Deine Urlaubsvariable hat sich geändert: Abwesend und Urlaub direkt umschalten, ohne neue Ausgangsverzögerung. */
     private function OnVacationVariable(bool $vacation): void
     {
-        $state = $this->GetValue('Zustand');
+        $state = $this->GetVar('Zustand');
         if ($vacation && $state === self::S_AWAY) {
-            $this->SetValue('Modus', self::M_VACATION);
+            $this->SetVar('Modus', self::M_VACATION);
             $this->SetState(self::S_VACATION);
             $this->Simulation('Start', true);
             $this->AddLog('Urlaub laut Variable: von Abwesend auf Urlaub');
             $this->Announce('Armed', ['modus' => 'Urlaub']);
         } elseif (!$vacation && $state === self::S_VACATION) {
-            $this->SetValue('Modus', self::M_AWAY);
+            $this->SetVar('Modus', self::M_AWAY);
             $this->SetState(self::S_AWAY);
             $this->Simulation('Start', false);
             $this->AddLog('Urlaub laut Variable beendet: von Urlaub auf Abwesend');
@@ -1524,7 +1552,7 @@ class Alarmzentrale extends IPSModule
         $this->WriteAttributeString('Log', json_encode($log));
         $this->SendDebug('Protokoll', $text, 0);
         if ($category !== 'info') {
-            $this->SetValue('LetztesEreignis', date('d.m. H:i', time()) . ' ' . $text);
+            $this->SetVar('LetztesEreignis', date('d.m. H:i', time()) . ' ' . $text);
         }
         $this->RenderLog();
     }
@@ -1558,7 +1586,7 @@ class Alarmzentrale extends IPSModule
                 . '<td style="padding:3px 0">' . htmlspecialchars((string) $row[1]) . '</td></tr>';
         }
         $html .= '</table>';
-        $this->SetValue('Protokoll', $html);
+        $this->SetVar('Protokoll', $html);
     }
 
     // ---------------------------------------------------------------- Kamera (eigene Instanz)
@@ -1663,77 +1691,249 @@ class Alarmzentrale extends IPSModule
         }
     }
 
+    // ---------------------------------------------------------------- Ordner (v1.7)
+
+    protected function FolderDefinitions(): array
+    {
+        return [
+            'Status'           => ['Status', '', 200, 'dummy'],
+            'Ausgaenge'        => ['Ausgänge', '', 210, 'dummy'],
+            'Protokoll'        => ['Protokoll', '', 220, 'dummy'],
+            'Einstellungen'    => ['Einstellungen', '', 230, 'category'],
+            'Scharfschalten'   => ['Scharfschalten', 'Einstellungen', 10, 'dummy'],
+            'Nacht'            => ['Nacht', 'Einstellungen', 20, 'dummy'],
+            'Ueberwachung'     => ['Überwachung & Licht', 'Einstellungen', 30, 'dummy'],
+            'Benachrichtigung' => ['Benachrichtigung', 'Einstellungen', 40, 'dummy'],
+            'Alarmanruf'       => ['Alarmanruf', 'Einstellungen', 50, 'dummy'],
+            'Ansagen'          => ['Alexa-Ansagen', 'Einstellungen', 60, 'dummy'],
+            'Ansagetexte'      => ['Ansagetexte', 'Einstellungen', 70, 'dummy']
+        ];
+    }
+
+    /** Modus, Gastmodus, Trotzdem scharf und Quittieren bleiben direkt an der Alarmzentrale. */
+    protected function FolderAssignments(): array
+    {
+        return [
+            'Zustand' => 'Status',
+            'Countdown' => 'Status',
+            'Ausloesegrund' => 'Status',
+            'OffeneMelder' => 'Status',
+            'GesperrteMelder' => 'Status',
+            'Stoerung' => 'Status',
+            'StoerungText' => 'Status',
+            'LetztesEreignis' => 'Status',
+            'Alarm' => 'Ausgaenge',
+            'Alarmanruf' => 'Ausgaenge',
+            'Abwesend' => 'Ausgaenge',
+            'Protokoll' => 'Protokoll',
+            'ProtokollLeeren' => 'Protokoll',
+            'CfgLogSize' => 'Protokoll',
+            'CfgLogDetails' => 'Protokoll',
+            'CfgAutoArmAway' => 'Scharfschalten',
+            'CfgBlockByOperator' => 'Scharfschalten',
+            'CfgDepartureHint' => 'Scharfschalten',
+            'CfgSuppressIfPresent' => 'Scharfschalten',
+            'CfgExitDelay' => 'Scharfschalten',
+            'CfgEntryDelay' => 'Scharfschalten',
+            'CfgArrivalWindow' => 'Scharfschalten',
+            'CfgOpenWindowWait' => 'Scharfschalten',
+            'CfgAlarmDuration' => 'Scharfschalten',
+            'CfgMaxFalseTriggers' => 'Scharfschalten',
+            'CfgNightAuto' => 'Nacht',
+            'CfgNightStart' => 'Nacht',
+            'CfgNightEnd' => 'Nacht',
+            'CfgWeekendSeparate' => 'Nacht',
+            'CfgWeekendStart' => 'Nacht',
+            'CfgWeekendEnd' => 'Nacht',
+            'CfgNightPrewarn' => 'Nacht',
+            'CfgShutterThreshold' => 'Nacht',
+            'CfgMonitorSabotage' => 'Ueberwachung',
+            'CfgMonitorBattery' => 'Ueberwachung',
+            'CfgMonitorUnreach' => 'Ueberwachung',
+            'CfgWarnOnArm' => 'Ueberwachung',
+            'CfgSabotageAlwaysAlarm' => 'Ueberwachung',
+            'CfgHintLightEnabled' => 'Ueberwachung',
+            'CfgAlarmAllLights' => 'Ueberwachung',
+            'CfgAlarmNotify' => 'Benachrichtigung',
+            'CfgNotifyInfo' => 'Benachrichtigung',
+            'CfgUsePush' => 'Benachrichtigung',
+            'CfgUseTelegram' => 'Benachrichtigung',
+            'CfgUsePushover' => 'Benachrichtigung',
+            'CfgAlarmCall' => 'Alarmanruf',
+            'CfgCallNumbers' => 'Alarmanruf',
+            'CfgCallPrefix' => 'Alarmanruf',
+            'CfgCallText' => 'Alarmanruf',
+            'CfgCallAckKey' => 'Alarmanruf',
+            'CfgCallRounds' => 'Alarmanruf',
+            'CfgCallRingSeconds' => 'Alarmanruf',
+            'CfgCallRepeat' => 'Alarmanruf',
+            'CfgAnnounceEnabled' => 'Ansagen',
+            'CfgAnnounceVolume' => 'Ansagen',
+            'CfgAnnounceAlarmVolume' => 'Ansagen',
+            'CfgAnnounceRestore' => 'Ansagen',
+            'CfgAnnounceScheduled' => 'Ansagen',
+            'CfgAnnounceExit' => 'Ansagen',
+            'CfgAnnounceArmed' => 'Ansagen',
+            'CfgAnnounceDisarmed' => 'Ansagen',
+            'CfgAnnounceOpen' => 'Ansagen',
+            'CfgAnnounceEntry' => 'Ansagen',
+            'CfgAnnounceAlarm' => 'Ansagen',
+            'CfgTextExit' => 'Ansagetexte',
+            'CfgTextArmed' => 'Ansagetexte',
+            'CfgTextDisarmed' => 'Ansagetexte',
+            'CfgTextOpen' => 'Ansagetexte',
+            'CfgTextEntry' => 'Ansagetexte',
+            'CfgTextAlarm' => 'Ansagetexte'
+        ];
+    }
+
+    /** Namen bis v1.6 ("Einstellung: …"); nur unveränderte Namen werden gekürzt. */
+    protected function FolderRenames(): array
+    {
+        return [
+            'CfgAlarmCall' => [['Einstellung: Alarmanruf'], 'Alarmanruf'],
+            'CfgAlarmNotify' => [['Einstellung: Benachrichtigung bei Alarm'], 'Bei Alarm benachrichtigen'],
+            'CfgCallNumbers' => [['Alarmanruf: Zielnummern'], 'Zielnummern'],
+            'CfgCallPrefix' => [['Alarmanruf: ausgehende Rufnummer (Vorwahl FRITZ!Box)'], 'Ausgehende Rufnummer (Vorwahl FRITZ!Box)'],
+            'CfgCallText' => [['Alarmanruf: Ansagetext'], 'Ansagetext'],
+            'CfgCallAckKey' => [['Alarmanruf: Bestätigungstaste'], 'Bestätigungstaste'],
+            'CfgCallRounds' => [['Alarmanruf: Durchgänge'], 'Durchgänge'],
+            'CfgCallRingSeconds' => [['Alarmanruf: Klingeln je Nummer'], 'Klingeln je Nummer'],
+            'CfgCallRepeat' => [['Alarmanruf: Ansage wiederholen'], 'Ansage wiederholen'],
+            'CfgAutoArmAway' => [['Einstellung: Abwesend automatisch scharf'], 'Abwesend automatisch scharf'],
+            'CfgBlockByOperator' => [['Einstellung: Handy mit Bedienrecht blockiert Automatik'], 'Handy mit Bedienrecht blockiert Automatik'],
+            'CfgDepartureHint' => [['Einstellung: Hinweis vergessenes Handy'], 'Hinweis vergessenes Handy'],
+            'CfgSuppressIfPresent' => [['Einstellung: kein Haustür-Alarm, wenn jemand zuhause'], 'Kein Haustür-Alarm, wenn jemand zuhause'],
+            'CfgNightAuto' => [['Einstellung: Nacht nach Uhrzeit'], 'Nacht nach Uhrzeit'],
+            'CfgNightStart' => [['Einstellung: Nacht ab'], 'Nacht ab'],
+            'CfgNightEnd' => [['Einstellung: Nacht bis'], 'Nacht bis'],
+            'CfgWeekendSeparate' => [['Einstellung: eigene Wochenendzeiten'], 'Eigene Wochenendzeiten'],
+            'CfgWeekendStart' => [['Einstellung: Wochenende Nacht ab'], 'Wochenende Nacht ab'],
+            'CfgWeekendEnd' => [['Einstellung: Wochenende Nacht bis'], 'Wochenende Nacht bis'],
+            'CfgNightPrewarn' => [['Einstellung: Hinweis 5 min vor Nacht'], 'Hinweis 5 min vor Nacht'],
+            'CfgExitDelay' => [['Einstellung: Ausgangsverzögerung'], 'Ausgangsverzögerung'],
+            'CfgEntryDelay' => [['Einstellung: Eingangsverzögerung'], 'Eingangsverzögerung'],
+            'CfgArrivalWindow' => [['Einstellung: Ankunftsfenster WLAN'], 'Ankunftsfenster WLAN'],
+            'CfgAlarmDuration' => [['Einstellung: Alarmdauer'], 'Alarmdauer'],
+            'CfgOpenWindowWait' => [['Einstellung: Fenster offen, scharf nach'], 'Fenster offen, scharf nach'],
+            'CfgShutterThreshold' => [['Einstellung: Rollladen unten bis'], 'Rollladen unten bis'],
+            'CfgMaxFalseTriggers' => [['Einstellung: Sperre nach Auslösungen'], 'Sperre nach Auslösungen'],
+            'CfgHintLightEnabled' => [['Einstellung: Hinweislicht'], 'Hinweislicht'],
+            'CfgAlarmAllLights' => [['Einstellung: bei Alarm alle Lichter an'], 'Bei Alarm alle Lichter an'],
+            'CfgMonitorSabotage' => [['Einstellung: Sabotage überwachen'], 'Sabotage überwachen'],
+            'CfgMonitorBattery' => [['Einstellung: Batterie überwachen'], 'Batterie überwachen'],
+            'CfgMonitorUnreach' => [['Einstellung: Funkverbindung überwachen'], 'Funkverbindung überwachen'],
+            'CfgWarnOnArm' => [['Einstellung: Warnung bei Störung beim Scharfschalten'], 'Warnung bei Störung beim Scharfschalten'],
+            'CfgSabotageAlwaysAlarm' => [['Einstellung: Sabotage löst auch unscharf Alarm aus'], 'Sabotage löst auch unscharf Alarm aus'],
+            'CfgLogSize' => [['Einstellung: Protokoll Einträge'], 'Einträge'],
+            'CfgLogDetails' => [['Einstellung: Protokoll mit Details'], 'Mit Details'],
+            'CfgNotifyInfo' => [['Einstellung: Hinweise senden'], 'Hinweise senden'],
+            'CfgUsePush' => [['Einstellung: Push an die App'], 'Push an die App'],
+            'CfgUseTelegram' => [['Einstellung: Telegram'], 'Telegram'],
+            'CfgUsePushover' => [['Einstellung: Pushover'], 'Pushover'],
+            'CfgAnnounceEnabled' => [['Einstellung: Alexa-Ansagen'], 'Alexa-Ansagen'],
+            'CfgAnnounceVolume' => [['Einstellung: Ansage Lautstärke'], 'Lautstärke'],
+            'CfgAnnounceAlarmVolume' => [['Einstellung: Ansage Lautstärke bei Alarm'], 'Lautstärke bei Alarm'],
+            'CfgAnnounceRestore' => [['Einstellung: Lautstärke zurück nach'], 'Lautstärke zurück nach'],
+            'CfgAnnounceScheduled' => [['Einstellung: Ansage auch bei Nacht-Zeitplan'], 'Auch bei Nacht-Zeitplan'],
+            'CfgAnnounceExit' => [['Einstellung: Ansage Ausgangsverzögerung'], 'Ausgangsverzögerung'],
+            'CfgAnnounceArmed' => [['Einstellung: Ansage scharf / Moduswechsel'], 'Scharf / Moduswechsel'],
+            'CfgAnnounceDisarmed' => [['Einstellung: Ansage unscharf'], 'Unscharf'],
+            'CfgAnnounceOpen' => [['Einstellung: Ansage offene Fenster'], 'Offene Fenster'],
+            'CfgAnnounceEntry' => [['Einstellung: Ansage Bitte entschärfen'], 'Bitte entschärfen'],
+            'CfgAnnounceAlarm' => [['Einstellung: Ansage Alarm'], 'Alarm'],
+            'CfgTextExit' => [['Text: Ausgangsverzögerung'], 'Ausgangsverzögerung'],
+            'CfgTextArmed' => [['Text: scharf / Moduswechsel'], 'Scharf / Moduswechsel'],
+            'CfgTextDisarmed' => [['Text: unscharf'], 'Unscharf'],
+            'CfgTextOpen' => [['Text: offene Fenster'], 'Offene Fenster'],
+            'CfgTextEntry' => [['Text: Bitte entschärfen'], 'Bitte entschärfen'],
+            'CfgTextAlarm' => [['Text: Alarm'], 'Alarm']
+        ];
+    }
+
+    protected function FolderSettingsKey(): string
+    {
+        return 'Einstellungen';
+    }
+
+    protected function FolderHasAction(string $ident): bool
+    {
+        return strpos($ident, 'Cfg') === 0 || $ident === 'ProtokollLeeren';
+    }
+
     protected function SettingDefinitions(): array
     {
         return [
-            'AlarmCall'         => ['bool', 'Einstellung: Alarmanruf', '~Switch'],
-            'AlarmNotify'       => ['bool', 'Einstellung: Benachrichtigung bei Alarm', '~Switch'],
-            'CallNumbers'       => ['string', 'Alarmanruf: Zielnummern', ''],
-            'CallPrefix'        => ['string', 'Alarmanruf: ausgehende Rufnummer (Vorwahl FRITZ!Box)', ''],
-            'CallText'          => ['string', 'Alarmanruf: Ansagetext', ''],
-            'CallAckKey'        => ['string', 'Alarmanruf: Bestätigungstaste', ''],
-            'CallRounds'        => ['int', 'Alarmanruf: Durchgänge', $this->SettingSlider(1, 10, 1, ''), ['noMax' => true]],
-            'CallRingSeconds'   => ['int', 'Alarmanruf: Klingeln je Nummer', $this->SettingSlider(10, 120, 5, ' s', 'clock')],
-            'CallRepeat'        => ['int', 'Alarmanruf: Ansage wiederholen', $this->SettingSlider(1, 10, 1, ''), ['noMax' => true]],
-            'AutoArmAway'       => ['bool', 'Einstellung: Abwesend automatisch scharf', '~Switch'],
-            'BlockByOperator'   => ['bool', 'Einstellung: Handy mit Bedienrecht blockiert Automatik', '~Switch'],
-            'DepartureHint'     => ['bool', 'Einstellung: Hinweis vergessenes Handy', '~Switch'],
-            'SuppressIfPresent' => ['bool', 'Einstellung: kein Haustür-Alarm, wenn jemand zuhause', '~Switch'],
-            'NightAuto'         => ['bool', 'Einstellung: Nacht nach Uhrzeit', '~Switch'],
-            'NightStart'        => ['time', 'Einstellung: Nacht ab', $this->SettingTime()],
-            'NightEnd'          => ['time', 'Einstellung: Nacht bis', $this->SettingTime()],
-            'WeekendSeparate'   => ['bool', 'Einstellung: eigene Wochenendzeiten', '~Switch'],
-            'WeekendStart'      => ['time', 'Einstellung: Wochenende Nacht ab', $this->SettingTime()],
-            'WeekendEnd'        => ['time', 'Einstellung: Wochenende Nacht bis', $this->SettingTime()],
-            'NightPrewarn'      => ['bool', 'Einstellung: Hinweis 5 min vor Nacht', '~Switch'],
-            'ExitDelay'         => ['int', 'Einstellung: Ausgangsverzögerung', $this->SettingSlider(0, 600, 5, ' s', 'clock')],
-            'EntryDelay'        => ['int', 'Einstellung: Eingangsverzögerung', $this->SettingSlider(5, 600, 5, ' s', 'clock')],
-            'ArrivalWindow'     => ['int', 'Einstellung: Ankunftsfenster WLAN', $this->SettingSlider(1, 60, 1, ' min', 'clock')],
-            'AlarmDuration'     => ['int', 'Einstellung: Alarmdauer', $this->SettingSlider(10, 1800, 10, ' s', 'clock')],
-            'OpenWindowWait'    => ['int', 'Einstellung: Fenster offen, scharf nach', $this->SettingSlider(0, 60, 1, ' min', 'clock')],
-            'ShutterThreshold'  => ['int', 'Einstellung: Rollladen unten bis', $this->SettingSlider(0, 100, 1, ' %')],
-            'MaxFalseTriggers'  => ['int', 'Einstellung: Sperre nach Auslösungen', $this->SettingSlider(0, 10, 1, '')],
-            'HintLightEnabled'  => ['bool', 'Einstellung: Hinweislicht', '~Switch'],
-            'AlarmAllLights'    => ['bool', 'Einstellung: bei Alarm alle Lichter an', '~Switch'],
-            'MonitorSabotage'   => ['bool', 'Einstellung: Sabotage überwachen', '~Switch'],
-            'MonitorBattery'    => ['bool', 'Einstellung: Batterie überwachen', '~Switch'],
-            'MonitorUnreach'    => ['bool', 'Einstellung: Funkverbindung überwachen', '~Switch'],
-            'WarnOnArm'         => ['bool', 'Einstellung: Warnung bei Störung beim Scharfschalten', '~Switch'],
-            'SabotageAlwaysAlarm' => ['bool', 'Einstellung: Sabotage löst auch unscharf Alarm aus', '~Switch'],
-            'LogSize'           => ['int', 'Einstellung: Protokoll Einträge', $this->SettingSlider(10, 200, 10, '')],
-            'LogDetails'        => ['bool', 'Einstellung: Protokoll mit Details', '~Switch'],
-            'NotifyInfo'        => ['bool', 'Einstellung: Hinweise senden', '~Switch'],
-            'UsePush'           => ['bool', 'Einstellung: Push an die App', '~Switch'],
-            'UseTelegram'       => ['bool', 'Einstellung: Telegram', '~Switch'],
-            'UsePushover'       => ['bool', 'Einstellung: Pushover', '~Switch'],
-            'AnnounceEnabled'   => ['bool', 'Einstellung: Alexa-Ansagen', '~Switch'],
-            'AnnounceVolume'    => ['int', 'Einstellung: Ansage Lautstärke', $this->SettingSlider(0, 100, 5, ' %')],
-            'AnnounceAlarmVolume' => ['int', 'Einstellung: Ansage Lautstärke bei Alarm', $this->SettingSlider(0, 100, 5, ' %')],
-            'AnnounceRestore'   => ['int', 'Einstellung: Lautstärke zurück nach', $this->SettingSlider(0, 300, 5, ' s', 'clock')],
-            'AnnounceScheduled' => ['bool', 'Einstellung: Ansage auch bei Nacht-Zeitplan', '~Switch'],
-            'AnnounceExit'      => ['bool', 'Einstellung: Ansage Ausgangsverzögerung', '~Switch'],
-            'AnnounceArmed'     => ['bool', 'Einstellung: Ansage scharf / Moduswechsel', '~Switch'],
-            'AnnounceDisarmed'  => ['bool', 'Einstellung: Ansage unscharf', '~Switch'],
-            'AnnounceOpen'      => ['bool', 'Einstellung: Ansage offene Fenster', '~Switch'],
-            'AnnounceEntry'     => ['bool', 'Einstellung: Ansage Bitte entschärfen', '~Switch'],
-            'AnnounceAlarm'     => ['bool', 'Einstellung: Ansage Alarm', '~Switch'],
-            'TextExit'          => ['string', 'Text: Ausgangsverzögerung', ''],
-            'TextArmed'         => ['string', 'Text: scharf / Moduswechsel', ''],
-            'TextDisarmed'      => ['string', 'Text: unscharf', ''],
-            'TextOpen'          => ['string', 'Text: offene Fenster', ''],
-            'TextEntry'         => ['string', 'Text: Bitte entschärfen', ''],
-            'TextAlarm'         => ['string', 'Text: Alarm', '']
+            'AlarmCall'         => ['bool', 'Alarmanruf', '~Switch'],
+            'AlarmNotify'       => ['bool', 'Bei Alarm benachrichtigen', '~Switch'],
+            'CallNumbers'       => ['string', 'Zielnummern', ''],
+            'CallPrefix'        => ['string', 'Ausgehende Rufnummer (Vorwahl FRITZ!Box)', ''],
+            'CallText'          => ['string', 'Ansagetext', ''],
+            'CallAckKey'        => ['string', 'Bestätigungstaste', ''],
+            'CallRounds'        => ['int', 'Durchgänge', $this->SettingSlider(1, 10, 1, ''), ['noMax' => true]],
+            'CallRingSeconds'   => ['int', 'Klingeln je Nummer', $this->SettingSlider(10, 120, 5, ' s', 'clock')],
+            'CallRepeat'        => ['int', 'Ansage wiederholen', $this->SettingSlider(1, 10, 1, ''), ['noMax' => true]],
+            'AutoArmAway'       => ['bool', 'Abwesend automatisch scharf', '~Switch'],
+            'BlockByOperator'   => ['bool', 'Handy mit Bedienrecht blockiert Automatik', '~Switch'],
+            'DepartureHint'     => ['bool', 'Hinweis vergessenes Handy', '~Switch'],
+            'SuppressIfPresent' => ['bool', 'Kein Haustür-Alarm, wenn jemand zuhause', '~Switch'],
+            'NightAuto'         => ['bool', 'Nacht nach Uhrzeit', '~Switch'],
+            'NightStart'        => ['time', 'Nacht ab', $this->SettingTime()],
+            'NightEnd'          => ['time', 'Nacht bis', $this->SettingTime()],
+            'WeekendSeparate'   => ['bool', 'Eigene Wochenendzeiten', '~Switch'],
+            'WeekendStart'      => ['time', 'Wochenende Nacht ab', $this->SettingTime()],
+            'WeekendEnd'        => ['time', 'Wochenende Nacht bis', $this->SettingTime()],
+            'NightPrewarn'      => ['bool', 'Hinweis 5 min vor Nacht', '~Switch'],
+            'ExitDelay'         => ['int', 'Ausgangsverzögerung', $this->SettingSlider(0, 600, 5, ' s', 'clock')],
+            'EntryDelay'        => ['int', 'Eingangsverzögerung', $this->SettingSlider(5, 600, 5, ' s', 'clock')],
+            'ArrivalWindow'     => ['int', 'Ankunftsfenster WLAN', $this->SettingSlider(1, 60, 1, ' min', 'clock')],
+            'AlarmDuration'     => ['int', 'Alarmdauer', $this->SettingSlider(10, 1800, 10, ' s', 'clock')],
+            'OpenWindowWait'    => ['int', 'Fenster offen, scharf nach', $this->SettingSlider(0, 60, 1, ' min', 'clock')],
+            'ShutterThreshold'  => ['int', 'Rollladen unten bis', $this->SettingSlider(0, 100, 1, ' %')],
+            'MaxFalseTriggers'  => ['int', 'Sperre nach Auslösungen', $this->SettingSlider(0, 10, 1, '')],
+            'HintLightEnabled'  => ['bool', 'Hinweislicht', '~Switch'],
+            'AlarmAllLights'    => ['bool', 'Bei Alarm alle Lichter an', '~Switch'],
+            'MonitorSabotage'   => ['bool', 'Sabotage überwachen', '~Switch'],
+            'MonitorBattery'    => ['bool', 'Batterie überwachen', '~Switch'],
+            'MonitorUnreach'    => ['bool', 'Funkverbindung überwachen', '~Switch'],
+            'WarnOnArm'         => ['bool', 'Warnung bei Störung beim Scharfschalten', '~Switch'],
+            'SabotageAlwaysAlarm' => ['bool', 'Sabotage löst auch unscharf Alarm aus', '~Switch'],
+            'LogSize'           => ['int', 'Einträge', $this->SettingSlider(10, 200, 10, '')],
+            'LogDetails'        => ['bool', 'Mit Details', '~Switch'],
+            'NotifyInfo'        => ['bool', 'Hinweise senden', '~Switch'],
+            'UsePush'           => ['bool', 'Push an die App', '~Switch'],
+            'UseTelegram'       => ['bool', 'Telegram', '~Switch'],
+            'UsePushover'       => ['bool', 'Pushover', '~Switch'],
+            'AnnounceEnabled'   => ['bool', 'Alexa-Ansagen', '~Switch'],
+            'AnnounceVolume'    => ['int', 'Lautstärke', $this->SettingSlider(0, 100, 5, ' %')],
+            'AnnounceAlarmVolume' => ['int', 'Lautstärke bei Alarm', $this->SettingSlider(0, 100, 5, ' %')],
+            'AnnounceRestore'   => ['int', 'Lautstärke zurück nach', $this->SettingSlider(0, 300, 5, ' s', 'clock')],
+            'AnnounceScheduled' => ['bool', 'Auch bei Nacht-Zeitplan', '~Switch'],
+            'AnnounceExit'      => ['bool', 'Ausgangsverzögerung', '~Switch'],
+            'AnnounceArmed'     => ['bool', 'Scharf / Moduswechsel', '~Switch'],
+            'AnnounceDisarmed'  => ['bool', 'Unscharf', '~Switch'],
+            'AnnounceOpen'      => ['bool', 'Offene Fenster', '~Switch'],
+            'AnnounceEntry'     => ['bool', 'Bitte entschärfen', '~Switch'],
+            'AnnounceAlarm'     => ['bool', 'Alarm', '~Switch'],
+            'TextExit'          => ['string', 'Ausgangsverzögerung', ''],
+            'TextArmed'         => ['string', 'Scharf / Moduswechsel', ''],
+            'TextDisarmed'      => ['string', 'Unscharf', ''],
+            'TextOpen'          => ['string', 'Offene Fenster', ''],
+            'TextEntry'         => ['string', 'Bitte entschärfen', ''],
+            'TextAlarm'         => ['string', 'Alarm', '']
         ];
     }
 
     private function OnSettingChanged(string $ident): void
     {
-        $this->AddLog('Einstellung geändert: ' . IPS_GetName($this->GetIDForIdent($ident)));
+        $vid = $this->VarID($ident);
+        $parent = IPS_GetParent($vid);
+        $this->AddLog('Einstellung geändert: ' . ($parent !== $this->InstanceID ? IPS_GetName($parent) . ' / ' : '') . IPS_GetName($vid));
         if (in_array($ident, ['CfgNightStart', 'CfgNightEnd', 'CfgWeekendStart', 'CfgWeekendEnd', 'CfgWeekendSeparate', 'CfgNightAuto'], true)) {
             $this->WriteAttributeBoolean('NightActive', $this->InNight(time()));
         }
-        if ($ident === 'CfgAlarmCall' && !$this->Cfg('AlarmCall') && $this->GetValue('Alarmanruf')) {
-            $this->SetValue('Alarmanruf', false);
+        if ($ident === 'CfgAlarmCall' && !$this->Cfg('AlarmCall') && $this->GetVar('Alarmanruf')) {
+            $this->SetVar('Alarmanruf', false);
             $this->AddLog('Alarmanruf abgeschaltet');
         }
         if ($ident === 'CfgAlarmCall' && !$this->Cfg('AlarmCall')) {
