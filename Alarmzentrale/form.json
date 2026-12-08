@@ -403,6 +403,11 @@
                 },
                 {
                     "type": "CheckBox",
+                    "name": "EntryPush",
+                    "caption": "Mitteilung bei Eingangsverzögerung (Antippen öffnet „Quittieren“)"
+                },
+                {
+                    "type": "CheckBox",
                     "name": "UsePush",
                     "caption": "Push an die Symcon-App"
                 },

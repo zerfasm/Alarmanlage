@@ -126,6 +126,7 @@ class Alarmzentrale extends IPSModule
         $this->RegisterPropertyString('PushoverToken', '');
         $this->RegisterPropertyString('PushoverUser', '');
         $this->RegisterPropertyBoolean('NotifyInfo', true);
+        $this->RegisterPropertyBoolean('EntryPush', true);
 
         // Alexa-Ansagen (Echo Remote 2)
         $this->RegisterPropertyString('AnnounceDevices', '[]');
@@ -413,10 +414,31 @@ class Alarmzentrale extends IPSModule
         return false;
     }
 
-    /** Alarm quittieren bzw. unscharf schalten (wie der Taster). */
+    /**
+     * Alarm quittieren bzw. unscharf schalten (wie der Taster). Wirkt in jedem Zustand:
+     * in der Eingangsverzögerung (Abwesend/Urlaub) sofort unscharf, kein Alarm, kein Anruf;
+     * bei laufendem Alarm Alarm aus, Anrufkette beendet, unscharf.
+     * Aus der Nacht heraus wird in der Eingangsverzögerung nur die Haustür freigegeben (Nacht bleibt scharf).
+     */
     public function Acknowledge(): bool
     {
+        $state = $this->GetVar('Zustand');
+        $this->AddLog('Quittieren gedrückt (App), Zustand: ' . self::STATE_NAMES[$state], 'disarm');
+        if ($state === self::S_DISARMED) {
+            // Nichts zu tun, aber sicherheitshalber Hinweislicht, Countdown und Anruf aus.
+            $this->StopBlink();
+            $this->StopCountdown();
+            $this->StopCallChain('quittiert');
+            return true;
+        }
         $this->CommandOff('App');
+        $now = $this->GetVar('Zustand');
+        if (in_array($state, [self::S_ENTRY, self::S_ALARM], true)) {
+            // Bestätigung aufs Handy, damit man sieht, dass es angekommen ist.
+            $this->Notify('warn', 'Quittiert', $now === self::S_NIGHT
+                ? 'Haustür freigegeben, Nacht bleibt scharf.'
+                : 'Alarmanlage unscharf. Kein Alarm, kein Anruf.');
+        }
         return true;
     }
 
@@ -730,6 +752,10 @@ class Alarmzentrale extends IPSModule
         $this->SetTimerInterval('EntryPoll', 3 * 1000);
         $this->StartBlink();
         $this->AddLog($s['name'] . ' geöffnet, Eingangsverzögerung ' . $delay . ' s', 'alarm');
+        if ($this->Cfg('EntryPush')) {
+            // Tippen auf die Mitteilung öffnet direkt "Quittieren".
+            $this->Notify('warn', $s['name'] . ' geöffnet', 'Alarm in ' . $delay . ' s. Zum Entschärfen „Quittieren“ antippen.', $this->FindVar('Quittieren'));
+        }
         $this->Announce('Entry', ['melder' => $s['name'], 'sekunden' => (string) $delay]);
     }
 
@@ -1118,6 +1144,13 @@ class Alarmzentrale extends IPSModule
 
     private function OnBlink(): void
     {
+        if ($this->GetVar('Zustand') !== self::S_ENTRY) {
+            // Blinken gehört nur zur Eingangsverzögerung: in jedem anderen Zustand sofort aus.
+            $this->SetTimerInterval('Blink', 0);
+            $this->WriteAttributeBoolean('BlinkOn', true);
+            $this->StopBlink();
+            return;
+        }
         $on = !$this->ReadAttributeBoolean('BlinkOn');
         $this->WriteAttributeBoolean('BlinkOn', $on);
         $this->SwitchLight($this->ReadPropertyInteger('HintLight'), $on);
@@ -1427,7 +1460,7 @@ class Alarmzentrale extends IPSModule
 
     // ---------------------------------------------------------------- Benachrichtigung, Protokoll
 
-    private function Notify(string $level, string $title, string $text): void
+    private function Notify(string $level, string $title, string $text, int $pushTarget = 0): void
     {
         if ($level === 'info' && !$this->Cfg('NotifyInfo')) {
             return;
@@ -1439,7 +1472,7 @@ class Alarmzentrale extends IPSModule
 
         if ($this->Cfg('UsePush')) {
             $visu = $this->ReadPropertyInteger('PushInstance');
-            $target = $this->ReadPropertyInteger('PushTarget') > 0 ? $this->ReadPropertyInteger('PushTarget') : $this->InstanceID;
+            $target = $pushTarget > 0 ? $pushTarget : ($this->ReadPropertyInteger('PushTarget') > 0 ? $this->ReadPropertyInteger('PushTarget') : $this->InstanceID);
             if ($visu > 0 && IPS_InstanceExists($visu)) {
                 try {
                     if ($this->ReadPropertyInteger('PushType') === 0) {
@@ -1765,6 +1798,7 @@ class Alarmzentrale extends IPSModule
             'CfgAlarmAllLights' => 'Ueberwachung',
             'CfgAlarmNotify' => 'Benachrichtigung',
             'CfgNotifyInfo' => 'Benachrichtigung',
+            'CfgEntryPush' => 'Benachrichtigung',
             'CfgUsePush' => 'Benachrichtigung',
             'CfgUseTelegram' => 'Benachrichtigung',
             'CfgUsePushover' => 'Benachrichtigung',
@@ -1910,6 +1944,7 @@ class Alarmzentrale extends IPSModule
             'LogSize'           => ['int', 'Einträge', $this->SettingSlider(10, 200, 10, '')],
             'LogDetails'        => ['bool', 'Mit Details', '~Switch'],
             'NotifyInfo'        => ['bool', 'Hinweise senden', '~Switch'],
+            'EntryPush'         => ['bool', 'Mitteilung bei Eingangsverzögerung', '~Switch'],
             'UsePush'           => ['bool', 'Push an die App', '~Switch'],
             'UseTelegram'       => ['bool', 'Telegram', '~Switch'],
             'UsePushover'       => ['bool', 'Pushover', '~Switch'],

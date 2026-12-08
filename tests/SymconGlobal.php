@@ -11,7 +11,7 @@ function ASIM_Start($id, $v) { return \Sim\Kernel::$modules[$id]->Start($v); }
 function ASIM_Stop($id) { return \Sim\Kernel::$modules[$id]->Stop(); }
 function ASIM_AllLightsOn($id) { return \Sim\Kernel::$modules[$id]->AllLightsOn(); }
 function ASIM_RestoreLights($id) { return \Sim\Kernel::$modules[$id]->RestoreLights(); }
-function VISU_PostNotificationEx($id, $title, $text, $icon, $sound, $target) { \Sim\Kernel::$notifications[] = $title . ': ' . $text; return 1; }
+function VISU_PostNotificationEx($id, $title, $text, $icon, $sound, $target) { \Sim\Kernel::$notifications[] = $title . ': ' . $text;  \Sim\Kernel::$pushTargets[] = $target; return 1; }
 function WFC_PushNotification($id, $title, $text, $sound, $target) { \Sim\Kernel::$notifications[] = $title . ': ' . $text; return true; }
 function FB_GetSpecificHostEntry($id, $mac)
 {

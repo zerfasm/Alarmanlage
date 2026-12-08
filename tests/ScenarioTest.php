@@ -1346,7 +1346,7 @@ $before = [];
 foreach ($direct() as $id) {
     $before[Kernel::$objects[$id]['ident']] = $id;
 }
-check(count($before) === 74 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 74 Variablen direkt unter der Alarmzentrale');
+check(count($before) === 75 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 75 Variablen direkt unter der Alarmzentrale');
 Kernel::$objects[$before['CfgNightStart']]['name'] = 'Einstellung: Nacht ab';
 Kernel::$objects[$before['CfgExitDelay']]['name'] = 'Meine Ausgangszeit';
 Kernel::$objects[$before['CfgUsePushover']]['customAction'] = 77777;
@@ -1357,7 +1357,7 @@ $after = [];
 foreach (array_keys($before) as $ident) {
     $after[$ident] = $w->alarm->_vid($ident);
 }
-check($after === $before, 'alle 74 Variablen haben dieselbe ID wie vorher');
+check($after === $before, 'alle 75 Variablen haben dieselbe ID wie vorher');
 $names = array_map(fn ($id) => Kernel::$objects[$id]['name'], $direct());
 sort($names);
 check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 4 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
@@ -1370,7 +1370,7 @@ $cfgCount = 0;
 foreach ($after as $ident => $id) {
     $cfgCount += strpos($ident, 'Cfg') === 0 ? 1 : 0;
 }
-check($cfgCount === 57, '57 Einstellungen');
+check($cfgCount === 58, '58 Einstellungen');
 check(Kernel::$objects[$after['CfgNightStart']]['name'] === 'Nacht ab' && Kernel::$objects[$after['CfgExitDelay']]['name'] === 'Meine Ausgangszeit', 'Präfix "Einstellung:" entfällt, eigener Name bleibt');
 check(Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777, 'eigene Aktion auf einer Variable bleibt');
 
@@ -1414,7 +1414,7 @@ check($w->a('CfgAlarmDuration') === 300, 'ausgeblendet trotzdem änderbar');
 $restart->_setProperty('UseFolders', false);
 $restart->ApplyChanges();
 $back = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $direct());
-check(count($back) === 74 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
+check(count($back) === 75 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
 check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777 && $restart->_vid('CfgExitDelay') === $before['CfgExitDelay'], 'IDs gleich, eigene Aktion bleibt');
 visuAction($after['CfgExitDelay'], 40);
 check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
@@ -1507,6 +1507,37 @@ check(str_contains($w->a('Protokoll'), 'keine Kamera-Instanz verknüpft'), 'Alar
 array_map('unlink', glob($dir . '/*/*'));
 array_map('rmdir', glob($dir . '/*'));
 @rmdir($dir);
+
+
+scenario('56. Quittieren in der Eingangsverzögerung (Abwesend/Urlaub): sofort unscharf, nichts folgt (v1.8.3)');
+foreach ([false, true] as $vac) {
+    $w = new World('2026-12-08 17:00:00', [], []);
+    $call = 0;
+    $w->alarm->RequestAction('Modus', $vac ? 3 : 1);
+    Kernel::advance(61);
+    check($w->state() === ($vac ? 'Urlaub scharf' : 'Abwesend scharf'), ($vac ? 'Urlaub' : 'Abwesend') . ' scharf');
+    Kernel::$pushTargets = [];
+    $w->open('Haustür');
+    check($w->state() === 'Eingangsverzögerung', 'Haustür: Eingangsverzögerung');
+    check($w->notified('Quittieren'), 'Mitteilung mit Hinweis auf Quittieren');
+    check(in_array($w->alarm->_vid('Quittieren'), Kernel::$pushTargets, true), 'Antippen der Mitteilung öffnet Quittieren');
+    Kernel::advance(6);
+    Kernel::$notifications = [];
+    visuAction($w->alarm->_vid('Quittieren'), 1);
+    Kernel::flush();
+    check($w->state() === 'Unscharf' && $w->v($w->hint) === false, 'Quittieren: sofort unscharf, Hinweislicht aus');
+    check($w->notified('Quittiert'), 'Bestätigung aufs Handy');
+    $echo = count(Kernel::$echo);
+    Kernel::advance(300);
+    check($w->a('Alarm') === false && $w->a('Alarmanruf') === false && !$w->notified('ALARM: '), 'kein Alarm, kein Anruf, kein Alarm-Push');
+    check($w->v($w->hint) === false, 'Hinweislicht bleibt aus');
+    check(str_contains($w->a('Protokoll'), 'Quittieren gedrückt'), 'Protokoll zeigt den Tipp auf Quittieren');
+}
+// Blink-Timer läuft weiter, obwohl der Zustand keine Eingangsverzögerung ist: schaltet sich selbst aus.
+$w = new World('2026-12-08 17:00:00');
+IPS_SetProperty($w->alarmId, 'HintLight', $w->hint);
+$w->alarm->RequestAction('T_Blink', 0);
+check($w->v($w->hint) === false, 'verirrtes Blinken außerhalb der Eingangsverzögerung: Licht aus');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

@@ -37,6 +37,7 @@ final class Kernel
     public static array $profiles = [];
     public static array $queue = [];
     public static array $notifications = [];
+    public static array $pushTargets = [];
     public static array $actions = [];
     public static array $fritzActive = [];
     public static array $log = [];
