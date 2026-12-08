@@ -249,6 +249,10 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
 | 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
 
+**Update auf Version 1.8.1:** Der Ordner „Einstellungen“ war eine Kategorie, und die zeigt die Kachel-Visualisierung unter einer Instanz nicht an. Er wird beim Update automatisch zu einem Dummy-Ordner wie Status und Protokoll. Unterordner, Variablen, IDs, Werte und ein eigener Name bleiben. Falls er danach noch fehlt: Instanz öffnen und „Änderungen übernehmen“.
+
+**Update auf Version 1.8:** Anwesenheitssimulation und Kamera sind genauso aufgeräumt wie die Alarmzentrale: Die Einstellungen liegen im Ordner „Einstellungen“ mit Unterordnern (Simulation: Zeiten, Lichter, Urlaub, Musik, Hundebellen; Kamera: Alarm & Haustür, Klingel, Ablage allgemein). Direkt an der Instanz bleiben „aktiv“, Status und bei der Kamera das letzte Bild. Nur verschoben, IDs und Werte bleiben. Zurück wie vorher: Formular › Darstellung › „Einstellungen in Ordnern bündeln“ aus.
+
 **Update auf Version 1.7:** Die Variablen der Alarmzentrale werden beim Update in Ordner einsortiert (Status, Ausgänge, Protokoll, Einstellungen mit Unterordnern). Sie werden nur verschoben: IDs, Werte, deine Ereignisse (z. B. auf „Ausgang Alarmanruf“) und Links bleiben. Die Einstellungen heißen kürzer, z. B. „Nacht ab“ statt „Einstellung: Nacht ab“; selbst umbenannte Variablen behalten deinen Namen. Danach einmal kurz prüfen:
 1. Konsole: Unter der Alarmzentrale liegen die Ordner. Falls nicht, Instanz öffnen und „Änderungen übernehmen“.
 2. App: Eine Einstellung ändern (z. B. Eingangsverzögerung), im Protokoll steht „Einstellung geändert: Scharfschalten / …“.

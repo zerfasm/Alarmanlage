@@ -219,6 +219,26 @@
                     "caption": "Chat-IDs (mit Komma getrennt)"
                 }
             ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Darstellung (Ordner)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Die Einstellungs-Variablen liegen im Ordner \"Einstellungen\" mit Unterordnern. Beim Einsortieren werden sie nur verschoben: IDs, Ereignisse und Links bleiben."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "UseFolders",
+                    "caption": "Einstellungen in Ordnern bündeln"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "ShowSettings",
+                    "caption": "Einstellungen in der App zeigen (aus: Ordner ausgeblendet, per Skript weiter änderbar)"
+                }
+            ]
         }
     ],
     "actions": [

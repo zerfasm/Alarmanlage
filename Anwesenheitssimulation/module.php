@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/SettingsTrait.php';
+require_once __DIR__ . '/../libs/FolderTrait.php';
 require_once __DIR__ . '/../libs/EchoTrait.php';
 
 /**
@@ -19,6 +20,7 @@ require_once __DIR__ . '/../libs/EchoTrait.php';
 class Anwesenheitssimulation extends IPSModule
 {
     use SettingsTrait;
+    use FolderTrait;
     use EchoTrait;
 
     private const MUSIC_TUNEIN = 0;
@@ -32,6 +34,10 @@ class Anwesenheitssimulation extends IPSModule
     public function Create()
     {
         parent::Create();
+
+        // Darstellung (Ordner, v1.8)
+        $this->RegisterPropertyBoolean('UseFolders', true);
+        $this->RegisterPropertyBoolean('ShowSettings', true);
 
         $this->RegisterAttributeString('SettingsSeed', '{}');
 
@@ -118,14 +124,22 @@ class Anwesenheitssimulation extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+        // Ab v1.8: Einstellungen liegen in Ordnern; zum Aktualisieren kurz zurückholen (IDs bleiben).
+        $ready = IPS_GetKernelRunlevel() === KR_READY;
+        if ($ready) {
+            $this->GatherFromFolders();
+        }
         $this->MaintainSettings(300);
+        if ($ready) {
+            $this->ArrangeFolders($this->ReadPropertyBoolean('UseFolders'), $this->ReadPropertyBoolean('ShowSettings'));
+        }
         $this->WriteAttributeString('Plan', '{}');
         if (count($this->GetLights()) === 0) {
             $this->SetStatus(201);
         } else {
             $this->SetStatus(102);
         }
-        $this->SetTimerInterval('Tick', $this->GetValue('Aktiv') ? 60 * 1000 : 0);
+        $this->SetTimerInterval('Tick', $this->GetVar('Aktiv') ? 60 * 1000 : 0);
     }
 
     public function RequestAction($Ident, $Value)
@@ -133,13 +147,13 @@ class Anwesenheitssimulation extends IPSModule
         switch ($Ident) {
             case 'Aktiv':
                 if ($Value) {
-                    $this->Start($this->GetValue('Urlaub'));
+                    $this->Start($this->GetVar('Urlaub'));
                 } else {
                     $this->Stop();
                 }
                 break;
             case 'Urlaub':
-                $this->SetValue('Urlaub', (bool) $Value);
+                $this->SetVar('Urlaub', (bool) $Value);
                 $this->WriteAttributeString('Plan', '{}');
                 break;
             case 'Tick':
@@ -158,8 +172,8 @@ class Anwesenheitssimulation extends IPSModule
 
     public function Start(bool $Vacation): bool
     {
-        $this->SetValue('Aktiv', true);
-        $this->SetValue('Urlaub', $Vacation);
+        $this->SetVar('Aktiv', true);
+        $this->SetVar('Urlaub', $Vacation);
         $this->WriteAttributeString('Plan', '{}');
         $this->SetTimerInterval('Tick', 60 * 1000);
         $this->Tick();
@@ -168,13 +182,13 @@ class Anwesenheitssimulation extends IPSModule
 
     public function Stop(): bool
     {
-        $this->SetValue('Aktiv', false);
+        $this->SetVar('Aktiv', false);
         $this->SetTimerInterval('Tick', 0);
         $this->AllOwnLightsOff();
         $this->StopAudio();
         $this->EchoRestoreVolumes();
         $this->WriteAttributeString('Plan', '{}');
-        $this->SetValue('Status', 'Aus');
+        $this->SetVar('Status', 'Aus');
         return true;
     }
 
@@ -186,7 +200,7 @@ class Anwesenheitssimulation extends IPSModule
         foreach ($this->GetLights() as $vid) {
             $this->Switch($vid, true);
         }
-        $this->SetValue('Status', 'Alarm: alle Lichter an');
+        $this->SetVar('Status', 'Alarm: alle Lichter an');
         return true;
     }
 
@@ -202,7 +216,7 @@ class Anwesenheitssimulation extends IPSModule
         }
         $this->WriteAttributeString('LightState', '{}');
         $this->WriteAttributeString('Plan', '{}');
-        if ($this->GetValue('Aktiv')) {
+        if ($this->GetVar('Aktiv')) {
             $this->Tick();
         }
         return true;
@@ -243,7 +257,7 @@ class Anwesenheitssimulation extends IPSModule
 
     private function Tick(): void
     {
-        if (!$this->GetValue('Aktiv') || $this->ReadAttributeBoolean('AlarmLights')) {
+        if (!$this->GetVar('Aktiv') || $this->ReadAttributeBoolean('AlarmLights')) {
             return;
         }
         $now = time();
@@ -263,11 +277,11 @@ class Anwesenheitssimulation extends IPSModule
             }
             $this->WriteAttributeString('LightState', json_encode($states));
             $this->StopAudio();
-            $this->SetValue('Status', $isDay ? 'Wartet, es ist Tag' : sprintf('Wartet, Fenster heute %s bis %s', date('H:i', $plan['start']), date('H:i', $plan['end'])));
+            $this->SetVar('Status', $isDay ? 'Wartet, es ist Tag' : sprintf('Wartet, Fenster heute %s bis %s', date('H:i', $plan['start']), date('H:i', $plan['end'])));
             return;
         }
 
-        $factor = $this->GetValue('Urlaub') ? 1.5 : 1.0;
+        $factor = $this->GetVar('Urlaub') ? 1.5 : 1.0;
         foreach ($lights as $vid) {
             if (!isset($states[$vid])) {
                 $states[$vid] = ['on' => false, 'next' => $now + mt_rand(0, 20) * 60];
@@ -290,7 +304,7 @@ class Anwesenheitssimulation extends IPSModule
         $this->WriteAttributeString('LightState', json_encode($states));
         $audio = $this->HandleAudio($now, $factor);
         $count = count(array_filter($states, fn ($s) => !empty($s['on'])));
-        $this->SetValue('Status', sprintf('Läuft bis %s, %d Licht(er) an', date('H:i', $plan['end']), $count) . $audio);
+        $this->SetVar('Status', sprintf('Läuft bis %s, %d Licht(er) an', date('H:i', $plan['end']), $count) . $audio);
     }
 
     // ---------------------------------------------------------------- Alexa: Musik und Hundebellen
@@ -298,7 +312,7 @@ class Anwesenheitssimulation extends IPSModule
     /** Musik und Bellen im laufenden Zeitfenster. Gibt einen kurzen Zusatz für den Status zurück. */
     private function HandleAudio(int $now, float $factor): string
     {
-        if ($this->Cfg('AudioVacationOnly') && !$this->GetValue('Urlaub')) {
+        if ($this->Cfg('AudioVacationOnly') && !$this->GetVar('Urlaub')) {
             $this->StopAudio();
             return '';
         }
@@ -438,7 +452,7 @@ class Anwesenheitssimulation extends IPSModule
         if (is_array($plan) && isset($plan['day']) && ($plan['day'] === $day || $now < $plan['end'])) {
             return $plan;
         }
-        $vacation = $this->GetValue('Urlaub');
+        $vacation = $this->GetVar('Urlaub');
         $random = $this->Cfg($vacation ? 'VacationRandom' : 'RandomMinutes') * 60;
         $midnight = strtotime('today', $now);
 
@@ -557,36 +571,122 @@ class Anwesenheitssimulation extends IPSModule
         return ((int) ($t['hour'] ?? 0)) * 3600 + ((int) ($t['minute'] ?? 0)) * 60 + ((int) ($t['second'] ?? 0));
     }
 
+    // ---------------------------------------------------------------- Ordner (v1.8)
+
+    protected function FolderDefinitions(): array
+    {
+        return [
+            'Einstellungen' => ['Einstellungen', '', 200, 'dummy'],
+            'Zeiten' => ['Zeiten', 'Einstellungen', 10, 'dummy'],
+            'Lichter' => ['Lichter', 'Einstellungen', 20, 'dummy'],
+            'Urlaub' => ['Urlaub', 'Einstellungen', 30, 'dummy'],
+            'Musik' => ['Musik', 'Einstellungen', 40, 'dummy'],
+            'Hundebellen' => ['Hundebellen', 'Einstellungen', 50, 'dummy']
+        ];
+    }
+
+    protected function FolderAssignments(): array
+    {
+        return [
+            'CfgStartMode' => 'Zeiten',
+            'CfgStartTime' => 'Zeiten',
+            'CfgSunsetOffset' => 'Zeiten',
+            'CfgEndTime' => 'Zeiten',
+            'CfgRandomMinutes' => 'Zeiten',
+            'CfgMinOn' => 'Lichter',
+            'CfgMaxOn' => 'Lichter',
+            'CfgMinOff' => 'Lichter',
+            'CfgMaxOff' => 'Lichter',
+            'CfgVacationBefore' => 'Urlaub',
+            'CfgVacationAfter' => 'Urlaub',
+            'CfgVacationRandom' => 'Urlaub',
+            'CfgAudioVacationOnly' => 'Urlaub',
+            'CfgMusicEnabled' => 'Musik',
+            'CfgMusicType' => 'Musik',
+            'CfgMusicValue' => 'Musik',
+            'CfgMusicVolume' => 'Musik',
+            'CfgMusicMinOn' => 'Musik',
+            'CfgMusicMaxOn' => 'Musik',
+            'CfgMusicMinOff' => 'Musik',
+            'CfgMusicMaxOff' => 'Musik',
+            'CfgBarkEnabled' => 'Hundebellen',
+            'CfgBarkType' => 'Hundebellen',
+            'CfgBarkValue' => 'Hundebellen',
+            'CfgBarkVolume' => 'Hundebellen',
+            'CfgBarkMinGap' => 'Hundebellen',
+            'CfgBarkMaxGap' => 'Hundebellen'
+        ];
+    }
+
+    /** Namen bis v1.7 ("Einstellung: …"); nur unveränderte Namen werden gekürzt. */
+    protected function FolderRenames(): array
+    {
+        return [
+            'CfgStartMode' => [['Einstellung: Beginn (0 Uhrzeit, 1 Sonnenuntergang)'], 'Beginn (0 Uhrzeit, 1 Sonnenuntergang)'],
+            'CfgStartTime' => [['Einstellung: Beginn Uhrzeit'], 'Beginn Uhrzeit'],
+            'CfgSunsetOffset' => [['Einstellung: Versatz zum Sonnenuntergang'], 'Versatz zum Sonnenuntergang'],
+            'CfgEndTime' => [['Einstellung: Ende'], 'Ende'],
+            'CfgRandomMinutes' => [['Einstellung: Zufall Beginn und Ende (±)'], 'Zufall Beginn und Ende (±)'],
+            'CfgMinOn' => [['Einstellung: Licht an mindestens'], 'Licht an mindestens'],
+            'CfgMaxOn' => [['Einstellung: Licht an höchstens'], 'Licht an höchstens'],
+            'CfgMinOff' => [['Einstellung: Pause mindestens'], 'Pause mindestens'],
+            'CfgMaxOff' => [['Einstellung: Pause höchstens'], 'Pause höchstens'],
+            'CfgVacationBefore' => [['Einstellung: Urlaub früher beginnen um'], 'Früher beginnen um'],
+            'CfgVacationAfter' => [['Einstellung: Urlaub später enden um'], 'Später enden um'],
+            'CfgVacationRandom' => [['Einstellung: Urlaub Zufall (±)'], 'Zufall (±)'],
+            'CfgAudioVacationOnly' => [['Einstellung: Musik und Hund nur im Urlaub'], 'Musik und Hund nur im Urlaub'],
+            'CfgMusicEnabled' => [['Einstellung: Musik über Alexa'], 'Musik über Alexa'],
+            'CfgMusicType' => [['Einstellung: Musik Art'], 'Art'],
+            'CfgMusicValue' => [['Einstellung: Musik Sender, Playlist oder Routine'], 'Sender, Playlist oder Routine'],
+            'CfgMusicVolume' => [['Einstellung: Musik Lautstärke'], 'Lautstärke'],
+            'CfgMusicMinOn' => [['Einstellung: Musik an mindestens'], 'An mindestens'],
+            'CfgMusicMaxOn' => [['Einstellung: Musik an höchstens'], 'An höchstens'],
+            'CfgMusicMinOff' => [['Einstellung: Musik Pause mindestens'], 'Pause mindestens'],
+            'CfgMusicMaxOff' => [['Einstellung: Musik Pause höchstens'], 'Pause höchstens'],
+            'CfgBarkEnabled' => [['Einstellung: Hundebellen'], 'Hundebellen'],
+            'CfgBarkType' => [['Einstellung: Hundebellen Art'], 'Art'],
+            'CfgBarkValue' => [['Einstellung: Hundebellen Routine'], 'Routine'],
+            'CfgBarkVolume' => [['Einstellung: Hundebellen Lautstärke'], 'Lautstärke'],
+            'CfgBarkMinGap' => [['Einstellung: Hundebellen Abstand mindestens'], 'Abstand mindestens'],
+            'CfgBarkMaxGap' => [['Einstellung: Hundebellen Abstand höchstens'], 'Abstand höchstens']
+        ];
+    }
+
+    protected function FolderSettingsKey(): string
+    {
+        return 'Einstellungen';
+    }
+
     protected function SettingDefinitions(): array
     {
         return [
-            'StartMode'      => ['int', 'Einstellung: Beginn (0 Uhrzeit, 1 Sonnenuntergang)', 'ASIM.Beginn'],
-            'StartTime'      => ['time', 'Einstellung: Beginn Uhrzeit', $this->SettingTime()],
-            'SunsetOffset'   => ['sint', 'Einstellung: Versatz zum Sonnenuntergang', $this->SettingSlider(-180, 180, 5, ' min', 'clock')],
-            'EndTime'        => ['time', 'Einstellung: Ende', $this->SettingTime()],
-            'RandomMinutes'  => ['int', 'Einstellung: Zufall Beginn und Ende (±)', $this->SettingSlider(0, 120, 1, ' min', 'clock')],
-            'MinOn'          => ['int', 'Einstellung: Licht an mindestens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
-            'MaxOn'          => ['int', 'Einstellung: Licht an höchstens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
-            'MinOff'         => ['int', 'Einstellung: Pause mindestens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
-            'MaxOff'         => ['int', 'Einstellung: Pause höchstens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
-            'VacationBefore' => ['int', 'Einstellung: Urlaub früher beginnen um', $this->SettingSlider(0, 240, 5, ' min', 'clock')],
-            'VacationAfter'  => ['int', 'Einstellung: Urlaub später enden um', $this->SettingSlider(0, 240, 5, ' min', 'clock')],
-            'VacationRandom' => ['int', 'Einstellung: Urlaub Zufall (±)', $this->SettingSlider(0, 120, 1, ' min', 'clock')],
-            'AudioVacationOnly' => ['bool', 'Einstellung: Musik und Hund nur im Urlaub', '~Switch'],
-            'MusicEnabled'   => ['bool', 'Einstellung: Musik über Alexa', '~Switch'],
-            'MusicType'      => ['int', 'Einstellung: Musik Art', 'ASIM.MusikArt'],
-            'MusicValue'     => ['string', 'Einstellung: Musik Sender, Playlist oder Routine', ''],
-            'MusicVolume'    => ['int', 'Einstellung: Musik Lautstärke', $this->SettingSlider(0, 100, 5, ' %')],
-            'MusicMinOn'     => ['int', 'Einstellung: Musik an mindestens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
-            'MusicMaxOn'     => ['int', 'Einstellung: Musik an höchstens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
-            'MusicMinOff'    => ['int', 'Einstellung: Musik Pause mindestens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
-            'MusicMaxOff'    => ['int', 'Einstellung: Musik Pause höchstens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
-            'BarkEnabled'    => ['bool', 'Einstellung: Hundebellen', '~Switch'],
-            'BarkType'       => ['int', 'Einstellung: Hundebellen Art', 'ASIM.BellenArt'],
-            'BarkValue'      => ['string', 'Einstellung: Hundebellen Routine', ''],
-            'BarkVolume'     => ['int', 'Einstellung: Hundebellen Lautstärke', $this->SettingSlider(0, 100, 5, ' %')],
-            'BarkMinGap'     => ['int', 'Einstellung: Hundebellen Abstand mindestens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
-            'BarkMaxGap'     => ['int', 'Einstellung: Hundebellen Abstand höchstens', $this->SettingSlider(1, 240, 1, ' min', 'clock')]
+            'StartMode'      => ['int', 'Beginn (0 Uhrzeit, 1 Sonnenuntergang)', 'ASIM.Beginn'],
+            'StartTime'      => ['time', 'Beginn Uhrzeit', $this->SettingTime()],
+            'SunsetOffset'   => ['sint', 'Versatz zum Sonnenuntergang', $this->SettingSlider(-180, 180, 5, ' min', 'clock')],
+            'EndTime'        => ['time', 'Ende', $this->SettingTime()],
+            'RandomMinutes'  => ['int', 'Zufall Beginn und Ende (±)', $this->SettingSlider(0, 120, 1, ' min', 'clock')],
+            'MinOn'          => ['int', 'Licht an mindestens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
+            'MaxOn'          => ['int', 'Licht an höchstens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
+            'MinOff'         => ['int', 'Pause mindestens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
+            'MaxOff'         => ['int', 'Pause höchstens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
+            'VacationBefore' => ['int', 'Früher beginnen um', $this->SettingSlider(0, 240, 5, ' min', 'clock')],
+            'VacationAfter'  => ['int', 'Später enden um', $this->SettingSlider(0, 240, 5, ' min', 'clock')],
+            'VacationRandom' => ['int', 'Zufall (±)', $this->SettingSlider(0, 120, 1, ' min', 'clock')],
+            'AudioVacationOnly' => ['bool', 'Musik und Hund nur im Urlaub', '~Switch'],
+            'MusicEnabled'   => ['bool', 'Musik über Alexa', '~Switch'],
+            'MusicType'      => ['int', 'Art', 'ASIM.MusikArt'],
+            'MusicValue'     => ['string', 'Sender, Playlist oder Routine', ''],
+            'MusicVolume'    => ['int', 'Lautstärke', $this->SettingSlider(0, 100, 5, ' %')],
+            'MusicMinOn'     => ['int', 'An mindestens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
+            'MusicMaxOn'     => ['int', 'An höchstens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
+            'MusicMinOff'    => ['int', 'Pause mindestens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
+            'MusicMaxOff'    => ['int', 'Pause höchstens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
+            'BarkEnabled'    => ['bool', 'Hundebellen', '~Switch'],
+            'BarkType'       => ['int', 'Art', 'ASIM.BellenArt'],
+            'BarkValue'      => ['string', 'Routine', ''],
+            'BarkVolume'     => ['int', 'Lautstärke', $this->SettingSlider(0, 100, 5, ' %')],
+            'BarkMinGap'     => ['int', 'Abstand mindestens', $this->SettingSlider(1, 240, 1, ' min', 'clock')],
+            'BarkMaxGap'     => ['int', 'Abstand höchstens', $this->SettingSlider(1, 240, 1, ' min', 'clock')]
         ];
     }
 

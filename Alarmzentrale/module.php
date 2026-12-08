@@ -1699,7 +1699,7 @@ class Alarmzentrale extends IPSModule
             'Status'           => ['Status', '', 200, 'dummy'],
             'Ausgaenge'        => ['Ausgänge', '', 210, 'dummy'],
             'Protokoll'        => ['Protokoll', '', 220, 'dummy'],
-            'Einstellungen'    => ['Einstellungen', '', 230, 'category'],
+            'Einstellungen'    => ['Einstellungen', '', 230, 'dummy'],
             'Scharfschalten'   => ['Scharfschalten', 'Einstellungen', 10, 'dummy'],
             'Nacht'            => ['Nacht', 'Einstellungen', 20, 'dummy'],
             'Ueberwachung'     => ['Überwachung & Licht', 'Einstellungen', 30, 'dummy'],

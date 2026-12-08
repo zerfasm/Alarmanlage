@@ -94,6 +94,16 @@ Alle Zeiten und Schalter gibt es zusätzlich als Variablen unter der jeweiligen 
 - Die Variablen werden **verschoben, nicht neu angelegt**. IDs, Ereignisse und Links bleiben.
 - Bedienbar bleiben sie über ein kleines, verstecktes Skript „Aktion für Ordner-Variablen“ an der Alarmzentrale. Bitte nicht löschen; es wird beim Übernehmen neu angelegt. Hast du einer Variable selbst eine Aktion gegeben, bleibt deine.
 - Formular › Darstellung: **„Einstellungen in der App zeigen“** blendet den Einstellungsordner aus (per Skript weiter änderbar). **„Variablen in Ordnern bündeln“** aus: alles wieder direkt an der Instanz wie bis v1.6.
+
+**Ordner in Simulation und Kamera (ab v1.8):** Auch hier liegen die Einstellungen im Ordner „Einstellungen“. Direkt an der Instanz bleiben nur die Bedienung und der Status.
+
+| Instanz | direkt an der Instanz | Einstellungen › Unterordner |
+| --- | --- | --- |
+| Anwesenheitssimulation | Simulation aktiv, Urlaubsmodus, Status | Zeiten, Lichter, Urlaub (mit „Musik und Hund nur im Urlaub“), Musik, Hundebellen |
+| Kamera | Kamera aktiv, Status, Letztes abgelegtes Bild | Alarm & Haustür (Telegram und Ablage), Klingel (Telegram und Ablage), Ablage allgemein (Format Tagesordner, Bilder behalten) |
+
+Die Schalter unter „Darstellung“ im Formular und das versteckte Aktionsskript gibt es dort genauso.
+
 - `IPS_GetObjectIDByIdent('…', <Alarmzentrale>)` findet Variablen in Ordnern nicht. Nimm stattdessen `ALARM_GetVariableID(<Alarmzentrale>, '…')` oder für Änderungen `IPS_RequestAction(<Alarmzentrale>, '…', Wert)`.
 
 - Die **Variable hat Vorrang**.
@@ -260,7 +270,7 @@ ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 52 Szenarien, darunter Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 54 Szenarien, darunter Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php

@@ -724,7 +724,7 @@ check($sliders === 33 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhr
 $w->alarm->RequestAction('CfgExitDelay', 5000);
 check($w->a('CfgExitDelay') === 600, 'zu großer Wert wird auf das Maximum begrenzt');
 $w->sim->RequestAction('CfgSunsetOffset', -30);
-check(GetValue(IPS_GetObjectIDByIdent('CfgSunsetOffset', $w->simId)) === -30, 'Versatz zum Sonnenuntergang darf negativ sein');
+check(GetValue($w->sim->_vid('CfgSunsetOffset')) === -30, 'Versatz zum Sonnenuntergang darf negativ sein');
 $w->alarm->RequestAction('CfgNightStart', \mktime(22, 15, 0, 1, 1, 1970));
 check(\date('H:i', $w->a('CfgNightStart')) === '22:15' && \date('Y-m-d', $w->a('CfgNightStart')) === '2026-12-07', 'Uhrzeit aus der Auswahl (beliebiges Datum) wird als 22:15 übernommen');
 $w->alarm->RequestAction('CfgNightEnd', '5:45');
@@ -1102,11 +1102,11 @@ scenario('43. Kamera: Anzahl der Bilder ohne Obergrenze');
 $w = cameraWorld('2026-12-08 13:10:00', ['Count' => 1, 'TelegramChatIDs' => '111']);
 $w->cam->RequestAction('CfgCount', 250);
 $w->cam->RequestAction('CfgBellCount', 40);
-check(GetValue(IPS_GetObjectIDByIdent('CfgCount', $w->cam->_id())) === 250 && GetValue(IPS_GetObjectIDByIdent('CfgBellCount', $w->cam->_id())) === 40, 'Bilder pro Ereignis 250, beim Klingeln 40: keine Begrenzung');
+check(GetValue($w->cam->_vid('CfgCount')) === 250 && GetValue($w->cam->_vid('CfgBellCount')) === 40, 'Bilder pro Ereignis 250, beim Klingeln 40: keine Begrenzung');
 $w->cam->RequestAction('CfgCount', 0);
-check(GetValue(IPS_GetObjectIDByIdent('CfgCount', $w->cam->_id())) === 1, 'mindestens 1 Bild');
+check(GetValue($w->cam->_vid('CfgCount')) === 1, 'mindestens 1 Bild');
 $w->cam->RequestAction('CfgInterval', 500);
-check(GetValue(IPS_GetObjectIDByIdent('CfgInterval', $w->cam->_id())) === 30, 'andere Regler (Abstand) bleiben begrenzt');
+check(GetValue($w->cam->_vid('CfgInterval')) === 30, 'andere Regler (Abstand) bleiben begrenzt');
 
 scenario('44. Haustür-Bilder im Ordner ablegen (immer), Tagesordner und Aufräumen');
 $dir = sys_get_temp_dir() . '/alarm-archiv-' . getmypid();
@@ -1365,7 +1365,7 @@ $folderOf = fn (string $ident) => IPS_GetName(IPS_GetParent($after[$ident]));
 check($folderOf('Zustand') === 'Status' && $folderOf('Alarmanruf') === 'Ausgänge' && $folderOf('ProtokollLeeren') === 'Protokoll' && $folderOf('CfgLogSize') === 'Protokoll', 'Status, Ausgänge, Protokoll richtig einsortiert');
 check($folderOf('CfgNightStart') === 'Nacht' && $folderOf('CfgCallNumbers') === 'Alarmanruf' && $folderOf('CfgTextAlarm') === 'Ansagetexte' && $folderOf('CfgMonitorSabotage') === 'Überwachung & Licht', 'Einstellungen in Unterordnern');
 $settings = IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid);
-check(Kernel::$objects[$settings]['type'] === 0 && count(IPS_GetChildrenIDs($settings)) === 7, 'Einstellungen ist eine Kategorie mit 7 Unterordnern');
+check(Kernel::$objects[$settings]['type'] === OBJECTTYPE_INSTANCE && count(IPS_GetChildrenIDs($settings)) === 7, 'Einstellungen ist ein Dummy-Ordner mit 7 Unterordnern (Kachel-Visu zeigt keine Kategorie unter einer Instanz)');
 $cfgCount = 0;
 foreach ($after as $ident => $id) {
     $cfgCount += strpos($ident, 'Cfg') === 0 ? 1 : 0;
@@ -1419,6 +1419,72 @@ check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel:
 visuAction($after['CfgExitDelay'], 40);
 check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
 
+
+
+scenario('53. Simulation und Kamera: Einstellungen in Ordnern (v1.8)');
+$w = cameraWorld('2026-12-08 16:00:00');
+foreach (['Simulation' => [$w->sim, $w->simId, 27, ['Aktiv', 'Urlaub', 'Status'], ['CfgSunsetOffset' => 'Zeiten', 'CfgMusicVolume' => 'Musik', 'CfgBarkValue' => 'Hundebellen', 'CfgAudioVacationOnly' => 'Urlaub', 'CfgMaxOff' => 'Lichter'], 'CfgMusicVolume', 'Einstellung: Musik Lautstärke', 'Lautstärke'],
+          'Kamera' => [$w->cam, $w->cam->_id(), 17, ['Aktiv', 'Status', 'LetztesArchivbild'], ['CfgCount' => 'Alarm & Haustür', 'CfgBellArchiveDir' => 'Klingel', 'CfgArchiveKeepDays' => 'Ablage allgemein'], 'CfgBellArchiveDir', 'Einstellung: Bildordner Klingel', 'Bildordner']] as $label => [$mod, $iid, $nCfg, $directIdents, $expect, $renIdent, $oldName, $newName]) {
+    // Ausgangslage wie bis v1.7: Ordner aus, alter Name
+    $mod->_setProperty('UseFolders', false);
+    $mod->ApplyChanges();
+    $kids = fn () => array_values(array_filter(array_keys(Kernel::$objects), fn ($id) => Kernel::$objects[$id]['parent'] === $iid && Kernel::$objects[$id]['type'] === OBJECTTYPE_VARIABLE));
+    $before = [];
+    foreach ($kids() as $id) {
+        $before[Kernel::$objects[$id]['ident']] = $id;
+    }
+    Kernel::$objects[$before[$renIdent]]['name'] = $oldName;
+    check(count($before) === $nCfg + 3, $label . ': vorher ' . count($before) . ' Variablen direkt an der Instanz');
+    $mod->_setProperty('UseFolders', true);
+    $mod->ApplyChanges();
+    $direct = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $kids());
+    sort($direct);
+    $sortedExpect = $directIdents;
+    sort($sortedExpect);
+    $same = true;
+    foreach ($before as $ident => $id) {
+        $same = $same && $mod->_vid($ident) === $id;
+    }
+    check($direct === $sortedExpect && $same, $label . ': direkt nur ' . implode(', ', $directIdents) . ', alle IDs gleich');
+    $ok = true;
+    foreach ($expect as $ident => $folder) {
+        $ok = $ok && IPS_GetName(IPS_GetParent($before[$ident])) === $folder && IPS_GetName(IPS_GetParent(IPS_GetParent($before[$ident]))) === 'Einstellungen';
+    }
+    check($ok && Kernel::$objects[$before[$renIdent]]['name'] === $newName, $label . ': Einstellungen › Unterordner, Name gekürzt');
+    $count = count(Kernel::$objects);
+    $mod->ApplyChanges();
+    check(count(Kernel::$objects) === $count, $label . ': erneutes Übernehmen ohne Duplikate');
+}
+visuAction($before['CfgArchiveKeepDays'], 14);
+check($w->cam->_value('CfgArchiveKeepDays') === 14, 'Kamera: Einstellung im Ordner in der App änderbar');
+visuAction($w->sim->_vid('CfgMusicVolume'), 45);
+check($w->sim->_value('CfgMusicVolume') === 45, 'Simulation: Einstellung im Ordner in der App änderbar');
+visuAction($w->sim->_vid('Aktiv'), true);
+check($w->sim->_value('Aktiv') === true, 'Simulation aktiv bleibt direkt bedienbar');
+$w->sim->_setProperty('ShowSettings', false);
+$w->sim->ApplyChanges();
+check(Kernel::$objects[IPS_GetObjectIDByIdent('OrdnerEinstellungen', $w->simId)]['hidden'] === true, 'Simulation: Einstellungen ausblendbar');
+
+
+scenario('54. Update von v1.7/v1.8: Kategorie "Einstellungen" wird Dummy-Ordner (v1.8.1)');
+$w = new World('2026-12-08 16:00:00');
+$aid = $w->alarmId;
+$old = IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid);
+Kernel::$objects[$old]['type'] = 0; // so hat v1.7/v1.8 ihn angelegt
+unset(Kernel::$objects[$old]['moduleID']);
+Kernel::$objects[$old]['name'] = 'Meine Einstellungen';
+$subs = IPS_GetChildrenIDs($old);
+$exit = $w->alarm->_vid('CfgExitDelay');
+$w->alarm->ApplyChanges();
+$new = IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid);
+check(Kernel::$objects[$new]['type'] === OBJECTTYPE_INSTANCE && !isset(Kernel::$objects[$old]), 'Kategorie durch Dummy-Ordner ersetzt');
+$kids = IPS_GetChildrenIDs($new);
+sort($kids);
+sort($subs);
+check($kids === $subs && count($kids) === 7 && Kernel::$objects[$new]['name'] === 'Meine Einstellungen', 'Unterordner (gleiche IDs) und eigener Name übernommen');
+check($w->alarm->_vid('CfgExitDelay') === $exit && IPS_GetName(IPS_GetParent($exit)) === 'Scharfschalten', 'Einstellungs-Variablen unverändert');
+visuAction($exit, 25);
+check($w->a('CfgExitDelay') === 25, 'weiter in der App änderbar');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

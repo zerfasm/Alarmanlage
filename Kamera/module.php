@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/SettingsTrait.php';
+require_once __DIR__ . '/../libs/FolderTrait.php';
 
 /**
  * Alarmkamera: schickt Kamerabilder per Telegram.
@@ -17,10 +18,15 @@ require_once __DIR__ . '/../libs/SettingsTrait.php';
 class Kamera extends IPSModule
 {
     use SettingsTrait;
+    use FolderTrait;
 
     public function Create()
     {
         parent::Create();
+
+        // Darstellung (Ordner, v1.8)
+        $this->RegisterPropertyBoolean('UseFolders', true);
+        $this->RegisterPropertyBoolean('ShowSettings', true);
 
         $this->RegisterAttributeString('SettingsSeed', '{}');
         $this->RegisterAttributeString('Job', '{}');
@@ -78,11 +84,19 @@ class Kamera extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+        // Ab v1.8: Einstellungen liegen in Ordnern; zum Aktualisieren kurz zurückholen (IDs bleiben).
+        $ready = IPS_GetKernelRunlevel() === KR_READY;
+        if ($ready) {
+            $this->GatherFromFolders();
+        }
         $this->MaintainSettings(300);
+        if ($ready) {
+            $this->ArrangeFolders($this->ReadPropertyBoolean('UseFolders'), $this->ReadPropertyBoolean('ShowSettings'));
+        }
         if (!$this->ReadAttributeBoolean('Initialized')) {
             // Neue Instanz: Kamera ist aktiv, bis du sie ausschaltest.
             $this->WriteAttributeBoolean('Initialized', true);
-            $this->SetValue('Aktiv', true);
+            $this->SetVar('Aktiv', true);
         }
         $this->SetStatus($this->CameraConfigured() ? 102 : 104);
     }
@@ -91,12 +105,12 @@ class Kamera extends IPSModule
     {
         switch ($Ident) {
             case 'Aktiv':
-                $this->SetValue('Aktiv', (bool) $Value);
+                $this->SetVar('Aktiv', (bool) $Value);
                 if (!$Value) {
                     $this->SetTimerInterval('Snapshot', 0);
                     $this->WriteAttributeString('Job', '{"done":true}');
                 }
-                $this->SetValue('Status', $Value ? 'aktiv' : 'ausgeschaltet');
+                $this->SetVar('Status', $Value ? 'aktiv' : 'ausgeschaltet');
                 break;
             case 'Snapshot':
                 $this->OnSnapshot();
@@ -122,7 +136,7 @@ class Kamera extends IPSModule
      */
     public function Event(string $Kind, string $Caption, int $Preset, int $Source): bool
     {
-        if (!$this->GetValue('Aktiv')) {
+        if (!$this->GetVar('Aktiv')) {
             return false;
         }
         if ($Kind === 'archive') {
@@ -143,7 +157,7 @@ class Kamera extends IPSModule
     /** Wie Doorbell, aber mit eigenem Text als Bildunterschrift (z. B. "Klingel Mike"). */
     public function DoorbellText(string $Text): bool
     {
-        if (!$this->GetValue('Aktiv')) {
+        if (!$this->GetVar('Aktiv')) {
             return false;
         }
         // Im Ordner ablegen (Beweissicherung) und per Telegram schicken laufen unabhängig voneinander.
@@ -157,7 +171,7 @@ class Kamera extends IPSModule
     /** Für eigene Skripte: Bilderserie mit Bildunterschrift, optional nach dem Anfahren eines Presets. */
     public function Capture(string $Caption, int $Preset): bool
     {
-        if (!$this->GetValue('Aktiv')) {
+        if (!$this->GetVar('Aktiv')) {
             return false;
         }
         return $this->StartSeries($Caption, $Preset, 0);
@@ -214,7 +228,7 @@ class Kamera extends IPSModule
     {
         $job = json_decode($this->ReadAttributeString('Job'), true) ?: [];
         $left = (int) ($job['left'] ?? 0);
-        if ($left <= 0 || !$this->GetValue('Aktiv')) {
+        if ($left <= 0 || !$this->GetVar('Aktiv')) {
             $this->SetTimerInterval('Snapshot', 0);
             return;
         }
@@ -238,13 +252,13 @@ class Kamera extends IPSModule
         $caption = $job['caption'] . ((int) $job['total'] > 1 ? ' (' . $number . '/' . $job['total'] . ')' : '');
         if ($image === '') {
             if ($number === 1) {
-                $this->SetValue('Status', 'Bild nicht abrufbar, ' . date('d.m. H:i'));
+                $this->SetVar('Status', 'Bild nicht abrufbar, ' . date('d.m. H:i'));
                 $this->Report($source, 'Kamerabild nicht abrufbar', 'fault');
                 $this->SendText($caption . "\nKamerabild nicht abrufbar.", $source);
             }
         } else {
             $this->SendPhoto($image, $caption, $source);
-            $this->SetValue('Status', 'Bild gesendet ' . date('d.m. H:i'));
+            $this->SetVar('Status', 'Bild gesendet ' . date('d.m. H:i'));
             if ($number === 1) {
                 $this->Report($source, 'Kamerabild per Telegram: ' . $job['caption'] . ($preset > 0 ? ' (Preset ' . $preset . ')' : ''), 'camera');
             }
@@ -316,7 +330,7 @@ class Kamera extends IPSModule
         $folder = $this->DayFolder($kind, time());
         if ($folder === '' || (!is_dir($folder) && !@mkdir($folder, 0777, true))) {
             $this->LogMessage('Bildordner nicht anlegbar: ' . $folder, KL_WARNING);
-            $this->SetValue('Status', 'Ordner nicht anlegbar, ' . date('d.m. H:i'));
+            $this->SetVar('Status', 'Ordner nicht anlegbar, ' . date('d.m. H:i'));
             return false;
         }
         $ext = strncmp($image, "\x89PNG", 4) === 0 ? 'png' : 'jpg';
@@ -325,7 +339,7 @@ class Kamera extends IPSModule
             $this->LogMessage('Bild nicht speicherbar: ' . $file, KL_WARNING);
             return false;
         }
-        $this->SetValue('LetztesArchivbild', $file);
+        $this->SetVar('LetztesArchivbild', $file);
         return true;
     }
 
@@ -593,26 +607,90 @@ class Kamera extends IPSModule
         return [$code, is_string($result) ? $result : ''];
     }
 
+    // ---------------------------------------------------------------- Ordner (v1.8)
+
+    protected function FolderDefinitions(): array
+    {
+        return [
+            'Einstellungen' => ['Einstellungen', '', 200, 'dummy'],
+            'AlarmTuer' => ['Alarm & Haustür', 'Einstellungen', 10, 'dummy'],
+            'Klingel' => ['Klingel', 'Einstellungen', 20, 'dummy'],
+            'Ablage' => ['Ablage allgemein', 'Einstellungen', 30, 'dummy']
+        ];
+    }
+
+    protected function FolderAssignments(): array
+    {
+        return [
+            'CfgOnAlarm' => 'AlarmTuer',
+            'CfgOnDoor' => 'AlarmTuer',
+            'CfgCount' => 'AlarmTuer',
+            'CfgInterval' => 'AlarmTuer',
+            'CfgArchiveEnabled' => 'AlarmTuer',
+            'CfgArchiveDir' => 'AlarmTuer',
+            'CfgArchiveCount' => 'AlarmTuer',
+            'CfgArchiveInterval' => 'AlarmTuer',
+            'CfgOnBell' => 'Klingel',
+            'CfgBellCount' => 'Klingel',
+            'CfgBellInterval' => 'Klingel',
+            'CfgBellArchiveEnabled' => 'Klingel',
+            'CfgBellArchiveDir' => 'Klingel',
+            'CfgBellArchiveCount' => 'Klingel',
+            'CfgBellArchiveInterval' => 'Klingel',
+            'CfgArchiveFolderFormat' => 'Ablage',
+            'CfgArchiveKeepDays' => 'Ablage'
+        ];
+    }
+
+    /** Namen bis v1.7 ("Einstellung: …"); nur unveränderte Namen werden gekürzt. */
+    protected function FolderRenames(): array
+    {
+        return [
+            'CfgOnAlarm' => [['Einstellung: Bilder bei Alarm'], 'Bilder bei Alarm'],
+            'CfgOnDoor' => [['Einstellung: Bilder bei Haustür (Abwesend/Urlaub)'], 'Bilder bei Haustür (Abwesend/Urlaub)'],
+            'CfgOnBell' => [['Einstellung: Bilder beim Klingeln'], 'Bilder beim Klingeln'],
+            'CfgBellCount' => [['Einstellung: Bilder beim Klingeln, Anzahl'], 'Anzahl (Telegram)'],
+            'CfgBellInterval' => [['Einstellung: Bilder beim Klingeln, Abstand'], 'Abstand (Telegram)'],
+            'CfgArchiveEnabled' => [['Einstellung: Haustür-Bilder im Ordner ablegen'], 'Im Ordner ablegen (jedes Öffnen)'],
+            'CfgArchiveDir' => [['Einstellung: Bildordner'], 'Bildordner'],
+            'CfgArchiveFolderFormat' => [['Einstellung: Format Tagesordner'], 'Format Tagesordner'],
+            'CfgArchiveCount' => [['Einstellung: Ordner-Bilder pro Öffnen'], 'Bilder pro Öffnen'],
+            'CfgArchiveInterval' => [['Einstellung: Ordner-Bilder Abstand'], 'Abstand'],
+            'CfgArchiveKeepDays' => [['Einstellung: Bilder behalten (0 = immer)'], 'Bilder behalten (0 = immer)'],
+            'CfgBellArchiveEnabled' => [['Einstellung: Klingel-Bilder im Ordner ablegen'], 'Im Ordner ablegen'],
+            'CfgBellArchiveDir' => [['Einstellung: Bildordner Klingel'], 'Bildordner'],
+            'CfgBellArchiveCount' => [['Einstellung: Klingel-Ordner-Bilder pro Klingeln'], 'Bilder pro Klingeln'],
+            'CfgBellArchiveInterval' => [['Einstellung: Klingel-Ordner-Bilder Abstand'], 'Abstand'],
+            'CfgCount' => [['Einstellung: Bilder pro Ereignis'], 'Bilder pro Ereignis'],
+            'CfgInterval' => [['Einstellung: Abstand der Bilder'], 'Abstand der Bilder']
+        ];
+    }
+
+    protected function FolderSettingsKey(): string
+    {
+        return 'Einstellungen';
+    }
+
     protected function SettingDefinitions(): array
     {
         return [
-            'OnAlarm'  => ['bool', 'Einstellung: Bilder bei Alarm', '~Switch'],
-            'OnDoor'   => ['bool', 'Einstellung: Bilder bei Haustür (Abwesend/Urlaub)', '~Switch'],
-            'OnBell'   => ['bool', 'Einstellung: Bilder beim Klingeln', '~Switch'],
-            'BellCount' => ['int', 'Einstellung: Bilder beim Klingeln, Anzahl', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
-            'BellInterval' => ['int', 'Einstellung: Bilder beim Klingeln, Abstand', $this->SettingSlider(1, 30, 1, ' s', 'clock')],
-            'ArchiveEnabled' => ['bool', 'Einstellung: Haustür-Bilder im Ordner ablegen', '~Switch'],
-            'ArchiveDir'     => ['string', 'Einstellung: Bildordner', ''],
-            'ArchiveFolderFormat' => ['string', 'Einstellung: Format Tagesordner', ''],
-            'ArchiveCount'   => ['int', 'Einstellung: Ordner-Bilder pro Öffnen', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
-            'ArchiveInterval' => ['int', 'Einstellung: Ordner-Bilder Abstand', $this->SettingSlider(1, 60, 1, ' s', 'clock'), ['noMax' => true]],
-            'ArchiveKeepDays' => ['int', 'Einstellung: Bilder behalten (0 = immer)', $this->SettingSlider(0, 365, 1, ' Tage'), ['noMax' => true]],
-            'BellArchiveEnabled' => ['bool', 'Einstellung: Klingel-Bilder im Ordner ablegen', '~Switch'],
-            'BellArchiveDir'     => ['string', 'Einstellung: Bildordner Klingel', ''],
-            'BellArchiveCount'   => ['int', 'Einstellung: Klingel-Ordner-Bilder pro Klingeln', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
-            'BellArchiveInterval' => ['int', 'Einstellung: Klingel-Ordner-Bilder Abstand', $this->SettingSlider(1, 60, 1, ' s', 'clock'), ['noMax' => true]],
-            'Count'    => ['int', 'Einstellung: Bilder pro Ereignis', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
-            'Interval' => ['int', 'Einstellung: Abstand der Bilder', $this->SettingSlider(1, 30, 1, ' s', 'clock')]
+            'OnAlarm'  => ['bool', 'Bilder bei Alarm', '~Switch'],
+            'OnDoor'   => ['bool', 'Bilder bei Haustür (Abwesend/Urlaub)', '~Switch'],
+            'OnBell'   => ['bool', 'Bilder beim Klingeln', '~Switch'],
+            'BellCount' => ['int', 'Anzahl (Telegram)', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
+            'BellInterval' => ['int', 'Abstand (Telegram)', $this->SettingSlider(1, 30, 1, ' s', 'clock')],
+            'ArchiveEnabled' => ['bool', 'Im Ordner ablegen (jedes Öffnen)', '~Switch'],
+            'ArchiveDir'     => ['string', 'Bildordner', ''],
+            'ArchiveFolderFormat' => ['string', 'Format Tagesordner', ''],
+            'ArchiveCount'   => ['int', 'Bilder pro Öffnen', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
+            'ArchiveInterval' => ['int', 'Abstand', $this->SettingSlider(1, 60, 1, ' s', 'clock'), ['noMax' => true]],
+            'ArchiveKeepDays' => ['int', 'Bilder behalten (0 = immer)', $this->SettingSlider(0, 365, 1, ' Tage'), ['noMax' => true]],
+            'BellArchiveEnabled' => ['bool', 'Im Ordner ablegen', '~Switch'],
+            'BellArchiveDir'     => ['string', 'Bildordner', ''],
+            'BellArchiveCount'   => ['int', 'Bilder pro Klingeln', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
+            'BellArchiveInterval' => ['int', 'Abstand', $this->SettingSlider(1, 60, 1, ' s', 'clock'), ['noMax' => true]],
+            'Count'    => ['int', 'Bilder pro Ereignis', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
+            'Interval' => ['int', 'Abstand der Bilder', $this->SettingSlider(1, 30, 1, ' s', 'clock')]
         ];
     }
 }

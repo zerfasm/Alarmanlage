@@ -5,7 +5,7 @@ declare(strict_types=1);
 /**
  * Ordner für die Variablen einer Instanz (ab v1.7, Alarmzentrale).
  *
- * Die Variablen werden in Unterordner (Dummy-Instanzen bzw. eine Kategorie) unter der Instanz
+ * Die Variablen werden in Unterordner (Dummy-Instanzen) unter der Instanz
  * VERSCHOBEN, nicht neu angelegt: Ihre IDs bleiben gleich, Ereignisse und Links laufen weiter.
  *
  * Weil RegisterVariable* nur direkt unter der Instanz sucht, holt ApplyChanges die Variablen
@@ -87,6 +87,14 @@ trait FolderTrait
     {
         $script = $this->FolderActionScript($use);
         $renames = $this->FolderRenames();
+        if ($use) {
+            // Oberordner zuerst, damit ein alter Ordner der falschen Art (Kategorie) umgestellt wird.
+            $keys = array_keys($this->FolderDefinitions());
+            usort($keys, fn ($a, $b) => $this->FolderDepth($a) <=> $this->FolderDepth($b));
+            foreach ($keys as $folder) {
+                $this->EnsureFolder($folder);
+            }
+        }
         $positions = [];
         $failed = [];
         foreach ($this->FolderAssignments() as $ident => $folder) {
@@ -144,7 +152,12 @@ trait FolderTrait
     {
         $id = $this->FolderID($folder);
         if ($id > 0) {
-            return $id;
+            $wantCategory = $this->FolderDefinitions()[$folder][3] === 'category';
+            $isCategory = IPS_GetObject($id)['ObjectType'] === 0;
+            if ($wantCategory === $isCategory) {
+                return $id;
+            }
+            return $this->ConvertFolder($folder, $id);
         }
         [$name, $parentKey, $position, $kind] = $this->FolderDefinitions()[$folder];
         $parent = $parentKey === '' ? $this->InstanceID : $this->EnsureFolder($parentKey);
@@ -154,6 +167,31 @@ trait FolderTrait
         IPS_SetName($id, $name);
         IPS_SetPosition($id, $position);
         return $id;
+    }
+
+    /**
+     * v1.8.1: Kategorie "Einstellungen" wird zur Dummy-Instanz, weil die Kachel-Visualisierung
+     * eine Kategorie unter einer Instanz nicht anzeigt. Inhalt, Name, Position und Sichtbarkeit wandern mit.
+     */
+    private function ConvertFolder(string $folder, int $old): int
+    {
+        $kind = $this->FolderDefinitions()[$folder][3];
+        $new = $kind === 'category' ? IPS_CreateCategory() : IPS_CreateInstance('{485D0419-BE97-4548-AA9C-C083EB82E61E}');
+        $info = IPS_GetObject($old);
+        IPS_SetParent($new, IPS_GetParent($old));
+        IPS_SetName($new, $info['ObjectName']);
+        IPS_SetPosition($new, $info['ObjectPosition']);
+        IPS_SetHidden($new, $info['ObjectIsHidden']);
+        foreach (IPS_GetChildrenIDs($old) as $child) {
+            IPS_SetParent($child, $new);
+        }
+        if ($info['ObjectType'] === 0) {
+            IPS_DeleteCategory($old);
+        } else {
+            IPS_DeleteInstance($old);
+        }
+        IPS_SetIdent($new, 'Ordner' . $folder);
+        return $new;
     }
 
     private function RemoveEmptyFolders(): void
