@@ -33,6 +33,13 @@ Updates spielst du später ein, indem du die Dateien auf GitHub ersetzt und im M
 - **Ende:** z. B. 23:15.
 - **Alexa: Musik und Hundebellen (optional):** Echo-Instanzen aus Echo Remote 2 eintragen, je Gerät Haken „Musik“ und/oder „Hund“. Musik-Art und Sender/Playlist/Routine wählen, Lautstärke einstellen. Für das Bellen in der Alexa-App eine Routine anlegen: „Wenn du sagst: Hund bellen“ → Aktion **Töne › Tiere › Hund**. Mit den Knöpfen „Musik 30 s testen“ und „Hundebellen testen“ prüfen.
 
+### Kamera (optional)
+- Instanz **Kamera** anlegen.
+- **Hikvision:** IP-Adresse (z. B. `192.168.178.50`), Kanal 1, Benutzer und Passwort der Kamera. Wartezeit nach dem Anfahren eines Presets (Standard 3 s) und optional ein Preset, auf das die Kamera danach zurückfährt (z. B. 3 = Haustür).
+- **Telegram:** leer lassen, dann gelten Bot-Token und Chat-IDs der Alarmzentrale.
+- Unten Preset eintragen und **Bild per Telegram senden** drücken: Die Kamera fährt hin und schickt ein Bild.
+- In der App kannst du mit **Kamera aktiv** alles ein- und ausschalten.
+
 ### Anwesenheit
 - **FRITZ!Box Hosts-Instanz** auswählen.
 - **Personen und Handys:**
@@ -63,6 +70,9 @@ Updates spielst du später ein, indem du die Dateien auf GitHub ersetzt und im M
   - Kachel-Visualisierung auswählen.
   - Für Telegram Bot-Token und Chat-IDs eintragen, für Pushover App-Token und User-Key.
   - Zum Schluss **Test-Nachricht senden** drücken.
+- **Kamera-Preset je Melder (optional):** unter Melder in der Spalte „Kamera-Preset“ die Nummer des Hikvision-Presets eintragen, das den Melder zeigt (z. B. Wohnzimmerfenster 1, Schlafzimmerfenster 2, Haustür 3). 0 = Kamera nicht fahren.
+- **Verknüpfungen:** die Kamera-Instanz auswählen (siehe unten).
+- **Melder:** Sabotage, Batterie und Funkverbindung überwachen, „Sabotage löst immer Alarm aus“ und „Beim Scharfschalten warnen“ sind standardmäßig an.
 - **Alexa-Ansagen (optional):** die Echo-Instanzen aus Echo Remote 2 eintragen, auf denen angesagt werden soll (z. B. Flur und Wohnzimmer, besser nicht das Schlafzimmer). Lautstärke und Alarm-Lautstärke einstellen, Texte bei Bedarf anpassen, dann **Ansage testen** drücken.
 
 ## 5. Einstellungen in der App
@@ -77,7 +87,7 @@ Jede Instanz legt zusätzlich Variablen „Einstellung: …“ an, z. B. Karenzz
 
 Leg je ein **ausgelöstes Ereignis** an.
 
-**Anruf:** Ereignis auf **Ausgang Alarm**, Auslöser „bei Änderung“ auf `true`. Als Aktion dein Skript mit dem FRITZ!Box-Anruf. Den Grund liest du so:
+**Anruf:** Ereignis auf **Ausgang Alarmanruf**, Auslöser „bei Änderung“ auf `true`. Mit dem Schalter **„Einstellung: Alarmanruf“** (in der Visualisierung oder im Formular unter Automatik) schaltest du den Anruf ein und aus. Als Aktion dein Skript mit dem FRITZ!Box-Anruf. Den Grund liest du so:
 
 ```php
 $grund = GetValue(IPS_GetObjectIDByIdent('Ausloesegrund', 12345)); // 12345 = ID der Alarmzentrale
@@ -93,7 +103,7 @@ Leg die Instanz **Alarmzentrale** in deiner Kachel-Visualisierung an. Wichtig si
 - **Zustand** und **Countdown**.
 - **Trotzdem scharf schalten** und **Quittieren**.
 - **Gastmodus:** sperrt die Automatik, solange Gäste ohne erfasstes Handy da sind.
-- **Offene Melder**, **Gesperrte Melder**, **Störung** und **Protokoll**.
+- **Offene Melder**, **Gesperrte Melder**, **Störung**, **Letztes Ereignis**, **Protokoll** und **Protokoll leeren**.
 
 Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kannst du unter „Beim Antippen öffnen“ wählen.
 
@@ -101,7 +111,7 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 
 | # | Test | Erwartet |
 | --- | --- | --- |
-| 1 | App: Modus Nacht, Küchenfenster öffnen | Alarm, Ausgang Alarm `true`, dein Anruf startet, Push |
+| 1 | App: Modus Nacht, Küchenfenster öffnen | Alarm, Ausgang Alarm und Ausgang Alarmanruf `true`, dein Anruf startet, Push |
 | 2 | Taster Diele lang drücken | Unscharf, Ausgang Alarm `false` |
 | 3 | Nacht, Schlafzimmer-Rollladen auf Schlitz, Fenster öffnen | kein Alarm |
 | 4 | Rollladen hochfahren, Fenster bleibt offen | Hinweis „Rollladen oben“, kein Alarm |
@@ -119,6 +129,14 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 16 | Alarmzentrale: Knopf „Ansage testen“ | Echos sagen „Test der Alarmanlage“, Lautstärke danach wieder wie vorher |
 | 17 | App: Modus Abwesend | Ansage „wird in 60 Sekunden scharf“, nach Ablauf „ist scharf, Modus Abwesend“ |
 | 18 | Simulation: Beginn testweise auf jetzt, Musik und Hund an | Musik startet nach einigen Minuten, ab und zu bellt ein Echo; beim Stoppen Musik aus |
+| 19 | Kamera: Preset 1 eintragen, Knopf „Bild per Telegram senden“ | Kamera schwenkt auf Wohnen, Bild kommt in Telegram an |
+| 20 | Abwesend scharf, Haustür öffnen | Kamera fährt auf Haustür, 3 Bilder in Telegram |
+| 21 | Unscharf, Deckel eines Kontakts abnehmen (Sabotage) | Alarm, Anruf, Kamerabilder |
+| 22 | Batterie eines Kontakts entnehmen, dann Nacht wählen | Push „Scharf trotz Störung“ |
+
+**Update auf Version 1.4:** Dateien auf GitHub ersetzen, im Module Control aktualisieren. Deine Einstellungen bleiben erhalten, die neuen Einstellungen werden mit ihren Startwerten angelegt. Neu einzurichten ist nur die Kamera: eigene Instanz „Kamera“ anlegen, in der Alarmzentrale unter Verknüpfungen auswählen und die Presets je Melder eintragen. **Achtung:** Sabotage löst jetzt auch unscharf Alarm aus, also auch deinen Anruf. Wenn du beim Batteriewechsel einen Deckel öffnest, vorher „Einstellung: Sabotage löst auch unscharf Alarm aus“ ausschalten.
+
+**Update auf Version 1.3:** Dateien auf GitHub ersetzen, im Module Control aktualisieren. Deine Einstellungen bleiben erhalten. **Wichtig:** Dein Anruf-Ereignis bitte von „Ausgang Alarm“ auf den neuen „Ausgang Alarmanruf“ umstellen, sonst wirkt der neue Schalter „Einstellung: Alarmanruf“ nicht. Die Einstellungs-Variablen bekommen automatisch eine bedienbare Darstellung (Schieberegler bzw. Uhrzeit-Auswahl). Falls eine Variable noch nicht bedienbar ist, öffne die Instanz einmal und klicke auf „Änderungen übernehmen“. Hattest du bei einer Einstellungs-Variable selbst eine eigene Darstellung oder ein eigenes Profil gesetzt, gilt weiterhin deine.
 
 **Update von Version 1.0 oder 1.1:** Dateien auf GitHub ersetzen, im Module Control aktualisieren. Die Instanzen behalten ihre Konfiguration, die neuen Einstellungs-Variablen werden beim nächsten Speichern bzw. Neustart mit den Formularwerten angelegt.
 

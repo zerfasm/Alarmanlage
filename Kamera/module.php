@@ -1,0 +1,396 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/../libs/SettingsTrait.php';
+
+/**
+ * Alarmkamera: schickt Kamerabilder per Telegram.
+ *
+ * Die Alarmzentrale meldet Ereignisse (Alarm, Haustür im Modus Abwesend/Urlaub) mit dem
+ * Kamera-Preset des Melders. Bei einer Hikvision-PTZ-Kamera fährt das Modul zuerst das Preset
+ * an (ISAPI), wartet kurz und schickt dann eine Bilderserie an die Telegram-Chats.
+ * Andere Kameras gehen über eine Snapshot-URL oder ein Medienobjekt (ohne Schwenken).
+ * Mit der Variable "Kamera aktiv" lässt sich alles ein- und ausschalten.
+ */
+class Kamera extends IPSModule
+{
+    use SettingsTrait;
+
+    public function Create()
+    {
+        parent::Create();
+
+        $this->RegisterAttributeString('SettingsSeed', '{}');
+        $this->RegisterAttributeString('Job', '{}');
+        $this->RegisterAttributeBoolean('Initialized', false);
+
+        // Kamera
+        $this->RegisterPropertyString('Host', '');
+        $this->RegisterPropertyInteger('Channel', 1);
+        $this->RegisterPropertyString('User', '');
+        $this->RegisterPropertyString('Password', '');
+        $this->RegisterPropertyString('SnapshotURL', '');
+        $this->RegisterPropertyInteger('Media', 0);
+        $this->RegisterPropertyInteger('PtzWait', 3);
+        $this->RegisterPropertyInteger('HomePreset', 0);
+
+        // Telegram (leer = Zugangsdaten der Alarmzentrale verwenden)
+        $this->RegisterPropertyString('TelegramToken', '');
+        $this->RegisterPropertyString('TelegramChatIDs', '');
+
+        // Einstellungen (auch als Variablen)
+        $this->RegisterPropertyBoolean('OnAlarm', true);
+        $this->RegisterPropertyBoolean('OnDoor', true);
+        $this->RegisterPropertyInteger('Count', 3);
+        $this->RegisterPropertyInteger('Interval', 5);
+
+        $this->RegisterVariableBoolean('Aktiv', 'Kamera aktiv', '~Switch', 10);
+        $this->EnableAction('Aktiv');
+        $this->RegisterVariableString('Status', 'Status', '', 20);
+
+        $this->RegisterTimer('Snapshot', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Snapshot\', 0);');
+    }
+
+    public function ApplyChanges()
+    {
+        parent::ApplyChanges();
+        $this->MaintainSettings(300);
+        if (!$this->ReadAttributeBoolean('Initialized')) {
+            // Neue Instanz: Kamera ist aktiv, bis du sie ausschaltest.
+            $this->WriteAttributeBoolean('Initialized', true);
+            $this->SetValue('Aktiv', true);
+        }
+        $this->SetStatus($this->CameraConfigured() ? 102 : 104);
+    }
+
+    public function RequestAction($Ident, $Value)
+    {
+        switch ($Ident) {
+            case 'Aktiv':
+                $this->SetValue('Aktiv', (bool) $Value);
+                if (!$Value) {
+                    $this->SetTimerInterval('Snapshot', 0);
+                    $this->WriteAttributeString('Job', '{"done":true}');
+                }
+                $this->SetValue('Status', $Value ? 'aktiv' : 'ausgeschaltet');
+                break;
+            case 'Snapshot':
+                $this->OnSnapshot();
+                break;
+            default:
+                if (!$this->HandleSettingAction($Ident, $Value)) {
+                    throw new Exception('Ungültiger Ident: ' . $Ident);
+                }
+        }
+    }
+
+    // ---------------------------------------------------------------- öffentliche Funktionen
+
+    /**
+     * Von der Alarmzentrale: Ereignis "alarm" oder "door". Startet eine Bilderserie, wenn die Kamera
+     * aktiv und das Ereignis eingeschaltet ist. $Source = Alarmzentrale (für Telegram-Daten und Protokoll).
+     */
+    public function Event(string $Kind, string $Caption, int $Preset, int $Source): bool
+    {
+        if (!$this->GetValue('Aktiv')) {
+            return false;
+        }
+        if (($Kind === 'alarm' && !$this->Cfg('OnAlarm')) || ($Kind === 'door' && !$this->Cfg('OnDoor'))) {
+            return false;
+        }
+        return $this->StartSeries($Caption, $Preset, $Source);
+    }
+
+    /** Für eigene Skripte: Bilderserie mit Bildunterschrift, optional nach dem Anfahren eines Presets. */
+    public function Capture(string $Caption, int $Preset): bool
+    {
+        if (!$this->GetValue('Aktiv')) {
+            return false;
+        }
+        return $this->StartSeries($Caption, $Preset, 0);
+    }
+
+    /** Hikvision: Preset anfahren (z. B. 1 = Wohnen, 2 = Schlafen, 3 = Haustür). */
+    public function GotoPreset(int $Preset): bool
+    {
+        return $this->PtzGoto($Preset);
+    }
+
+    /** Formular-Knopf: ein Bild per Telegram senden, vorher optional ein Preset anfahren. */
+    public function Test(int $Preset): string
+    {
+        if (!$this->CameraConfigured()) {
+            return 'Keine Kamera eingetragen (IP-Adresse, Snapshot-URL oder Medienobjekt).';
+        }
+        if (count($this->TelegramChats(0)) === 0 || $this->TelegramToken(0) === '') {
+            return 'Telegram fehlt: Bot-Token und Chat-ID hier oder in der Alarmzentrale eintragen.';
+        }
+        if ($Preset > 0) {
+            if (!$this->PtzGoto($Preset)) {
+                return 'Kamera konnte Preset ' . $Preset . ' nicht anfahren. IP, Benutzer, Passwort und Preset-Nummer prüfen.';
+            }
+            IPS_Sleep(max(1, $this->ReadPropertyInteger('PtzWait')) * 1000);
+        }
+        $image = $this->FetchSnapshot();
+        if ($image === '') {
+            return 'Kamerabild nicht abrufbar. IP bzw. URL, Benutzer und Passwort prüfen.';
+        }
+        $this->SendPhoto($image, 'TEST Kamera Alarmanlage' . ($Preset > 0 ? ', Preset ' . $Preset : '') . ', ' . date('H:i'), 0);
+        return 'Bild gesendet (' . round(strlen($image) / 1024) . ' KB).';
+    }
+
+    // ---------------------------------------------------------------- Bilderserie
+
+    private function StartSeries(string $caption, int $preset, int $source): bool
+    {
+        if (!$this->CameraConfigured() || $this->TelegramToken($source) === '' || count($this->TelegramChats($source)) === 0) {
+            return false;
+        }
+        $count = max(1, $this->Cfg('Count'));
+        $preset = $this->Base() !== '' ? max(0, $preset) : 0;
+        $this->WriteAttributeString('Job', json_encode([
+            'left' => $count, 'total' => $count, 'caption' => $caption, 'preset' => $preset, 'moved' => false, 'source' => $source
+        ]));
+        // Erstes Bild gleich danach im Timer-Thread, damit Alarm, Push und Ansage nicht auf die Kamera warten.
+        $this->SetTimerInterval('Snapshot', 100);
+        return true;
+    }
+
+    private function OnSnapshot(): void
+    {
+        $job = json_decode($this->ReadAttributeString('Job'), true) ?: [];
+        $left = (int) ($job['left'] ?? 0);
+        if ($left <= 0 || !$this->GetValue('Aktiv')) {
+            $this->SetTimerInterval('Snapshot', 0);
+            return;
+        }
+        $source = (int) ($job['source'] ?? 0);
+        $preset = (int) ($job['preset'] ?? 0);
+        if ($preset > 0 && !($job['moved'] ?? false)) {
+            // PTZ-Kamera erst auf den Melder fahren, dann nach der Wartezeit das erste Bild.
+            $job['moved'] = true;
+            $this->WriteAttributeString('Job', json_encode($job));
+            $this->PtzGoto($preset);
+            $this->SetTimerInterval('Snapshot', max(1, $this->ReadPropertyInteger('PtzWait')) * 1000);
+            return;
+        }
+        $number = (int) $job['total'] - $left + 1;
+        $job['left'] = $left - 1;
+        $this->WriteAttributeString('Job', json_encode($job));
+        $this->SetTimerInterval('Snapshot', $job['left'] > 0 ? max(1, $this->Cfg('Interval')) * 1000 : 0);
+
+        $image = $this->FetchSnapshot();
+        $caption = $job['caption'] . ((int) $job['total'] > 1 ? ' (' . $number . '/' . $job['total'] . ')' : '');
+        if ($image === '') {
+            if ($number === 1) {
+                $this->SetValue('Status', 'Bild nicht abrufbar, ' . date('d.m. H:i'));
+                $this->Report($source, 'Kamerabild nicht abrufbar', 'fault');
+                $this->SendText($caption . "\nKamerabild nicht abrufbar.", $source);
+            }
+        } else {
+            $this->SendPhoto($image, $caption, $source);
+            $this->SetValue('Status', 'Bild gesendet ' . date('d.m. H:i'));
+            if ($number === 1) {
+                $this->Report($source, 'Kamerabild per Telegram: ' . $job['caption'] . ($preset > 0 ? ' (Preset ' . $preset . ')' : ''), 'camera');
+            }
+        }
+        if ($job['left'] === 0 && ($job['moved'] ?? false) && $this->ReadPropertyInteger('HomePreset') > 0) {
+            $this->PtzGoto($this->ReadPropertyInteger('HomePreset'));
+        }
+    }
+
+    /** Eintrag im Protokoll der Alarmzentrale. */
+    private function Report(int $source, string $text, string $category): void
+    {
+        $this->SendDebug('Kamera', $text, 0);
+        if ($source > 0 && IPS_InstanceExists($source) && function_exists('ALARM_LogEvent')) {
+            @ALARM_LogEvent($source, $text, $category);
+        }
+    }
+
+    // ---------------------------------------------------------------- Kamera
+
+    private function CameraConfigured(): bool
+    {
+        return trim($this->ReadPropertyString('SnapshotURL')) !== '' || $this->Base() !== '' || $this->ReadPropertyInteger('Media') > 0;
+    }
+
+    /** "192.168.178.50" oder "http(s)://..." -> Basis-URL ohne Schrägstrich am Ende. */
+    private function Base(): string
+    {
+        $host = rtrim(trim($this->ReadPropertyString('Host')), '/');
+        if ($host === '') {
+            return '';
+        }
+        return preg_match('#^https?://#i', $host) ? $host : 'http://' . $host;
+    }
+
+    /** Hikvision ISAPI: PTZ-Kamera auf ein Preset fahren. */
+    private function PtzGoto(int $preset): bool
+    {
+        if ($this->Base() === '' || $preset <= 0) {
+            return false;
+        }
+        $url = $this->Base() . '/ISAPI/PTZCtrl/channels/' . max(1, $this->ReadPropertyInteger('Channel')) . '/presets/' . $preset . '/goto';
+        [$code] = $this->Curl($url, $this->Auth([
+            CURLOPT_CUSTOMREQUEST  => 'PUT',
+            CURLOPT_POSTFIELDS     => '',
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_TIMEOUT        => 5
+        ]));
+        if ($code !== 200) {
+            $this->LogMessage('PTZ-Preset ' . $preset . ' fehlgeschlagen (HTTP ' . $code . ')', KL_WARNING);
+            return false;
+        }
+        return true;
+    }
+
+    /** Holt ein JPEG/PNG aus dem Medienobjekt, von der Snapshot-URL oder von der Hikvision. Leer = kein Bild. */
+    private function FetchSnapshot(): string
+    {
+        $media = $this->ReadPropertyInteger('Media');
+        if ($media > 0 && IPS_MediaExists($media)) {
+            $data = base64_decode((string) @IPS_GetMediaContent($media), true);
+            if (is_string($data) && $this->IsImage($data)) {
+                return $data;
+            }
+        }
+        $url = trim($this->ReadPropertyString('SnapshotURL'));
+        if ($url === '' && $this->Base() !== '') {
+            // Hikvision ISAPI: Hauptstream des Kanals, z. B. Kanal 1 = 101
+            $url = $this->Base() . '/ISAPI/Streaming/channels/' . (max(1, $this->ReadPropertyInteger('Channel')) * 100 + 1) . '/picture';
+        }
+        if ($url === '') {
+            return '';
+        }
+        [$code, $body] = $this->Curl($url, $this->Auth([
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_TIMEOUT        => 5
+        ]));
+        if ($code !== 200 || !$this->IsImage($body)) {
+            $this->LogMessage('Kamerabild nicht abrufbar (HTTP ' . $code . ')', KL_WARNING);
+            return '';
+        }
+        return $body;
+    }
+
+    private function IsImage(string $data): bool
+    {
+        return strncmp($data, "\xFF\xD8", 2) === 0 || strncmp($data, "\x89PNG", 4) === 0;
+    }
+
+    private function Auth(array $options): array
+    {
+        if ($this->ReadPropertyString('User') !== '') {
+            $options[CURLOPT_HTTPAUTH] = CURLAUTH_ANY;
+            $options[CURLOPT_USERPWD] = $this->ReadPropertyString('User') . ':' . $this->ReadPropertyString('Password');
+        }
+        $options[CURLOPT_SSL_VERIFYPEER] = false;
+        $options[CURLOPT_SSL_VERIFYHOST] = 0;
+        return $options;
+    }
+
+    // ---------------------------------------------------------------- Telegram
+
+    private function TelegramToken(int $source): string
+    {
+        $token = trim($this->ReadPropertyString('TelegramToken'));
+        if ($token === '') {
+            $alarm = $this->AlarmInstance($source);
+            $token = $alarm > 0 ? trim((string) @IPS_GetProperty($alarm, 'TelegramToken')) : '';
+        }
+        return $token;
+    }
+
+    private function TelegramChats(int $source): array
+    {
+        $chats = trim($this->ReadPropertyString('TelegramChatIDs'));
+        if ($chats === '') {
+            $alarm = $this->AlarmInstance($source);
+            $chats = $alarm > 0 ? (string) @IPS_GetProperty($alarm, 'TelegramChatIDs') : '';
+        }
+        return array_values(array_filter(array_map('trim', explode(',', $chats))));
+    }
+
+    /** Die Alarmzentrale, deren Telegram-Daten gelten: die übergebene oder die erste, die diese Kamera nutzt. */
+    private function AlarmInstance(int $source): int
+    {
+        if ($source > 0 && IPS_InstanceExists($source)) {
+            return $source;
+        }
+        foreach (IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}') as $id) {
+            if ((int) @IPS_GetProperty($id, 'CameraInstance') === $this->InstanceID) {
+                return $id;
+            }
+        }
+        return 0;
+    }
+
+    private function SendPhoto(string $image, string $caption, int $source): void
+    {
+        $url = 'https://api.telegram.org/bot' . $this->TelegramToken($source) . '/sendPhoto';
+        $png = strncmp($image, "\x89PNG", 4) === 0;
+        $name = $png ? 'kamera.png' : 'kamera.jpg';
+        $mime = $png ? 'image/png' : 'image/jpeg';
+        foreach ($this->TelegramChats($source) as $chat) {
+            $temp = '';
+            if (class_exists('\CURLStringFile')) {
+                $file = new \CURLStringFile($image, $name, $mime);
+            } else {
+                $temp = (string) tempnam(sys_get_temp_dir(), 'acam');
+                file_put_contents($temp, $image);
+                $file = new \CURLFile($temp, $mime, $name);
+            }
+            [$code] = $this->Curl($url, [
+                CURLOPT_POST           => true,
+                CURLOPT_POSTFIELDS     => ['chat_id' => $chat, 'caption' => mb_substr($caption, 0, 1000), 'photo' => $file],
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT        => 15
+            ]);
+            if ($temp !== '') {
+                @unlink($temp);
+            }
+            if ($code === 0 || $code >= 400) {
+                $this->LogMessage('Telegram-Bild fehlgeschlagen (HTTP ' . $code . ')', KL_WARNING);
+            }
+        }
+    }
+
+    private function SendText(string $text, int $source): void
+    {
+        $url = 'https://api.telegram.org/bot' . $this->TelegramToken($source) . '/sendMessage';
+        foreach ($this->TelegramChats($source) as $chat) {
+            $this->Curl($url, [
+                CURLOPT_POST           => true,
+                CURLOPT_POSTFIELDS     => http_build_query(['chat_id' => $chat, 'text' => $text]),
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT        => 10
+            ]);
+        }
+    }
+
+    /** Ein HTTP-Aufruf mit cURL. Ergebnis: [HTTP-Code, Inhalt]. */
+    private function Curl(string $url, array $options): array
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, $options);
+        $result = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        return [$code, is_string($result) ? $result : ''];
+    }
+
+    protected function SettingDefinitions(): array
+    {
+        return [
+            'OnAlarm'  => ['bool', 'Einstellung: Bilder bei Alarm', '~Switch'],
+            'OnDoor'   => ['bool', 'Einstellung: Bilder bei Haustür (Abwesend/Urlaub)', '~Switch'],
+            'Count'    => ['int', 'Einstellung: Bilder pro Ereignis', $this->SettingSlider(1, 5, 1, ' Bilder')],
+            'Interval' => ['int', 'Einstellung: Abstand der Bilder', $this->SettingSlider(1, 30, 1, ' s', 'clock')]
+        ];
+    }
+}

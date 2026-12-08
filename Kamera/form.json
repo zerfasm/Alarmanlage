@@ -1,0 +1,146 @@
+{
+    "elements": [
+        {
+            "type": "Label",
+            "caption": "Schickt bei Alarm und beim Öffnen der Haustür (Abwesend/Urlaub) Kamerabilder per Telegram. Die Alarmzentrale meldet die Ereignisse, dort unter Verknüpfungen diese Instanz auswählen. Welches Preset je Melder angefahren wird, steht in der Alarmzentrale unter Melder (Spalte \"Kamera-Preset\"). Mit der Variable \"Kamera aktiv\" schaltest du alles ein und aus."
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Kamera",
+            "expanded": true,
+            "items": [
+                {
+                    "type": "ValidationTextBox",
+                    "name": "Host",
+                    "caption": "Hikvision: IP-Adresse der Kamera, z. B. 192.168.178.50"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Channel",
+                    "caption": "Kanal",
+                    "minimum": 1,
+                    "maximum": 32
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "User",
+                    "caption": "Benutzer"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "Password",
+                    "caption": "Passwort"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "PtzWait",
+                    "caption": "Nach dem Anfahren eines Presets warten",
+                    "suffix": "Sekunden",
+                    "minimum": 1,
+                    "maximum": 15
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "HomePreset",
+                    "caption": "Danach zurück auf Preset (0 = stehen bleiben)",
+                    "minimum": 0,
+                    "maximum": 255
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "SnapshotURL",
+                    "caption": "Andere Kamera: Snapshot-URL (JPEG). Leer = Hikvision-Bild über die IP-Adresse",
+                    "width": "600px"
+                },
+                {
+                    "type": "SelectMedia",
+                    "name": "Media",
+                    "caption": "Oder Medienobjekt mit dem Kamerabild (hat Vorrang)"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Bilder",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "OnAlarm",
+                    "caption": "Bilder bei Alarm"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "OnDoor",
+                    "caption": "Bilder beim Öffnen der Haustür (Abwesend/Urlaub scharf)"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Count",
+                    "caption": "Bilder pro Ereignis",
+                    "minimum": 1,
+                    "maximum": 5
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "Interval",
+                    "caption": "Abstand zwischen den Bildern",
+                    "suffix": "Sekunden",
+                    "minimum": 1,
+                    "maximum": 30
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Telegram",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Leer lassen, dann gelten Bot-Token und Chat-IDs der Alarmzentrale."
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "TelegramToken",
+                    "caption": "Bot-Token"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TelegramChatIDs",
+                    "caption": "Chat-IDs (mit Komma getrennt)"
+                }
+            ]
+        }
+    ],
+    "actions": [
+        {
+            "type": "RowLayout",
+            "items": [
+                {
+                    "type": "NumberSpinner",
+                    "name": "TestPreset",
+                    "caption": "Preset (0 = nicht fahren)",
+                    "minimum": 0,
+                    "maximum": 255,
+                    "value": 0
+                },
+                {
+                    "type": "Button",
+                    "caption": "Bild per Telegram senden",
+                    "onClick": "echo ACAM_Test($id, $TestPreset);"
+                }
+            ]
+        }
+    ],
+    "status": [
+        {
+            "code": 102,
+            "icon": "active",
+            "caption": "Kamera eingerichtet"
+        },
+        {
+            "code": 104,
+            "icon": "inactive",
+            "caption": "Bitte IP-Adresse, Snapshot-URL oder Medienobjekt eintragen"
+        }
+    ]
+}

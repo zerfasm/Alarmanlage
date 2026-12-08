@@ -1,16 +1,18 @@
 # Alarmanlage mit Anwesenheitserkennung für IP-Symcon
 
-Bibliothek für IP-Symcon 9 mit drei Modulen:
+Bibliothek für IP-Symcon 9 mit vier Modulen:
 
 | Modul | Präfix | Aufgabe |
 | --- | --- | --- |
 | **Alarmzentrale** | `ALARM` | Zustandsautomat, Melder, Ein- und Ausgangsverzögerung, Nachtzeiten, Rollladen-Ausnahme, Sperre, Störungen, Push |
 | **Anwesenheit** | `APRES` | Personen mit Handy-MAC über das FRITZ!Box-Modul von Nall-chan, Karenzzeit, Ankunft, „Handy vergessen“ |
 | **Anwesenheitssimulation** | `ASIM` | Lichter zufällig schalten, Urlaubsmodus, bei Alarm alle Lichter an |
+| **Kamera** (ab v1.4, optional) | `ACAM` | Kamerabilder per Telegram bei Alarm und Haustür, Hikvision-PTZ fährt vorher das Preset des Melders an, mit eigenem Ein/Aus-Schalter |
 
 Den Anruf über die FRITZ!Box und die Rollläden baust du selbst. Dafür liefert die Alarmzentrale zwei Boolean-Ausgänge:
 
-- **Ausgang Alarm** (`Alarm`): `true` bei Einbruch oder Sabotage im scharfen Zustand, `false` nach Ablauf der Alarmdauer oder beim Quittieren. Darauf startest du deinen Anruf.
+- **Ausgang Alarm** (`Alarm`): `true` bei Einbruch oder Sabotage (Sabotage ab v1.4 auch unscharf, abschaltbar), `false` nach Ablauf der Alarmdauer oder beim Quittieren. Zeigt immer an, dass Alarm ist.
+- **Ausgang Alarmanruf** (`Alarmanruf`, ab v1.3): wie „Ausgang Alarm“, aber nur, wenn der Schalter **„Einstellung: Alarmanruf“** an ist. Darauf startest du deinen Anruf. Schalter aus: Push, Lichter und Ansagen laufen weiter, nur der Anruf-Ausgang bleibt `false`. Wird der Schalter während eines Alarms ausgeschaltet, geht der Ausgang sofort auf `false`.
 - **Ausgang Abwesend** (`Abwesend`): `true`, sobald „Abwesend scharf“ oder „Urlaub scharf“ erreicht ist (nach der Ausgangsverzögerung), `false` beim Unscharfschalten. Darauf fahren deine Rollläden.
 
 Zusätzlich nennt die Variable **Auslösegrund** (`Ausloesegrund`) den Kontakt und die Uhrzeit, z. B. „Haustür, 02:14“. Die kannst du in deine Anruf-Ansage übernehmen.
@@ -19,7 +21,7 @@ Zusätzlich nennt die Variable **Auslösegrund** (`Ausloesegrund`) den Kontakt u
 
 | Wert | Zustand | Was überwacht wird |
 | --- | --- | --- |
-| 0 | Unscharf | nur Sabotage (Meldung) und Störungen |
+| 0 | Unscharf | nur Sabotage (Alarm, abschaltbar: dann nur Meldung) und Störungen |
 | 1 | Ausgangsverzögerung | Countdown, danach Abwesend oder Urlaub |
 | 2 | Abwesend scharf | alle Melder mit Haken „Abwesend“, Simulation läuft |
 | 3 | Nacht scharf | alle Melder mit Haken „Nacht“, Schlafzimmerfenster über den Rollladen ausgenommen |
@@ -58,7 +60,7 @@ Die Variable **Modus** (0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub) ist in der Ap
 
 **Sperre:** Löst ein Melder in einer Scharf-Phase öfter als eingestellt aus (Standard 3), wird er bis zum Entschärfen ignoriert. Du bekommst einen Push, und der Melder erscheint in „Gesperrte Melder“.
 
-**Störungen:** Die Anlage meldet leere Batterien (`LOW_BAT`/`LOWBAT`), nicht erreichbare Geräte (`UNREACH`) und Sabotage (`SABOTAGE` oder `ERROR` = 7). Sie meldet auch, wenn die RaspberryMatic (HomeMatic Socket) oder die FRITZ!Box nicht erreichbar ist. Die Wartungsvariablen werden automatisch gefunden, auch im Kanal 0 des Geräts.
+**Störungen:** Die Anlage meldet leere Batterien (`LOW_BAT`/`LOWBAT`), nicht erreichbare Geräte (`UNREACH`) und Sabotage (`SABOTAGE`, `ERROR_SABOTAGE` oder `ERROR` = 7). Sabotage löst ab v1.4 auch im unscharfen Zustand Alarm aus (Schalter „Sabotage löst auch unscharf Alarm aus“). Während der Ausgangsverzögerung gibt es ebenfalls Alarm, danach wird die Anlage fertig scharf. Beim Scharfschalten warnt die Anlage per Push, wenn gerade eine Störung besteht (z. B. „Batterie leer: Küche“); scharf wird sie trotzdem. Diese Warnung kommt auch, wenn „Hinweise senden“ aus ist. Sie meldet auch, wenn die RaspberryMatic (HomeMatic Socket) oder die FRITZ!Box nicht erreichbar ist. Die Wartungsvariablen werden automatisch gefunden, auch im Kanal 0 des Geräts.
 
 ## Deine eigenen Variablen verknüpfen (optional)
 
@@ -92,7 +94,12 @@ Alle Zeiten und Schalter gibt es zusätzlich als Variablen „Einstellung: …�
 | Alarmzentrale | `CfgAutoArmAway`, `CfgNightAuto` | Automatik Abwesend, Nacht nach Uhrzeit | Schalter |
 | Alarmzentrale | `CfgBlockByOperator`, `CfgDepartureHint`, `CfgSuppressIfPresent`, `CfgNightPrewarn` | weitere Automatik-Schalter | Schalter |
 | Alarmzentrale | `CfgHintLightEnabled`, `CfgAlarmAllLights` | Hinweislicht, alle Lichter bei Alarm | Schalter |
-| Alarmzentrale | `CfgMonitorSabotage`, `CfgMonitorBattery` | Sabotage, Batterie überwachen | Schalter |
+| Alarmzentrale | `CfgMonitorSabotage`, `CfgMonitorBattery`, `CfgMonitorUnreach` | Sabotage, Batterie, Funkverbindung überwachen | Schalter |
+| Alarmzentrale | `CfgSabotageAlwaysAlarm`, `CfgWarnOnArm` | Sabotage auch unscharf Alarm, Warnung bei Störung beim Scharfschalten | Schalter |
+| Kamera | `Aktiv` | Kamera aktiv (alles ein/aus) | Schalter |
+| Kamera | `CfgOnAlarm`, `CfgOnDoor` | Bilder bei Alarm, bei Haustür (Abwesend/Urlaub) | Schalter |
+| Kamera | `CfgCount`, `CfgInterval` | Bilder pro Ereignis (1–5), Abstand (1–30 s) | Schieberegler |
+| Alarmzentrale | `CfgLogSize`, `CfgLogDetails` | Protokoll: Anzahl Einträge, mit Details | Schieberegler, Schalter |
 | Alarmzentrale | `CfgUsePush`, `CfgUseTelegram`, `CfgUsePushover`, `CfgNotifyInfo` | Alarmwege, Hinweise senden | Schalter |
 | Simulation | `CfgStartMode`, `CfgStartTime`, `CfgEndTime` | Beginn (Uhrzeit, Sonnenuntergang oder Dunkelheit), Ende | Auswahl, Uhrzeit |
 | Simulation | `CfgSunsetOffset` | Versatz zum Sonnenuntergang (auch negativ) | min |
@@ -120,6 +127,22 @@ Nicht als Variable gibt es nur die Verknüpfungen, die Listen der Melder, Taster
 - **Push an die Symcon-App:** über `VISU_PostNotificationEx` der Kachel-Visualisierung, wahlweise `WFC_PushNotification` für das alte WebFront. Das braucht ein gültiges Abo und ein in Symcon registriertes Handy.
 - **Telegram:** Bot-Token und Chat-IDs.
 - **Pushover:** Ein Alarm geht mit Priorität 2 raus und wird wiederholt, bis jemand bestätigt.
+
+### Kamerabild per Telegram (ab v1.4)
+
+Das macht die eigene Instanz **Kamera** (wie die Anwesenheitssimulation in der Alarmzentrale unter Verknüpfungen auswählen). Mit ihrer Variable **Kamera aktiv** schaltest du die Bilder ein und aus.
+
+Bei Alarm und beim Öffnen der Haustür im Modus Abwesend oder Urlaub schickt sie Bilder an die Telegram-Chats, standardmäßig 3 Bilder im Abstand von 5 s. Bei der Haustür kommen die Bilder auch dann, wenn die Tür über dein Handy im WLAN freigegeben wird, so siehst du, wer kommt.
+
+**Hikvision-PTZ:** IP-Adresse, Kanal, Benutzer und Passwort eintragen. In der Alarmzentrale bekommt jeder Melder in der Spalte **Kamera-Preset** die Nummer des Presets, das ihn zeigt (z. B. 1 = Wohnen, 2 = Schlafen, 3 = Haustür, 0 = nicht fahren). Bei Auslösung fährt die Kamera das Preset an (`PUT /ISAPI/PTZCtrl/channels/1/presets/<Nr>/goto`), wartet die eingestellte Zeit (Standard 3 s) und holt dann das Bild (`/ISAPI/Streaming/channels/101/picture`). Optional fährt sie danach auf ein Grund-Preset zurück. Anmeldung per Digest oder Basic.
+
+**Andere Kameras:** Snapshot-URL (JPEG) oder ein **Medienobjekt** in Symcon (z. B. vom Image Grabber), ohne Schwenken.
+
+Bot-Token und Chat-IDs nimmt die Kamera von der Alarmzentrale, außer du trägst in der Kamera-Instanz eigene ein. Ist die Kamera nicht erreichbar, kommt stattdessen der Text „Kamerabild nicht abrufbar“. Die Bilder werden im Hintergrund geholt, Alarm, Push und Ansage warten nicht darauf. Mit dem Knopf **Bild per Telegram senden** (wahlweise mit Preset) prüfst du die Einstellungen.
+
+### Ereignisprotokoll (ab v1.4)
+
+Die Variable **Protokoll** zeigt die letzten Ereignisse mit Datum, Uhrzeit und farbiger Art: Alarm (rot), Scharf (blau), Unscharf (grün), Störung (orange), Kamera (lila) und Info (grau). Bei scharf und unscharf steht dabei, wer oder was es war: „App“, „Taster Diele“, „Mike (WLAN)“, „Zeitplan“ oder „Automatik“. Welche Person die App bedient hat, verrät Symcon dem Modul leider nicht. Der Schalter „Protokoll mit Details“ blendet Info-Einträge wie Einstellungsänderungen aus. **Letztes Ereignis** zeigt den neuesten wichtigen Eintrag in einer Zeile, **Protokoll leeren** löscht die Liste.
 
 Mit dem Haken „Auch Hinweise senden“ legst du fest, ob auch Hinweise wie „Frau ist zuhause“ oder „Fenster offen“ verschickt werden. Alarme gehen immer raus.
 
@@ -173,11 +196,17 @@ ASIM_AllLightsOn(int $InstanzID);
 ASIM_RestoreLights(int $InstanzID);
 ASIM_TestMusic(int $InstanzID);               // Musik 30 s testen
 ASIM_TestBark(int $InstanzID);                // einmal bellen
+
+ALARM_LogEvent(int $InstanzID, string $Text, string $Art); // eigener Protokolleintrag (alarm, arm, disarm, fault, camera, info)
+
+ACAM_Capture(int $InstanzID, string $Text, int $Preset);   // Bilderserie per Telegram (Preset 0 = nicht fahren)
+ACAM_GotoPreset(int $InstanzID, int $Preset);              // Hikvision-Preset anfahren
+ACAM_Test(int $InstanzID, int $Preset);                    // ein Testbild senden
 ```
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 29 Szenarien, darunter Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 38 Szenarien, darunter Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php
@@ -192,4 +221,4 @@ Die Tests ersetzen nicht den Probelauf in deinem Haus. Er ist in `INSTALLATION.m
 - Der Rollladenaktor kennt nur die Position, die er selbst gefahren hat. Ein von außen hochgeschobener Rollladen wird nicht erkannt.
 - Es gibt keine Sirene. Bei Alarm wirken die Lichter, die Alexa-Ansage, die Push-Nachrichten und dein Anruf.
 - Die Echo-Remote-Funktionen hängen an Amazons inoffizieller Schnittstelle. Fällt sie aus, laufen Alarm, Licht und Push trotzdem, nur Alexa bleibt still (Eintrag im Meldungsfenster).
-- Variablenprofile werden als klassische Profile angelegt (`ALARM.*`, `APRES.*`). Das Modul ist nicht in einem echten Symcon 9 getestet, nur gegen die Nachbildung in `tests`. Falls eine Variable in der Kachel-Visualisierung nicht wie gewünscht aussieht, stellst du die Darstellung je Variable dort um.
+- Einstellungs-Variablen nutzen ab v1.3 Darstellungen (Symcon 8+): Zahlen als Schieberegler mit festem Bereich, Uhrzeiten als Uhrzeit-Auswahl. So lassen sie sich in der Kachel-Visualisierung ändern. Werte außerhalb des Bereichs werden auf Minimum bzw. Maximum begrenzt. Per Skript geht eine Uhrzeit als Zeitstempel oder als Text, z. B. `RequestAction($id, '22:30')`. Die übrigen Anzeige-Variablen haben weiter klassische Profile (`ALARM.*`, `APRES.*`, `ASIM.*`). Das Modul ist nicht in einem echten Symcon 9 getestet, nur gegen die Nachbildung in `tests`. Falls eine Variable in der Kachel-Visualisierung nicht wie gewünscht aussieht, stellst du die Darstellung je Variable dort um.

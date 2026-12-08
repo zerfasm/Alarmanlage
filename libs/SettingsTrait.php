@@ -10,18 +10,57 @@ declare(strict_types=1);
  * oder wenn sich der Wert im Formular ändert. Danach gilt immer die Variable, sie lässt sich in der
  * App, per Skript (RequestAction) oder in der Konsole ändern.
  *
- * Typen: 'int' (ab 0), 'sint' (auch negativ), 'bool', 'string', 'time' (Uhrzeit, Variable mit Profil ~UnixTimestampTime).
+ * Typen: 'int' (ab 0), 'sint' (auch negativ), 'bool', 'string', 'time' (Uhrzeit).
+ *
+ * Darstellung (ab v1.3): Zahlen bekommen einen Schieberegler (SettingSlider) mit sinnvollem Bereich,
+ * Uhrzeiten die Darstellung "Datum/Uhrzeit" nur mit Uhrzeit. Beides ist in der Kachel-Visualisierung
+ * bedienbar. Vorher hatten die Zahlen-Profile keinen Bereich (Min = Max = 0) und ~UnixTimestampTime
+ * ließ sich in der Kachel-Visualisierung nicht ändern.
  */
 trait SettingsTrait
 {
-    /** Muss vom Modul geliefert werden: Eigenschaft => [Typ, Name, Profil]. */
+    /** Muss vom Modul geliefert werden: Eigenschaft => [Typ, Name, Profil oder Darstellung]. */
     abstract protected function SettingDefinitions(): array;
+
+    /** Schieberegler für Zahlen-Einstellungen (in der Kachel-Visualisierung bedienbar). */
+    protected function SettingSlider(int $min, int $max, int $step, string $suffix, string $icon = ''): array
+    {
+        $presentation = [
+            'PRESENTATION' => VARIABLE_PRESENTATION_SLIDER,
+            'MIN'          => $min,
+            'MAX'          => $max,
+            'STEP_SIZE'    => $step,
+            'SUFFIX'       => $suffix,
+            'USAGE_TYPE'   => 5,
+            'DIGITS'       => 0
+        ];
+        if ($icon !== '') {
+            $presentation['ICON'] = $icon;
+        }
+        return $presentation;
+    }
+
+    /** Darstellung für Uhrzeit-Einstellungen: nur Stunden und Minuten, in der Visualisierung wählbar. */
+    protected function SettingTime(): array
+    {
+        return [
+            'PRESENTATION'    => VARIABLE_PRESENTATION_DATE_TIME,
+            'DATE'            => 0,
+            'MONTH_TEXT'      => false,
+            'DAY_OF_THE_WEEK' => false,
+            'TIME'            => 1,
+            'ICON'            => 'clock'
+        ];
+    }
 
     protected function MaintainSettings(int $position): void
     {
         $seed = json_decode($this->ReadAttributeString('SettingsSeed'), true);
         $seed = is_array($seed) ? $seed : [];
         foreach ($this->SettingDefinitions() as $prop => [$type, $name, $profile]) {
+            if ($type === 'time' && ($profile === '' || $profile === '~UnixTimestampTime')) {
+                $profile = $this->SettingTime();
+            }
             $ident = 'Cfg' . $prop;
             $existed = @IPS_GetObjectIDByIdent($ident, $this->InstanceID) !== false;
             switch ($type) {
@@ -79,20 +118,41 @@ trait SettingsTrait
         if (!isset($definitions[$prop])) {
             return false;
         }
-        switch ($definitions[$prop][0]) {
+        [$type, , $profile] = $definitions[$prop];
+        switch ($type) {
             case 'bool':
                 $this->SetValue($ident, (bool) $value);
                 break;
             case 'string':
                 $this->SetValue($ident, trim((string) $value));
                 break;
-            case 'sint':
-                $this->SetValue($ident, (int) $value);
+            case 'time':
+                $this->SetValue($ident, $this->NormalizeTimeValue($value));
                 break;
             default:
-                $this->SetValue($ident, max(0, (int) $value));
+                $value = (int) round((float) $value);
+                if ($type !== 'sint') {
+                    $value = max(0, $value);
+                }
+                if (is_array($profile) && isset($profile['MIN'], $profile['MAX'])) {
+                    $value = min((int) $profile['MAX'], max((int) $profile['MIN'], $value));
+                }
+                $this->SetValue($ident, $value);
         }
         return true;
+    }
+
+    /**
+     * Uhrzeit aus der Visualisierung oder einem Skript: Zeitstempel oder Text "HH:MM".
+     * Gespeichert wird immer ein Zeitstempel von heute mit dieser Uhrzeit.
+     */
+    private function NormalizeTimeValue($value): int
+    {
+        if (is_string($value) && preg_match('/^\s*(\d{1,2}):(\d{2})/', $value, $m)) {
+            return $this->SecondsToTimestamp(((int) $m[1] % 24) * 3600 + ((int) $m[2] % 60) * 60);
+        }
+        $value = (int) $value;
+        return $this->SecondsToTimestamp(((int) date('G', $value)) * 3600 + ((int) date('i', $value)) * 60);
     }
 
     private function TimeJsonToSeconds(string $json): int

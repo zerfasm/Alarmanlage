@@ -25,6 +25,8 @@ const IPS_KERNELSTARTED = 10001;
 const KR_READY = 10103;
 const KL_WARNING = 10206;
 const KL_MESSAGE = 10201;
+const VARIABLE_PRESENTATION_SLIDER = '{6B9CAEEC-5958-C223-30F7-BD36569FC57A}';
+const VARIABLE_PRESENTATION_DATE_TIME = '{497C4845-27FA-6E4F-AE37-5D951D3BDBF9}';
 
 final class Kernel
 {
@@ -40,6 +42,10 @@ final class Kernel
     public static array $log = [];
     public static array $echo = [];
     public static array $scripts = [];
+    /** HTTP-Nachbildung: Aufrufe werden protokolliert; Antwort je URL-Anfang aus $httpReplies ([Code, Inhalt]). */
+    public static array $http = [];
+    public static array $httpReplies = [];
+    public static array $media = [];
 
     public static function reset(int $now): void
     {
@@ -55,6 +61,9 @@ final class Kernel
         self::$log = [];
         self::$echo = [];
         self::$scripts = [];
+        self::$http = [];
+        self::$httpReplies = [];
+        self::$media = [];
     }
 
     public static function newId(): int
@@ -138,6 +147,8 @@ class IPSModule
         $this->pending = [];
     }
 
+    public function _getProperty(string $name) { return $this->properties[$name]; }
+
     public function _setProperty(string $name, $value): void
     {
         $this->pending[$name] = $value;
@@ -185,12 +196,15 @@ class IPSModule
     protected function WriteAttributeString($name, $value) { $this->attributes[$name] = (string) $value; }
     protected function WriteAttributeBoolean($name, $value) { $this->attributes[$name] = (bool) $value; }
 
-    private function registerVariable(string $ident, string $name, int $type, $default, string $profile): int
+    /** Wie Symcon ab 8.0: $profile ist ein Profilname oder ein Darstellungs-Array; bei vorhandener Variable wird die Darstellung aktualisiert. */
+    private function registerVariable(string $ident, string $name, int $type, $default, $profile): int
     {
         $id = @IPS_GetObjectIDByIdent($ident, $this->InstanceID);
         if ($id === false) {
-            $id = Kernel::createVariable($this->InstanceID, $ident, $name, $type, $default, $profile);
+            $id = Kernel::createVariable($this->InstanceID, $ident, $name, $type, $default, is_string($profile) ? $profile : '');
         }
+        Kernel::$objects[$id]['profile'] = is_string($profile) ? $profile : '';
+        Kernel::$objects[$id]['presentation'] = is_array($profile) ? $profile : null;
         return $id;
     }
 
@@ -287,6 +301,28 @@ function IPS_VariableExists($id) { return isset(Kernel::$objects[$id]) && Kernel
 function IPS_GetInstance($id) { $o = Kernel::$objects[$id]; return ['InstanceStatus' => $o['status'], 'ModuleInfo' => ['ModuleID' => $o['moduleID']]]; }
 function IPS_GetVariable($id) { $o = Kernel::$objects[$id]; return ['VariableType' => $o['vtype'], 'VariableProfile' => $o['profile'], 'VariableCustomProfile' => $o['custom'], 'VariableUpdated' => $o['updated']]; }
 function IPS_GetObject($id) { $o = Kernel::$objects[$id]; return ['ObjectType' => $o['type'], 'ObjectIdent' => $o['ident'], 'ObjectName' => $o['name']]; }
+function IPS_MediaExists($id) { return isset(Kernel::$media[$id]); }
+function IPS_GetMediaContent($id) { return base64_encode(Kernel::$media[$id]); }
+
+// cURL-Nachbildung (die Module rufen curl_* unqualifiziert auf und landen im Namensraum Sim)
+function curl_init($url) { return (object) ['url' => $url, 'options' => []]; }
+function curl_setopt_array($ch, $options) { $ch->options = $options; return true; }
+function curl_exec($ch)
+{
+    Kernel::$http[] = ['url' => $ch->url, 'options' => $ch->options, 'time' => Kernel::$now];
+    foreach (Kernel::$httpReplies as $prefix => $reply) {
+        if (strpos($ch->url, $prefix) === 0) {
+            $ch->code = $reply[0];
+            return $reply[1];
+        }
+    }
+    $ch->code = 200;
+    return '{"ok":true}';
+}
+function curl_getinfo($ch, $opt) { return $ch->code ?? 0; }
+function curl_close($ch) {}
+
+function IPS_GetVariablePresentation($id) { return Kernel::$objects[$id]['presentation'] ?? []; }
 function IPS_GetName($id) { return Kernel::$objects[$id]['name']; }
 function IPS_GetParent($id) { return Kernel::$objects[$id]['parent']; }
 function IPS_GetChildrenIDs($id) { return array_keys(array_filter(Kernel::$objects, fn ($o) => $o['parent'] === $id)); }
@@ -302,6 +338,9 @@ function IPS_GetObjectIDByIdent($ident, $parent)
 }
 function IPS_GetProperty($id, $name)
 {
+    if (isset(Kernel::$modules[$id])) {
+        return Kernel::$modules[$id]->_getProperty($name);
+    }
     if (!array_key_exists($name, Kernel::$objects[$id]['props'] ?? [])) {
         throw new \Exception('Property not found');
     }

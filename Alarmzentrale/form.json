@@ -20,6 +20,11 @@
                     "caption": "Anwesenheitssimulation (optional)"
                 },
                 {
+                    "type": "SelectInstance",
+                    "name": "CameraInstance",
+                    "caption": "Kamera-Instanz (optional, Bilder per Telegram)"
+                },
+                {
                     "type": "SelectVariable",
                     "name": "VacationVariable",
                     "caption": "Deine Urlaubsvariable (optional): true = Abwesend wird automatisch als Urlaub scharf geschaltet"
@@ -129,18 +134,44 @@
                             "edit": {
                                 "type": "SelectVariable"
                             }
+                        },
+                        {
+                            "caption": "Kamera-Preset (0 = keins)",
+                            "name": "Preset",
+                            "width": "180px",
+                            "add": 0,
+                            "edit": {
+                                "type": "NumberSpinner",
+                                "minimum": 0,
+                                "maximum": 255
+                            }
                         }
                     ]
                 },
                 {
                     "type": "CheckBox",
                     "name": "MonitorSabotage",
-                    "caption": "Sabotage überwachen (scharf: Alarm, unscharf: Meldung)"
+                    "caption": "Sabotage überwachen"
                 },
                 {
                     "type": "CheckBox",
                     "name": "MonitorBattery",
                     "caption": "Batterie überwachen (Störungsmeldung)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "SabotageAlwaysAlarm",
+                    "caption": "Sabotage löst immer Alarm aus, auch unscharf (aus: unscharf nur Meldung)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "MonitorUnreach",
+                    "caption": "Funkverbindung überwachen (Melder nicht erreichbar: Störungsmeldung)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "WarnOnArm",
+                    "caption": "Beim Scharfschalten warnen, wenn eine Störung besteht (scharf wird trotzdem)"
                 }
             ]
         },
@@ -217,28 +248,32 @@
                     "name": "ExitDelay",
                     "caption": "Ausgangsverzögerung",
                     "suffix": "Sekunden",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 600
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "EntryDelay",
                     "caption": "Eingangsverzögerung",
                     "suffix": "Sekunden",
-                    "minimum": 5
+                    "minimum": 5,
+                    "maximum": 600
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "ArrivalWindow",
                     "caption": "Ankunftsfenster WLAN (Handy kam so lange vor dem Türöffnen)",
                     "suffix": "Minuten",
-                    "minimum": 1
+                    "minimum": 1,
+                    "maximum": 60
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "AlarmDuration",
                     "caption": "Alarmdauer (danach wieder scharf)",
                     "suffix": "Sekunden",
-                    "minimum": 10
+                    "minimum": 10,
+                    "maximum": 1800
                 },
                 {
                     "type": "NumberSpinner",
@@ -252,7 +287,8 @@
                     "type": "NumberSpinner",
                     "name": "MaxFalseTriggers",
                     "caption": "Melder sperren nach Auslösungen in Folge (0 = nie)",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 10
                 }
             ]
         },
@@ -260,6 +296,11 @@
             "type": "ExpansionPanel",
             "caption": "Automatik",
             "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "AlarmCall",
+                    "caption": "Alarmanruf aktiv (setzt \"Ausgang Alarmanruf\" bei Alarm; auch als Schalter in der Visualisierung)"
+                },
                 {
                     "type": "CheckBox",
                     "name": "AutoArmAway",
@@ -275,7 +316,8 @@
                     "name": "OpenWindowWait",
                     "caption": "Fenster offen: scharf ohne diese Fenster nach",
                     "suffix": "Minuten",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 60
                 },
                 {
                     "type": "CheckBox",
@@ -418,6 +460,24 @@
         },
         {
             "type": "ExpansionPanel",
+            "caption": "Protokoll",
+            "items": [
+                {
+                    "type": "NumberSpinner",
+                    "name": "LogSize",
+                    "caption": "Einträge anzeigen",
+                    "minimum": 10,
+                    "maximum": 200
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogDetails",
+                    "caption": "Mit Details (Einstellungen, Automatik-Hinweise). Aus: nur Alarm, scharf/unscharf, Störungen, Kamera"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "caption": "Alexa-Ansagen (Echo Remote 2)",
             "items": [
                 {
@@ -498,7 +558,8 @@
                     "name": "AnnounceRestore",
                     "caption": "Lautstärke zurückstellen nach (0 = nie)",
                     "suffix": "Sekunden",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 300
                 },
                 {
                     "type": "CheckBox",

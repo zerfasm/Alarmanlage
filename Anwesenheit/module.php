@@ -372,8 +372,8 @@ class Anwesenheit extends IPSModule
     protected function SettingDefinitions(): array
     {
         return [
-            'AwayDelay'  => ['int', 'Einstellung: Karenzzeit (abwesend nach)', 'APRES.Minuten'],
-            'MaxDataAge' => ['int', 'Einstellung: Störung, wenn FRITZ!Box-Daten älter als', 'APRES.Minuten']
+            'AwayDelay'  => ['int', 'Einstellung: Karenzzeit (abwesend nach)', $this->SettingSlider(1, 120, 1, ' min', 'clock')],
+            'MaxDataAge' => ['int', 'Einstellung: Störung, wenn FRITZ!Box-Daten älter als', $this->SettingSlider(0, 120, 1, ' min', 'clock')]
         ];
     }
 

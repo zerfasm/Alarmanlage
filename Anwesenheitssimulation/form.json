@@ -61,7 +61,8 @@
             "type": "NumberSpinner",
             "name": "SunsetOffset",
             "caption": "Versatz zum Sonnenuntergang (minus = früher)",
-            "suffix": "Minuten"
+            "suffix": "Minuten",
+            "minimum": -180, "maximum": 180
         },
         {
             "type": "SelectVariable",
@@ -78,7 +79,7 @@
             "name": "RandomMinutes",
             "caption": "Zufall für Beginn und Ende (±)",
             "suffix": "Minuten",
-            "minimum": 0
+            "minimum": 0, "maximum": 120
         },
         {
             "type": "ExpansionPanel",
@@ -89,28 +90,28 @@
                     "name": "MinOn",
                     "caption": "Licht an mindestens",
                     "suffix": "Minuten",
-                    "minimum": 1
+                    "minimum": 1, "maximum": 240
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "MaxOn",
                     "caption": "Licht an höchstens",
                     "suffix": "Minuten",
-                    "minimum": 1
+                    "minimum": 1, "maximum": 240
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "MinOff",
                     "caption": "Pause mindestens",
                     "suffix": "Minuten",
-                    "minimum": 1
+                    "minimum": 1, "maximum": 240
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "MaxOff",
                     "caption": "Pause höchstens",
                     "suffix": "Minuten",
-                    "minimum": 1
+                    "minimum": 1, "maximum": 240
                 }
             ]
         },
@@ -127,21 +128,21 @@
                     "name": "VacationBefore",
                     "caption": "Früher beginnen um",
                     "suffix": "Minuten",
-                    "minimum": 0
+                    "minimum": 0, "maximum": 240
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "VacationAfter",
                     "caption": "Später enden um",
                     "suffix": "Minuten",
-                    "minimum": 0
+                    "minimum": 0, "maximum": 240
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "VacationRandom",
                     "caption": "Zufall für Beginn und Ende (±)",
                     "suffix": "Minuten",
-                    "minimum": 0
+                    "minimum": 0, "maximum": 120
                 }
             ]
         },
@@ -255,36 +256,35 @@
                     "name": "MusicVolume",
                     "caption": "Lautstärke (0 = nicht ändern)",
                     "suffix": "%",
-                    "minimum": 0,
-                    "maximum": 100
+                    "minimum": 0, "maximum": 100
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "MusicMinOn",
                     "caption": "Musik an mindestens",
                     "suffix": "Minuten",
-                    "minimum": 1
+                    "minimum": 1, "maximum": 240
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "MusicMaxOn",
                     "caption": "Musik an höchstens",
                     "suffix": "Minuten",
-                    "minimum": 1
+                    "minimum": 1, "maximum": 240
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "MusicMinOff",
                     "caption": "Pause mindestens",
                     "suffix": "Minuten",
-                    "minimum": 1
+                    "minimum": 1, "maximum": 240
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "MusicMaxOff",
                     "caption": "Pause höchstens",
                     "suffix": "Minuten",
-                    "minimum": 1
+                    "minimum": 1, "maximum": 240
                 },
                 {
                     "type": "Label",
@@ -325,22 +325,21 @@
                     "name": "BarkVolume",
                     "caption": "Lautstärke (0 = nicht ändern)",
                     "suffix": "%",
-                    "minimum": 0,
-                    "maximum": 100
+                    "minimum": 0, "maximum": 100
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "BarkMinGap",
                     "caption": "Abstand mindestens",
                     "suffix": "Minuten",
-                    "minimum": 1
+                    "minimum": 1, "maximum": 240
                 },
                 {
                     "type": "NumberSpinner",
                     "name": "BarkMaxGap",
                     "caption": "Abstand höchstens",
                     "suffix": "Minuten",
-                    "minimum": 1
+                    "minimum": 1, "maximum": 240
                 },
                 {
                     "type": "Label",
