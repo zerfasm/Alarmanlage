@@ -1,0 +1,90 @@
+{
+    "elements": [
+        {
+            "type": "Label",
+            "caption": "Erkennt das Klingeln über den Anrufmonitor der FRITZ!Box, an der die Türsprechanlage eingerichtet ist (auch eine zweite FRITZ!Box als IP-Client). Den Anrufmonitor schaltest du an einem Telefon dieser Box mit #96*5* ein."
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "Host",
+            "caption": "IP-Adresse der FRITZ!Box mit der Türsprechanlage, z. B. 192.168.2.99 (stellt den eigenen Client Socket auf Port 1012 ein)"
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "Number",
+            "caption": "Rufnummer(n) der Türsprechanlage, mehrere mit Komma, z. B. 026029924991, 11, 12"
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "Extension",
+            "caption": "Nebenstelle der Türsprechanlage (optional, leer = egal)"
+        },
+        {
+            "type": "CheckBox",
+            "name": "MatchCall",
+            "caption": "Erkennen, wenn die Türsprechanlage über diese Rufnummer anruft (CALL)"
+        },
+        {
+            "type": "CheckBox",
+            "name": "MatchRing",
+            "caption": "Erkennen, wenn diese Rufnummer hier anruft (RING)"
+        },
+        {
+            "type": "NumberSpinner",
+            "name": "Lockout",
+            "caption": "Sperrzeit nach dem Klingeln",
+            "suffix": "Sekunden",
+            "minimum": 0,
+            "maximum": 300
+        },
+        {
+            "type": "SelectInstance",
+            "name": "CameraInstance",
+            "caption": "Kamera-Instanz (schickt das Bild)"
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "TextMonitor",
+            "caption": "Telegram-Text, wenn über den Anrufmonitor erkannt (z. B. \"Klingel Eltern, {zeit}\")",
+            "width": "600px"
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "TextScript",
+            "caption": "Telegram-Text bei AKLG_Ring aus deinem Skript, z. B. VoIP (z. B. \"Klingel Mike, {zeit}\")",
+            "width": "600px"
+        },
+        {
+            "type": "Label",
+            "caption": "{zeit} wird durch die Uhrzeit ersetzt. Für weitere Tasten im Skript: AKLG_RingText($id, 'eigener Text')."
+        },
+        {
+            "type": "Label",
+            "caption": "Tipp: Unter \"Letzter Eintrag Anrufmonitor\" siehst du nach dem Klingeln, welche Rufnummer die Box gemeldet hat."
+        }
+    ],
+    "actions": [
+        {
+            "type": "Button",
+            "caption": "Klingeln testen",
+            "onClick": "AKLG_Ring($id);"
+        }
+    ],
+    "status": [
+        {
+            "code": 102,
+            "icon": "active",
+            "caption": "Klingel eingerichtet"
+        },
+        {
+            "code": 104,
+            "icon": "inactive",
+            "caption": "Bitte die ausgehende Rufnummer der Türsprechanlage eintragen"
+        },
+        {
+            "code": 201,
+            "icon": "error",
+            "caption": "Der verbundene Client Socket gehört auch zu einer anderen Instanz (z. B. FRITZ!Box-Modul). Bitte unter \"Gateway ändern\" einen eigenen Client Socket für diese FRITZ!Box wählen."
+        }
+    ]
+}

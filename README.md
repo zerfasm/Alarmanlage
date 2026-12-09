@@ -198,7 +198,25 @@ Bot-Token und Chat-IDs nimmt die Kamera von der Alarmzentrale, außer du trägst
 
 ### Ereignisprotokoll (ab v1.4)
 
-Die Variable **Protokoll** zeigt die letzten Ereignisse mit Datum, Uhrzeit und farbiger Art: Alarm (rot), Scharf (blau), Unscharf (grün), Störung (orange), Kamera (lila) und Info (grau). Bei scharf und unscharf steht dabei, wer oder was es war: „App“, „Taster Diele“, „Mike (WLAN)“, „Zeitplan“ oder „Automatik“. Welche Person die App bedient hat, verrät Symcon dem Modul leider nicht. Der Schalter „Protokoll mit Details“ blendet Info-Einträge wie Einstellungsänderungen aus. **Letztes Ereignis** zeigt den neuesten wichtigen Eintrag in einer Zeile, **Protokoll leeren** löscht die Liste.
+Die Variable **Protokoll** zeigt die letzten Ereignisse mit Datum, Uhrzeit und farbiger Art: Alarm (rot), Scharf (blau), Unscharf (grün), Störung (orange), Kamera (lila), Anwesenheit (türkis, ab v1.8.7) und Info (grau). Bei scharf und unscharf steht dabei, wer oder was es war: „App“, „Taster Diele“, „Mike (WLAN)“, „Zeitplan“ oder „Automatik“. Welche Person die App bedient hat, verrät Symcon dem Modul leider nicht. Der Schalter „Protokoll mit Details“ blendet Info-Einträge wie Einstellungsänderungen aus. **Letztes Ereignis** zeigt den neuesten wichtigen Eintrag in einer Zeile, **Protokoll leeren** löscht die Liste.
+
+### Was zusätzlich im Protokoll steht (ab v1.8.8)
+
+Jede Gruppe hat einen eigenen Schalter (Einstellungen › Protokoll bzw. Formular › Protokoll), Standard an:
+
+- **Melder** (braun): Fenster und Türen auf/zu, nur solange die Anlage scharf ist (auch Ausgangs-/Eingangsverzögerung und Alarm), z. B. „Schlafzimmer 1 geöffnet (Nacht scharf)“. Dazu ein Vermerk, wenn ein Öffnen bewusst keinen Alarm auslöst (Rollladen unten/Schlitz, Melder gesperrt).
+- **Mitteilung** (graublau): was an App, Telegram oder Pushover ging („„ALARM“ an App, Telegram: …“) und jede Alexa-Ansage mit Gerät.
+- **Kamera** (lila): Bilder per Telegram (auch Klingelbilder), Schwenk auf Preset mit Grund, Rückfahrt in die Grundstellung (Info), Haustür-/Klingelbilder im Ordner mit Anzahl und Ort.
+- **Klingel** (pink): „Klingel Mike, 07:20 (VoIP)“ bzw. Anrufmonitor.
+- **Simulation** (oliv): Anwesenheitssimulation an/aus.
+
+Immer drin, ohne Schalter: Störungen, **Behoben** (grün, „Störung behoben: …“) und alles, was fehlgeschlagen ist: Push, Telegram (mit Hinweis „Token prüfen“ bzw. „Chat-ID prüfen“), Pushover, Ansage, Kameraschwenk, Telegram-Bild (einmal je Serie), Ablage im Ordner.
+
+### Anwesenheitsprotokoll (ab v1.8.7)
+
+Die Anwesenheit-Instanz hat eine eigene Variable **Protokoll**, sekundengenau und mit allen Einzelheiten: **Kommt** (grün, Handy nach echter Abwesenheit im WLAN, mit Dauer der Abwesenheit), **Geht** (blau, Karenzzeit abgelaufen, mit Uhrzeit, seit wann das Handy weg ist, und „Niemand mehr zuhause“), **WLAN weg** (grau, Handy hat das WLAN verlassen, Karenzzeit läuft), **Aussetzer** (orange, Handy kam vor Ablauf der Karenzzeit zurück, mit Dauer) und **Störung** (rot, FRITZ!Box nicht erreichbar oder Daten zu alt). Viele Aussetzer bei einer Person deuten auf ein WLAN-Problem oder Energiesparen am Handy hin; Aussetzer knapp unter der Karenzzeit zeigen, dass die Karenzzeit zu knapp ist. Einstellungen: Anzahl Einträge (bis 500), „mit WLAN-Aussetzern“, Protokoll leeren.
+
+Ins Protokoll der Alarmzentrale kommt nur das Wichtige, in Türkis als **Anwesenheit**: „Mike gegangen (seit 10:03 nicht im WLAN)“, „Niemand mehr zuhause“, „Frau angekommen (erste Person zurück)“. So steht es direkt neben „Abwesend wird scharf“ oder „Unscharf (Mike (WLAN))“. Abschaltbar in der Alarmzentrale (Protokoll › „Anwesenheit (kommt/geht)“) oder in der Anwesenheit („Kommen/Gehen ins Protokoll der Alarmzentrale“). „Letztes Ereignis“ bleibt bei Alarm, scharf/unscharf und Störungen.
 
 Mit dem Haken „Auch Hinweise senden“ legst du fest, ob auch Hinweise wie „Frau ist zuhause“ oder „Fenster offen“ verschickt werden. Alarme gehen immer raus.
 
@@ -246,6 +264,7 @@ ALARM_GetVariableID(int $InstanzID, string $Ident); // ID einer Variable, auch i
 APRES_GetPersons(int $InstanzID);             // JSON aller Personen mit Zustand
 APRES_Refresh(int $InstanzID);                // FRITZ!Box aktiv abfragen
 APRES_MarkForgotten(int $InstanzID);          // Handys im WLAN als vergessen markieren
+APRES_ClearLog(int $InstanzID);               // Anwesenheitsprotokoll leeren (ab v1.8.7)
 
 ASIM_Start(int $InstanzID, bool $Urlaub);
 ASIM_Stop(int $InstanzID);
@@ -270,7 +289,7 @@ ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 54 Szenarien, darunter Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 60 Szenarien, darunter Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php

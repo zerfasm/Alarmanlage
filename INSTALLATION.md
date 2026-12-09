@@ -123,6 +123,7 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
 | Vater | nein | ja |
 
 - **Karenzzeit:** 10 Minuten.
+- **Protokoll** (ab v1.8.7): Standard passt. Die Variable „Protokoll“ der Anwesenheit am besten in die App holen (oder im Browser-WebFront ansehen), dort siehst du jedes Kommen, Gehen und jeden WLAN-Aussetzer mit Sekunden.
 
 ### Alarmzentrale
 - **Verknüpfungen:** die Anwesenheit, die Simulation und den **HomeMatic Socket** der RaspberryMatic auswählen.
@@ -250,6 +251,10 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
 
 **Update auf Version 1.8.1:** Der Ordner „Einstellungen“ war eine Kategorie, und die zeigt die Kachel-Visualisierung unter einer Instanz nicht an. Er wird beim Update automatisch zu einem Dummy-Ordner wie Status und Protokoll. Unterordner, Variablen, IDs, Werte und ein eigener Name bleiben. Falls er danach noch fehlt: Instanz öffnen und „Änderungen übernehmen“.
+
+**Version 1.8.8: Protokoll vollständig.** Neu im Protokoll der Alarmzentrale: Fenster/Türen auf und zu (nur solange scharf), verschickte Mitteilungen und Alexa-Ansagen, Kameraschwenk und Ordner-Ablage, Klingeln, Simulation an/aus und „Störung behoben“. Fehler (Telegram, Push, Ansage, Kamera) stehen immer drin. Jede Gruppe lässt sich unter Einstellungen › Protokoll einzeln abschalten. Nichts weiter einzustellen.
+
+**Version 1.8.7: Anwesenheit im Protokoll.** Die Anwesenheit-Instanz schreibt ein eigenes Protokoll (neue Variable „Protokoll“ und „Protokoll leeren“): Handy kommt ins WLAN, verlässt es, kurze Aussetzer mit Dauer, gegangen nach Karenzzeit, FRITZ!Box-Störungen. Ins Protokoll der Alarmzentrale kommen nur Kommen/Gehen, „Niemand mehr zuhause“ und „erste Person zurück“. Nach dem Update steht bei jeder Person einmal eine Zeile „Start“. Nichts weiter einzustellen.
 
 **Version 1.8.6: Nur EINE Alarmzentrale.** Die Alarmzentrale in einer Visualisierung immer als **Link** einhängen (Objekt hinzufügen › Link), nie eine zweite Instanz anlegen. Zwei Instanzen reagieren beide auf die Haustür und schalten dasselbe Hinweislicht; Quittieren an der einen lässt die andere weiterblinken und Alarm auslösen. Ab 1.8.6 meldet die Alarmzentrale das als Störung („Mehrere Alarmzentralen …“) im Protokoll und beim Scharfschalten.
 
