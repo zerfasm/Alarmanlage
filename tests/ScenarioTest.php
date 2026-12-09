@@ -1,0 +1,1720 @@
+<?php
+
+/**
+ * Szenario-Tests der Alarmanlage gegen eine Symcon-Nachbildung.
+ * Aufruf:  php tests/ScenarioTest.php
+ */
+
+namespace Sim;
+
+date_default_timezone_set('Europe/Berlin');
+error_reporting(E_ALL & ~E_USER_WARNING);
+
+require __DIR__ . '/SymconStub.php';
+loadModule(__DIR__ . '/../Anwesenheit/module.php');
+loadModule(__DIR__ . '/../Anwesenheitssimulation/module.php');
+loadModule(__DIR__ . '/../Alarmzentrale/module.php');
+loadModule(__DIR__ . '/../Kamera/module.php');
+loadModule(__DIR__ . '/../Klingel/module.php');
+
+const S = ['Unscharf', 'Ausgangsverzögerung', 'Abwesend scharf', 'Nacht scharf', 'Urlaub scharf', 'Eingangsverzögerung', 'Alarm'];
+const MAC = ['Mike' => 'A483E7129C01', 'Frau' => 'F099B6442A7D', 'Sohn' => '5CE91E7A30B2', 'Mutter' => '8A4FC219D605', 'Vater' => 'D2610B9E47A8'];
+
+$failures = 0;
+$passed = 0;
+
+function check(bool $cond, string $what): void
+{
+    global $failures, $passed;
+    if ($cond) {
+        $passed++;
+        echo "  ok    $what\n";
+    } else {
+        $failures++;
+        echo "  FEHLER $what\n";
+    }
+}
+
+final class World
+{
+    public int $fritz;
+    public array $phone = [];
+    public array $sensor = [];
+    public array $maint = [];
+    public array $shutter = [];
+    public int $button;
+    public array $lights = [];
+    public int $hint;
+    public Anwesenheit $pres;
+    public Anwesenheitssimulation $sim;
+    public Alarmzentrale $alarm;
+    public ?Kamera $cam = null;
+    public int $presId;
+    public int $simId;
+    public int $alarmId;
+    public int $ccu;
+
+    public function __construct(string $start, array $alarmProps = [], array $home = ['Mike', 'Frau', 'Sohn'])
+    {
+        Kernel::reset(\strtotime($start));
+        $this->fritz = Kernel::createInstance(0, 'FritzBox Hosts', '{FB-HOSTS}');
+        foreach (MAC as $name => $mac) {
+            $this->phone[$name] = Kernel::createVariable($this->fritz, 'MAC' . $mac, $name, VARIABLETYPE_BOOLEAN, in_array($name, $home, true));
+            Kernel::$fritzActive[$mac] = in_array($name, $home, true);
+        }
+        $this->ccu = Kernel::createInstance(0, 'HomeMatic Socket', '{HM-SOCKET}');
+
+        $devices = [
+            'Haustür'        => ['type' => 1, 'night' => true, 'delayed' => true, 'shutter' => false],
+            'Wohnzimmer'     => ['type' => 0, 'night' => true, 'delayed' => false, 'shutter' => false],
+            'Küche'          => ['type' => 0, 'night' => true, 'delayed' => false, 'shutter' => false],
+            'Schlafzimmer 1' => ['type' => 0, 'night' => true, 'delayed' => false, 'shutter' => true],
+            'Schlafzimmer 2' => ['type' => 0, 'night' => true, 'delayed' => false, 'shutter' => true]
+        ];
+        $rows = [];
+        $n = 0;
+        foreach ($devices as $name => $d) {
+            $address = sprintf('000A1B2C3D4E%02d', $n++);
+            $ch1 = Kernel::createInstance(0, $name . ' Kontakt', '{HM-DEVICE}', ['Address' => $address . ':1']);
+            $ch0 = Kernel::createInstance(0, $name . ' Wartung', '{HM-DEVICE}', ['Address' => $address . ':0']);
+            $this->sensor[$name] = Kernel::createVariable($ch1, 'STATE', 'Status', VARIABLETYPE_INTEGER, 0);
+            $this->maint[$name] = [
+                'LOW_BAT'  => Kernel::createVariable($ch0, 'LOW_BAT', 'Batterie', VARIABLETYPE_BOOLEAN, false),
+                'UNREACH'  => Kernel::createVariable($ch0, 'UNREACH', 'Erreichbar', VARIABLETYPE_BOOLEAN, false),
+                'SABOTAGE' => Kernel::createVariable($ch0, 'SABOTAGE', 'Sabotage', VARIABLETYPE_BOOLEAN, false)
+            ];
+            $shutterId = 0;
+            if ($d['shutter']) {
+                $blind = Kernel::createInstance(0, $name . ' Rollladen', '{HM-DEVICE}', ['Address' => 'BROLL' . $n . ':4']);
+                $shutterId = $this->shutter[$name] = Kernel::createVariable($blind, 'LEVEL', 'Level', VARIABLETYPE_FLOAT, 1.0);
+            }
+            $rows[] = ['Name' => $name, 'VariableID' => $this->sensor[$name], 'Type' => $d['type'], 'Away' => true, 'Night' => $d['night'], 'Delayed' => $d['delayed'], 'ShutterID' => $shutterId];
+        }
+        $btn = Kernel::createInstance(0, 'Taster Diele', '{HM-DEVICE}', ['Address' => 'WRC2:1']);
+        $this->button = Kernel::createVariable($btn, 'PRESS_LONG', 'Lang', VARIABLETYPE_BOOLEAN, false);
+        foreach (['Wohnzimmer', 'Küche', 'Flur OG'] as $l) {
+            $this->lights[$l] = Kernel::createVariable(0, '', 'Licht ' . $l, VARIABLETYPE_BOOLEAN, false, '', true);
+        }
+        $this->hint = Kernel::createVariable(0, '', 'Licht Flur EG', VARIABLETYPE_BOOLEAN, false, '', true);
+
+        // Anwesenheit
+        $this->presId = Kernel::createInstance(0, 'Anwesenheit', '{688A72E7-3376-4949-9015-9C6B933466FC}');
+        $this->pres = new Anwesenheit($this->presId);
+        $this->pres->Create();
+        $persons = [];
+        foreach (MAC as $name => $mac) {
+            $persons[] = ['Name' => $name, 'MAC' => implode(':', str_split($mac, 2)), 'CountsPresence' => in_array($name, ['Mike', 'Frau', 'Sohn'], true), 'MayOperate' => true];
+        }
+        $this->pres->_setProperty('HostInstance', $this->fritz);
+        $this->pres->_setProperty('Persons', json_encode($persons));
+        $this->pres->_setProperty('MaxDataAge', 0);
+        $this->pres->ApplyChanges();
+
+        // Simulation
+        $this->simId = Kernel::createInstance(0, 'Simulation', '{60E14EA3-04D7-4B5F-B54B-AC039885D98B}');
+        $this->sim = new Anwesenheitssimulation($this->simId);
+        $this->sim->Create();
+        $this->sim->_setProperty('Lights', json_encode(array_map(fn ($id) => ['Name' => '', 'VariableID' => $id], array_values($this->lights))));
+        $this->sim->_setProperty('StartMode', 0);
+        $this->sim->ApplyChanges();
+
+        // Alarmzentrale
+        $this->alarmId = Kernel::createInstance(0, 'Alarmzentrale', '{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
+        $this->alarm = new Alarmzentrale($this->alarmId);
+        $this->alarm->Create();
+        $props = array_merge([
+            'PresenceInstance'   => $this->presId,
+            'SimulationInstance' => $this->simId,
+            'CCUInstance'        => $this->ccu,
+            'Sensors'            => json_encode($rows),
+            'Buttons'            => json_encode([['Name' => 'Diele', 'VariableID' => $this->button, 'Action' => 0]]),
+            'HintLight'          => $this->hint,
+            'PushInstance'       => Kernel::createInstance(0, 'Kachel-Visualisierung', '{VISU}')
+        ], $alarmProps);
+        foreach ($props as $k => $v) {
+            $this->alarm->_setProperty($k, $v);
+        }
+        $this->alarm->ApplyChanges();
+        Kernel::flush();
+    }
+
+    public function v(int $id) { return Kernel::$objects[$id]['value']; }
+    public function a(string $ident) { return $this->alarm->_value($ident); }
+    public function p(string $ident) { return GetValue(IPS_GetObjectIDByIdent($ident, $this->presId)); }
+    public function state(): string { return S[$this->a('Zustand')]; }
+    public function set(int $id, $value): void { SetValue($id, $value); Kernel::flush(); }
+    public function phone(string $name, bool $online): void { Kernel::$fritzActive[MAC[$name]] = $online; $this->set($this->phone[$name], $online); }
+    public function open(string $sensor): void { $this->set($this->sensor[$sensor], 1); }
+    public function close(string $sensor): void { $this->set($this->sensor[$sensor], 0); }
+    public function press(): void { $this->set($this->button, true); }
+    public function notified(string $needle): bool
+    {
+        foreach (Kernel::$notifications as $n) {
+            if (mb_stripos($n, $needle) !== false) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+function scenario(string $title): void
+{
+    Kernel::$notifications = [];
+    echo "\n$title\n";
+}
+
+// ---------------------------------------------------------------- 1 Nacht per Uhrzeit, Schlafzimmer auf Schlitz
+scenario('1. Nachtmodus per Uhrzeit, Schlafzimmerfenster offen bei Rollladen auf Schlitz');
+$w = new World('2026-12-07 22:58:00');
+check($w->state() === 'Unscharf', 'vor 23:00 unscharf');
+$w->set($w->shutter['Schlafzimmer 1'], 0.12);
+$w->set($w->shutter['Schlafzimmer 2'], 0.12);
+$w->open('Schlafzimmer 1');
+Kernel::advance(180);
+check($w->state() === 'Nacht scharf', 'um 23:00 Nacht scharf (jemand zuhause)');
+check(!$w->notified('offen'), 'kein Hinweis für Schlafzimmer 1, Rollladen steht auf Schlitz');
+$w->open('Schlafzimmer 2');
+check($w->state() === 'Nacht scharf' && $w->a('Alarm') === false, 'Schlafzimmer 2 geöffnet bei Schlitz 12 %: kein Alarm');
+$w->set($w->shutter['Schlafzimmer 2'], 0.5);
+check($w->notified('Rollladen oben'), 'Rollladen fährt hoch bei offenem Fenster: Hinweis');
+check($w->a('Alarm') === false, 'kein Alarm beim Hochfahren');
+$w->close('Schlafzimmer 2');
+$w->open('Schlafzimmer 2');
+check($w->state() === 'Alarm' && $w->a('Alarm') === true, 'nach Schließen und erneutem Öffnen mit Rollladen oben: Alarm');
+check(str_starts_with($w->a('Ausloesegrund'), 'Schlafzimmer 2'), 'Auslösegrund nennt den Kontakt: ' . $w->a('Ausloesegrund'));
+Kernel::advance(181);
+check($w->state() === 'Nacht scharf' && $w->a('Alarm') === false, 'nach Alarmdauer wieder Nacht scharf, Ausgang Alarm false');
+Kernel::advance(7 * 3600);
+check($w->state() === 'Unscharf', 'um 06:00 automatisch unscharf');
+
+// ---------------------------------------------------------------- 2 Frau kommt heim, Handy schon in der Einfahrt
+scenario('2. Frau kommt nachts heim, Handy verbindet sich in der Einfahrt');
+$w = new World('2026-12-07 22:59:30', [], ['Mike', 'Sohn']);
+Kernel::advance(60);
+check($w->state() === 'Nacht scharf', 'Nacht scharf');
+Kernel::advance(3600);
+$w->phone('Frau', true);
+Kernel::advance(45);
+$w->open('Haustür');
+check($w->state() === 'Nacht scharf', 'Haustür auf: kein Countdown, bleibt Nacht scharf');
+check($w->notified('Frau ist zuhause'), 'Push: Frau ist zuhause, Haustür freigegeben');
+$w->close('Haustür');
+$w->open('Küche');
+check($w->state() === 'Alarm', 'Fenster bleiben scharf: Küche löst Alarm aus');
+
+// ---------------------------------------------------------------- 3 Handy kommt erst an der Tür
+scenario('3. Handy verbindet sich erst während der Eingangsverzögerung');
+$w = new World('2026-12-07 22:59:30', [], ['Mike', 'Sohn']);
+Kernel::advance(3600);
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung', 'Haustür auf: Eingangsverzögerung');
+Kernel::advance(2);
+check(in_array($w->hint, array_column(Kernel::$actions, 0), true), 'Hinweislicht wird geschaltet');
+Kernel::$fritzActive[MAC['Frau']] = true;
+Kernel::advance(9);
+check($w->state() === 'Nacht scharf', 'aktive FRITZ!Box-Abfrage erkennt Handy: zurück auf Nacht scharf');
+check($w->v($w->hint) === false, 'Hinweislicht wieder aus');
+check($w->a('Alarm') === false, 'kein Alarm');
+
+// ---------------------------------------------------------------- 4 Akku leer, Taster
+scenario('4. Akku leer: Eingang per Taster quittiert');
+$w = new World('2026-12-07 22:59:30', [], ['Mike', 'Sohn']);
+Kernel::advance(3600);
+$w->open('Haustür');
+Kernel::advance(15);
+$w->press();
+check($w->state() === 'Nacht scharf', 'Taster in der Eingangsverzögerung: Nacht bleibt scharf');
+Kernel::advance(60);
+check($w->a('Alarm') === false, 'kein Alarm nach Ablauf der Zeit');
+
+// ---------------------------------------------------------------- 5 Fremder
+scenario('5. Fremder ohne Handy');
+$w = new World('2026-12-07 22:59:30');
+Kernel::advance(3 * 3600);
+$w->open('Haustür');
+Kernel::advance(31);
+check($w->state() === 'Alarm' && $w->a('Alarm') === true, 'nach 30 s Alarm, Ausgang Alarm true');
+check(str_starts_with($w->a('Ausloesegrund'), 'Haustür'), 'Auslösegrund: ' . $w->a('Ausloesegrund'));
+check($w->notified('ALARM'), 'Alarm-Push gesendet');
+check(count(array_filter($w->lights, fn ($id) => $w->v($id) === true)) === 3, 'alle Lichter an');
+$w->press();
+check($w->state() === 'Unscharf' && $w->a('Alarm') === false, 'Taster quittiert: unscharf');
+
+// ---------------------------------------------------------------- 6 Sperre nach Fehlauslösungen
+scenario('6. Sperre nach 3 Auslösungen in Folge');
+$w = new World('2026-12-07 22:59:30', ['AlarmDuration' => 10]);
+Kernel::advance(60);
+for ($i = 1; $i <= 3; $i++) {
+    $w->open('Wohnzimmer');
+    check($w->state() === 'Alarm', "Auslösung $i: Alarm");
+    Kernel::advance(11);
+    $w->close('Wohnzimmer');
+}
+$w->open('Wohnzimmer');
+check($w->state() === 'Nacht scharf', '4. Auslösung: Melder gesperrt, kein Alarm');
+check($w->a('GesperrteMelder') === 'Wohnzimmer', 'Gesperrte Melder: Wohnzimmer');
+check($w->notified('gesperrt') || $w->notified('ignoriert'), 'Push über Sperre');
+$w->open('Küche');
+check($w->state() === 'Alarm', 'anderer Melder löst weiter aus');
+$w->press();
+check($w->a('GesperrteMelder') === '', 'nach Entschärfen Sperre aufgehoben');
+
+// ---------------------------------------------------------------- 7 Alle weg: automatisch scharf
+scenario('7. Alle Handys weg: automatisch Abwesend scharf');
+$w = new World('2026-12-07 08:00:00', [], ['Mike', 'Frau']);
+$w->phone('Mike', false);
+$w->phone('Frau', false);
+Kernel::advance(9 * 60);
+check($w->state() === 'Unscharf', 'vor Ablauf der Karenzzeit noch unscharf');
+Kernel::advance(70);
+check($w->state() === 'Ausgangsverzögerung', 'nach 10 min Ausgangsverzögerung');
+Kernel::advance(61);
+check($w->state() === 'Abwesend scharf', 'Abwesend scharf');
+check($w->a('Abwesend') === true, 'Ausgang Abwesend true (Rollläden)');
+check(GetValue(IPS_GetObjectIDByIdent('Aktiv', $w->simId)) === true, 'Lichtsimulation läuft');
+Kernel::advance(3600);
+$w->phone('Mike', true);
+Kernel::advance(20);
+$w->open('Haustür');
+check($w->state() === 'Unscharf' && $w->a('Abwesend') === false, 'Mike kommt heim, Tür auf: unscharf, Ausgang Abwesend false');
+
+// ---------------------------------------------------------------- 8 Schlafendes Handy
+scenario('8. Handy schläft kurz: keine Scharfschaltung, keine falsche Ankunft');
+$w = new World('2026-12-07 22:59:30', [], ['Mike']);
+Kernel::advance(60);
+$w->phone('Mike', false);
+Kernel::advance(4 * 60);
+$w->phone('Mike', true);
+check($w->state() === 'Nacht scharf', 'kurzes Wegfallen ändert nichts');
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung', 'Wiederverbinden zählt nicht als Ankunft: Tür startet Countdown');
+
+// ---------------------------------------------------------------- 9 Eltern im Haus blockieren Automatik
+scenario('9. Nur die Eltern zuhause: kein automatisches Scharfschalten');
+$w = new World('2026-12-07 10:00:00', [], ['Mike', 'Mutter']);
+$w->phone('Mike', false);
+Kernel::advance(11 * 60);
+check($w->state() === 'Unscharf', 'bleibt unscharf, Handy der Mutter im WLAN');
+check($w->notified('Mutter'), 'Push nennt das Handy der Mutter');
+
+// ---------------------------------------------------------------- 10 Handy vergessen: trotzdem scharf
+scenario('10. Sohn hat Handy vergessen: trotzdem scharf schalten');
+$w = new World('2026-12-07 10:00:00', [], ['Mike', 'Sohn']);
+$w->phone('Mike', false);
+Kernel::advance(11 * 60);
+check($w->state() === 'Unscharf' && $w->notified('Sohn'), 'Automatik wartet, Push nennt Sohn');
+$w->alarm->RequestAction('TrotzdemScharf', 1);
+Kernel::flush();
+Kernel::advance(61);
+check($w->state() === 'Abwesend scharf', 'trotzdem scharf: Abwesend scharf');
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung', 'vergessenes Handy gibt die Tür nicht frei');
+Kernel::advance(31);
+check($w->state() === 'Alarm', 'ohne Freigabe Alarm (kein "jemand ist zuhause")');
+
+// ---------------------------------------------------------------- 11 Fenster offen beim Abwesend-Scharfschalten
+scenario('11. Niemand zuhause, Küche offen: scharf ohne Küche nach 5 min');
+$w = new World('2026-12-07 08:00:00', [], ['Mike']);
+$w->open('Küche');
+$w->phone('Mike', false);
+Kernel::advance(10 * 60 + 5);
+check($w->state() === 'Unscharf' && $w->notified('Küche offen'), 'Push: Küche offen, scharf in 5 min');
+Kernel::advance(5 * 60 + 62);
+check($w->state() === 'Abwesend scharf', 'nach 5 min scharf ohne Küche');
+$w->close('Küche');
+$w->open('Küche');
+check($w->state() === 'Alarm', 'Küche geschlossen und wieder geöffnet: Alarm');
+
+// ---------------------------------------------------------------- 12 Urlaub
+scenario('12. Urlaub mit offenem Fenster abgelehnt, sonst scharf ohne WLAN-Freigabe');
+$w = new World('2026-12-07 08:00:00');
+$w->open('Wohnzimmer');
+$w->alarm->RequestAction('Modus', 3);
+Kernel::flush();
+check($w->state() === 'Unscharf' && $w->notified('erst schließen'), 'Urlaub abgelehnt, Push');
+$w->close('Wohnzimmer');
+$w->alarm->RequestAction('Modus', 3);
+Kernel::advance(61);
+check($w->state() === 'Urlaub scharf' && $w->a('Abwesend') === true, 'Urlaub scharf, Ausgang Abwesend true');
+check(GetValue(IPS_GetObjectIDByIdent('Urlaub', $w->simId)) === true, 'Simulation im Urlaubsmodus');
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung', 'Urlaub: Haustür immer mit Countdown');
+
+// ---------------------------------------------------------------- 13 FRITZ!Box weg
+scenario('13. FRITZ!Box nicht erreichbar: Störung, keine Automatik');
+$w = new World('2026-12-07 08:00:00', [], ['Mike']);
+Kernel::$objects[$w->fritz]['status'] = 104;
+$w->phone('Mike', false);
+Kernel::advance(15 * 60);
+check($w->state() === 'Unscharf', 'keine automatische Scharfschaltung');
+check($w->a('Stoerung') === true && str_contains($w->a('StoerungText'), 'FRITZ!Box'), 'Störung FRITZ!Box gemeldet');
+Kernel::$objects[$w->ccu]['status'] = 200;
+Kernel::advance(61);
+check(str_contains($w->a('StoerungText'), 'RaspberryMatic'), 'Störung RaspberryMatic gemeldet');
+
+// ---------------------------------------------------------------- 14 Sabotage und Batterie
+scenario('14. Sabotage scharf = Alarm, Batterie = Störung');
+$w = new World('2026-12-07 22:59:30');
+Kernel::advance(60);
+$w->set($w->maint['Küche']['LOW_BAT'], true);
+check($w->a('Stoerung') === true && str_contains($w->a('StoerungText'), 'Batterie leer: Küche'), 'Batterie leer: Störung');
+check($w->state() === 'Nacht scharf', 'Batterie löst keinen Alarm aus');
+$w->set($w->maint['Wohnzimmer']['SABOTAGE'], true);
+check($w->state() === 'Alarm' && str_starts_with($w->a('Ausloesegrund'), 'Sabotage Wohnzimmer'), 'Sabotage scharf: Alarm');
+
+// ---------------------------------------------------------------- 15 Wochenendzeiten
+scenario('15. Eigene Zeiten am Wochenende');
+$props = ['WeekendSeparate' => true, 'WeekendStart' => '{"hour":0,"minute":30,"second":0}', 'WeekendEnd' => '{"hour":8,"minute":0,"second":0}'];
+$w = new World('2026-12-11 22:59:00', $props);
+Kernel::advance(120);
+check($w->state() === 'Unscharf', 'Freitag 23:00: noch unscharf (Wochenende ab 00:30)');
+Kernel::advance(90 * 60);
+check($w->state() === 'Nacht scharf', 'Samstag 00:31: Nacht scharf');
+Kernel::advance((int) (6.5 * 3600));
+check($w->state() === 'Nacht scharf', 'Samstag 07:01: noch Nacht scharf');
+Kernel::advance(3600);
+check($w->state() === 'Unscharf', 'Samstag 08:01: unscharf');
+
+// ---------------------------------------------------------------- 16 Niemand zuhause zur Nachtzeit
+scenario('16. Nachtzeit, aber niemand zuhause: bleibt Abwesend');
+$w = new World('2026-12-07 20:00:00', [], ['Mike']);
+$w->phone('Mike', false);
+Kernel::advance(15 * 60);
+check($w->state() === 'Abwesend scharf', 'abends weg: Abwesend scharf');
+Kernel::advance(3 * 3600);
+check($w->state() === 'Abwesend scharf', '23:00 ohne Anwesenheit: bleibt Abwesend scharf');
+
+// ---------------------------------------------------------------- 17 Nacht, letzter geht
+scenario('17. Nacht scharf, letzte Person verlässt das Haus: Abwesend');
+$w = new World('2026-12-07 22:59:30', [], ['Mike']);
+Kernel::advance(60);
+$w->phone('Mike', false);
+Kernel::advance(11 * 60 + 61);
+check($w->state() === 'Abwesend scharf', 'von Nacht auf Abwesend gewechselt');
+
+// ---------------------------------------------------------------- 18 Lichtsimulation
+scenario('18. Lichtsimulation: nur im Zeitfenster, danach alle Lichter aus');
+$w = new World('2026-12-07 17:00:00');
+$w->sim->_setProperty('StartTime', '{"hour":18,"minute":0,"second":0}');
+$w->sim->_setProperty('EndTime', '{"hour":23,"minute":0,"second":0}');
+$w->sim->_setProperty('RandomMinutes', 0);
+$w->sim->ApplyChanges();
+$w->sim->Start(false);
+Kernel::$actions = [];
+Kernel::advance(55 * 60);
+check(count(Kernel::$actions) === 0, 'vor 18:00 kein Licht geschaltet');
+Kernel::advance(5 * 3600);
+$lightIds = array_values($w->lights);
+$switches = array_values(array_filter(Kernel::$actions, fn ($a) => in_array($a[0], $lightIds, true)));
+check(count($switches) >= 6, 'zwischen 18:00 und 23:00 mehrfach geschaltet (' . count($switches) . ' Schaltungen)');
+Kernel::advance(10 * 60);
+check(count(array_filter($w->lights, fn ($id) => $w->v($id) === true)) === 0, 'nach 23:00 alle Lichter aus');
+$w->sim->Stop();
+
+// ---------------------------------------------------------------- 19 Einstellungen über Variablen
+scenario('19. Einstellungen über Variablen (Vorrang vor dem Formular)');
+$w = new World('2026-12-07 20:00:00', [], ['Mike']);
+check($w->a('CfgEntryDelay') === 30 && $w->a('CfgShutterThreshold') === 15, 'Variablen mit Formularwerten angelegt');
+check(\date('H:i', $w->a('CfgNightStart')) === '23:00', 'Nacht ab als Uhrzeit-Variable: 23:00');
+$w->alarm->RequestAction('CfgExitDelay', 20);
+$w->alarm->ApplyChanges();
+check($w->a('CfgExitDelay') === 20, 'Wert aus der App bleibt beim Speichern ohne Formularänderung');
+$w->alarm->_setProperty('EntryDelay', 45);
+$w->alarm->ApplyChanges();
+check($w->a('CfgEntryDelay') === 45, 'geänderter Formularwert wird übernommen');
+$w->alarm->RequestAction('CfgEntryDelay', 10);
+$w->alarm->RequestAction('CfgNightStart', \mktime(21, 0, 0));
+Kernel::flush();
+Kernel::advance(3600 + 60);
+check($w->state() === 'Nacht scharf', 'Nacht ab 21:00 über Variable');
+$w->open('Haustür');
+Kernel::advance(11);
+check($w->state() === 'Alarm', 'Eingangsverzögerung 10 s über Variable');
+$w->press();
+$w->alarm->RequestAction('CfgUsePush', false);
+Kernel::$notifications = [];
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Küche');
+check($w->state() === 'Alarm' && count(Kernel::$notifications) === 0, 'Push über Variable abgeschaltet');
+
+scenario('20. Karenzzeit über Variable');
+$w = new World('2026-12-07 08:00:00', [], ['Mike']);
+check($w->p('CfgAwayDelay') === 10, 'Karenzzeit-Variable mit 10 min angelegt');
+$w->pres->RequestAction('CfgAwayDelay', 2);
+$w->phone('Mike', false);
+Kernel::advance(2 * 60 + 20);
+check($w->state() === 'Ausgangsverzögerung', 'nach 2 min Karenzzeit automatisch scharf');
+
+// ---------------------------------------------------------------- 21 Deine Urlaubsvariable
+scenario('21. Eigene Urlaubsvariable: Abwesend wird als Urlaub scharf');
+$w = new World('2026-12-07 08:00:00', [], ['Mike']);
+$urlaub = Kernel::createVariable(0, '', 'Urlaub', VARIABLETYPE_BOOLEAN, true);
+$w->alarm->_setProperty('VacationVariable', $urlaub);
+$w->alarm->ApplyChanges();
+$w->phone('Mike', false);
+Kernel::advance(11 * 60 + 61);
+check($w->state() === 'Urlaub scharf', 'niemand zuhause, Urlaubsvariable true: Urlaub scharf');
+check(GetValue(IPS_GetObjectIDByIdent('Urlaub', $w->simId)) === true, 'Simulation im Urlaubsmodus');
+$w->set($urlaub, false);
+check($w->state() === 'Abwesend scharf', 'Urlaubsvariable false: direkt Abwesend scharf, ohne neue Ausgangsverzögerung');
+$w->set($urlaub, true);
+check($w->state() === 'Urlaub scharf', 'Urlaubsvariable wieder true: Urlaub scharf');
+
+// ---------------------------------------------------------------- 22 Tag-Variable
+scenario('22. Lichtsimulation bei Dunkelheit über die Tag-Variable');
+$w = new World('2026-12-07 12:30:00');
+$tag = Kernel::createVariable(0, '', 'Es ist Tag', VARIABLETYPE_BOOLEAN, true);
+$w->sim->_setProperty('DayVariable', $tag);
+$w->sim->_setProperty('StartMode', 2);
+$w->sim->_setProperty('EndTime', '{"hour":23,"minute":0,"second":0}');
+$w->sim->_setProperty('RandomMinutes', 0);
+$w->sim->ApplyChanges();
+$w->sim->Start(false);
+Kernel::$actions = [];
+Kernel::advance(3 * 3600);
+check(count(Kernel::$actions) === 0, 'solange es Tag ist, kein Licht');
+$w->set($tag, false);
+Kernel::advance(2 * 3600);
+$lightIds = array_values($w->lights);
+check(count(array_filter(Kernel::$actions, fn ($a) => in_array($a[0], $lightIds, true))) > 0, 'bei Dunkelheit werden Lichter geschaltet');
+$w->sim->Stop();
+
+// ---------------------------------------------------------------- 23 Jahreszeit
+scenario('23. Schlafzimmer-Ausnahme nur in erlaubten Jahreszeiten');
+IPS_CreateVariableProfile('Jahreszeit', VARIABLETYPE_INTEGER);
+foreach (['Frühling', 'Sommer', 'Herbst', 'Winter'] as $i => $name) {
+    IPS_SetVariableProfileAssociation('Jahreszeit', $i, $name, '', -1);
+}
+$profiles = Kernel::$profiles;
+$w = new World('2026-12-07 22:59:30', ['SeasonAllowed' => 'Sommer, Frühling']);
+Kernel::$profiles = array_merge(Kernel::$profiles, $profiles);
+$saison = Kernel::createVariable(0, '', 'Jahreszeit', VARIABLETYPE_INTEGER, 3, 'Jahreszeit');
+$w->alarm->_setProperty('SeasonVariable', $saison);
+$w->alarm->ApplyChanges();
+$w->set($w->shutter['Schlafzimmer 1'], 0.12);
+Kernel::advance(60);
+check($w->state() === 'Nacht scharf', 'Nacht scharf (Winter)');
+$w->open('Schlafzimmer 1');
+check($w->state() === 'Alarm', 'Winter: Schlafzimmerfenster löst trotz Schlitz Alarm aus');
+$w->press();
+$w->close('Schlafzimmer 1');
+$w->set($saison, 1);
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Schlafzimmer 1');
+check($w->state() === 'Nacht scharf', 'Sommer: Fenster bei Schlitz erlaubt');
+$w->press();
+$w->close('Schlafzimmer 1');
+$w->alarm->_setProperty('SeasonAllowed', '0,1');
+$w->alarm->ApplyChanges();
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Schlafzimmer 1');
+check($w->state() === 'Nacht scharf', 'Jahreszeit auch als Zahlenwert einstellbar (0,1)');
+
+// ---------------------------------------------------------------- 24 Sonnenuntergang
+scenario('24. Beginn der Lichtsimulation nach deiner Sonnenuntergang-Variable');
+foreach (['Timestamp' => [VARIABLETYPE_INTEGER, \strtotime('2026-12-07 16:20:00')], 'Text' => [VARIABLETYPE_STRING, '16:20']] as $kind => [$type, $value]) {
+    $w = new World('2026-12-07 12:00:00');
+    $sun = Kernel::createVariable(0, '', 'Sonnenuntergang', $type, $value);
+    $w->sim->_setProperty('SunsetVariable', $sun);
+    $w->sim->_setProperty('StartMode', 1);
+    $w->sim->_setProperty('SunsetOffset', -20);
+    $w->sim->_setProperty('RandomMinutes', 0);
+    $w->sim->ApplyChanges();
+    $w->sim->Start(false);
+    $plan = json_decode($w->sim->GetPlan(), true);
+    check(\date('H:i', $plan['start']) === '16:00', $kind . ': Beginn 16:20 minus 20 min = ' . \date('H:i', $plan['start']));
+    $w->sim->Stop();
+}
+
+// ---------------------------------------------------------------- 25 Musik und Hundebellen
+function echoDevice(string $name, int $volume = 30): int
+{
+    $id = Kernel::createInstance(0, $name, '{ECHO-REMOTE}');
+    Kernel::createVariable($id, 'EchoVolume', 'Lautstärke', VARIABLETYPE_INTEGER, $volume);
+    return $id;
+}
+function echoVolume(int $id): int { return GetValue(IPS_GetObjectIDByIdent('EchoVolume', $id)); }
+function echoCalls(string $needle): array { return array_values(array_filter(Kernel::$echo, fn ($c) => str_contains($c, $needle))); }
+
+scenario('25. Simulation spielt Musik über Alexa und lässt ab und zu einen Hund bellen');
+mt_srand(7);
+$w = new World('2026-12-07 17:00:00');
+$wz = echoDevice('Echo Wohnzimmer', 30);
+$ku = echoDevice('Echo Küche', 30);
+$w->sim->_setProperty('RandomMinutes', 0);
+$w->sim->_setProperty('EchoDevices', json_encode([
+    ['Name' => 'Wohnzimmer', 'InstanceID' => $wz, 'Music' => true, 'Bark' => false],
+    ['Name' => 'Küche', 'InstanceID' => $ku, 'Music' => false, 'Bark' => true]
+]));
+$w->sim->_setProperty('MusicEnabled', true);
+$w->sim->_setProperty('MusicValue', 's25217');
+$w->sim->_setProperty('MusicVolume', 25);
+$w->sim->_setProperty('BarkEnabled', true);
+$w->sim->ApplyChanges();
+$w->sim->Start(false);
+Kernel::advance(55 * 60);
+check(count(Kernel::$echo) === 0, 'vor dem Zeitfenster (18:00) keine Musik und kein Bellen');
+Kernel::advance(3 * 3600);
+check(count(echoCalls('TuneIn(' . $wz . ', s25217)')) > 0, 'Musik: TuneIn-Sender auf dem Echo Wohnzimmer');
+check(count(echoCalls('TuneIn(' . $ku)) === 0, 'Echo Küche ohne Haken Musik spielt keine Musik');
+check(count(echoCalls('SetVolume(' . $wz . ', 25)')) > 0, 'Musik mit eingestellter Lautstärke 25 %');
+check(count(echoCalls('Pause(' . $wz)) > 0, 'Musik macht zwischendurch Pause');
+check(count(echoCalls('StartAlexaRoutine')) >= 2, 'Hund bellt mehrmals (Routine "Hund bellen"): ' . count(echoCalls('StartAlexaRoutine')) . '-mal');
+check(count(echoCalls('Hund bellen')) === count(echoCalls('StartAlexaRoutine')), 'Bellen nutzt den Sprachbefehl der Routine');
+check(count(echoCalls('SetVolume(' . $ku . ', 50)')) > 0 && echoVolume($ku) === 30, 'Bellen auf der Küche mit 50 %, danach wieder 30 %');
+Kernel::advance(3 * 3600);
+check(str_contains($w->sim->GetAudioState(), '{}') || $w->sim->GetAudioState() === '{}', 'nach Fensterende (23:15) Musik aus');
+check(echoVolume($wz) === 30, 'Lautstärke Wohnzimmer nach der Musik wieder 30 %');
+$count = count(Kernel::$echo);
+Kernel::advance(3600);
+check(count(Kernel::$echo) === $count, 'nach Fensterende keine Ansteuerung mehr');
+
+scenario('26. Musik stoppt bei Entschärfen und kann per Variable abgeschaltet werden');
+mt_srand(3);
+$w = new World('2026-12-07 18:30:00', [], []);
+$wz = echoDevice('Echo Wohnzimmer', 30);
+$w->sim->_setProperty('RandomMinutes', 0);
+$w->sim->_setProperty('EchoDevices', json_encode([['Name' => 'WZ', 'InstanceID' => $wz, 'Music' => true, 'Bark' => false]]));
+$w->sim->_setProperty('MusicEnabled', true);
+$w->sim->_setProperty('MusicType', 1);
+$w->sim->_setProperty('MusicValue', '3');
+$w->sim->_setProperty('MusicMinOn', 120);
+$w->sim->_setProperty('MusicMaxOn', 120);
+$w->sim->ApplyChanges();
+$w->sim->Start(false);
+Kernel::advance(20 * 60);
+check(count(echoCalls('TuneInPreset(' . $wz . ', 3)')) === 1, 'TuneIn-Favorit 3 läuft');
+$w->sim->Stop();
+check(count(echoCalls('Pause(' . $wz)) === 1 && echoVolume($wz) === 30, 'Simulation gestoppt (z. B. beim Heimkommen): Pause, Lautstärke zurück');
+$w->sim->Start(false);
+Kernel::advance(20 * 60);
+$w->sim->RequestAction('CfgMusicEnabled', false);
+check(count(echoCalls('Pause(' . $wz)) === 2, 'Einstell-Variable Musik aus: Musik stoppt sofort');
+$before = count(Kernel::$echo);
+Kernel::advance(3600);
+check(count(Kernel::$echo) === $before, 'danach keine Musik mehr');
+$w->sim->RequestAction('CfgBarkEnabled', true);
+$w->sim->RequestAction('CfgAudioVacationOnly', true);
+Kernel::advance(3 * 3600);
+check(count(Kernel::$echo) === $before, 'nur im Urlaub: ohne Urlaubsmodus kein Bellen');
+$w->sim->Stop();
+
+scenario('27. Eigenes Skript statt Echo Remote');
+mt_srand(5);
+$w = new World('2026-12-07 18:30:00');
+$script = Kernel::newId();
+Kernel::$objects[$script] = ['type' => 3, 'parent' => 0, 'ident' => '', 'name' => 'Mein Sonos-Skript'];
+$w->sim->_setProperty('RandomMinutes', 0);
+$w->sim->_setProperty('MusicEnabled', true);
+$w->sim->_setProperty('MusicType', 4);
+$w->sim->_setProperty('MusicScript', $script);
+$w->sim->_setProperty('MusicValue', 'Playlist Abend');
+$w->sim->_setProperty('BarkEnabled', true);
+$w->sim->_setProperty('BarkType', 1);
+$w->sim->_setProperty('BarkScript', $script);
+$w->sim->ApplyChanges();
+$w->sim->Start(false);
+Kernel::advance(4 * 3600);
+$actions = array_map(fn ($s) => $s[1]['ACTION'], Kernel::$scripts);
+check(in_array('music_start', $actions, true) && in_array('music_stop', $actions, true), 'Skript bekommt music_start und music_stop');
+check(in_array('bark', $actions, true), 'Skript bekommt bark');
+check(Kernel::$scripts[0][1]['VALUE'] === 'Playlist Abend' || in_array('Playlist Abend', array_column(array_column(Kernel::$scripts, 1), 'VALUE'), true), 'Skript bekommt den eingestellten Wert');
+check(count(Kernel::$echo) === 0, 'kein Echo-Aufruf bei eigenem Skript');
+
+// ---------------------------------------------------------------- 28 Alexa-Ansagen
+scenario('28. Alexa sagt Scharf, Unscharf, Countdown und Alarm an');
+$w = new World('2026-12-07 10:00:00', ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false]);
+$flur = echoDevice('Echo Flur', 30);
+$w->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'Flur', 'InstanceID' => $flur]]));
+$w->alarm->ApplyChanges();
+$w->alarm->RequestAction('Modus', 1);
+check(count(echoCalls('TextToSpeech(' . $flur . ', Alarmanlage Abwesend wird in 60 Sekunden scharf.)')) === 1, 'Ansage: Abwesend wird in 60 Sekunden scharf');
+check(count(echoCalls('SetVolume(' . $flur . ', 40)')) === 1, 'Ansage mit Lautstärke 40 %');
+Kernel::advance(25);
+check(echoVolume($flur) === 30, 'nach 20 s Lautstärke zurück auf 30 %');
+Kernel::advance(40);
+check(count(echoCalls('Alarmanlage ist scharf, Modus Abwesend.')) === 1, 'Ansage: scharf, Modus Abwesend');
+$w->open('Haustür');
+check(count(echoCalls('Bitte Alarmanlage entschärfen.')) === 1, 'Haustür auf: Bitte entschärfen');
+Kernel::advance(31);
+check($w->state() === 'Alarm', 'Alarm nach Eingangsverzögerung');
+check(count(echoCalls('Alarm! Einbruch erkannt: Haustür.')) === 1, 'Ansage bei Alarm nennt den Melder');
+check(count(echoCalls('SetVolume(' . $flur . ', 80)')) === 1, 'Alarm-Ansage mit 80 %');
+$w->press();
+check(count(echoCalls('Alarmanlage ist ausgeschaltet.')) === 1, 'Ansage: ausgeschaltet');
+$w->close('Haustür');
+$w->open('Küche');
+$w->alarm->RequestAction('Modus', 2);
+check(count(echoCalls('Alarmanlage ist scharf, Modus Nacht. Achtung, noch offen: Küche.')) === 1, 'Moduswechsel Nacht mit offenem Fenster angesagt');
+$w->alarm->RequestAction('CfgAnnounceVolume', 15);
+$w->alarm->RequestAction('CfgTextDisarmed', 'Willkommen zuhause.');
+$w->alarm->RequestAction('Modus', 0);
+check(count(echoCalls('Willkommen zuhause.')) === 1 && count(echoCalls('SetVolume(' . $flur . ', 15)')) === 1, 'Text und Lautstärke über Einstell-Variablen geändert');
+$w->alarm->RequestAction('CfgAnnounceEnabled', false);
+$before = count(Kernel::$echo);
+$w->alarm->RequestAction('Modus', 2);
+check(count(Kernel::$echo) === $before, 'Ansagen per Variable abgeschaltet: still');
+
+scenario('29. Nacht-Zeitplan schaltet ohne Ansage (niemand wird geweckt)');
+$w = new World('2026-12-07 22:59:30');
+$sz = echoDevice('Echo Schlafzimmer', 10);
+$w->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'SZ', 'InstanceID' => $sz]]));
+$w->alarm->ApplyChanges();
+Kernel::advance(60);
+check($w->state() === 'Nacht scharf', 'Nacht scharf per Zeitplan');
+Kernel::advance(7 * 3600);
+check($w->state() === 'Unscharf', 'morgens unscharf per Zeitplan');
+check(count(Kernel::$echo) === 0, 'keine Ansage beim Zeitplan');
+$w->alarm->RequestAction('CfgAnnounceScheduled', true);
+Kernel::advance(17 * 3600 + 120);
+check(count(echoCalls('Modus Nacht')) === 1, 'mit Einstellung "auch bei Zeitplan" wird angesagt');
+
+// ---------------------------------------------------------------- 30 Bedienbarkeit in der Visualisierung
+/** Liegt das Objekt unter der Instanz, auch in Ordnern (ab v1.7)? */
+function underInstance(int $id, int $instance): bool
+{
+    for ($p = Kernel::$objects[$id]['parent']; $p > 0; $p = Kernel::$objects[$p]['parent'] ?? 0) {
+        if ($p === $instance) {
+            return true;
+        }
+    }
+    return false;
+}
+
+scenario('30. Einstellungen sind in der Visualisierung bedienbar (v1.3)');
+$w = new World('2026-12-07 20:00:00');
+$bad = [];
+$sliders = 0;
+$times = 0;
+foreach (['Alarmzentrale' => $w->alarmId, 'Anwesenheit' => $w->presId, 'Simulation' => $w->simId] as $label => $instance) {
+    foreach (Kernel::$objects as $id => $o) {
+        if (!underInstance($id, $instance) || strpos($o['ident'], 'Cfg') !== 0) {
+            continue;
+        }
+        if (!$o['action'] && empty($o['customAction'])) {
+            $bad[] = $label . '/' . $o['ident'] . ' ohne Aktion';
+        }
+        $pr = $o['presentation'] ?? null;
+        if ($o['vtype'] === VARIABLETYPE_INTEGER && $pr === null) {
+            $assoc = Kernel::$profiles[$o['profile']]['Associations'] ?? [];
+            if (count($assoc) < 2) {
+                $bad[] = $label . '/' . $o['ident'] . ' Zahl ohne bedienbare Darstellung (' . $o['profile'] . ')';
+            }
+        }
+        if (is_array($pr) && $pr['PRESENTATION'] === VARIABLE_PRESENTATION_SLIDER) {
+            $sliders++;
+            if (!($pr['MIN'] < $pr['MAX']) || $o['value'] < $pr['MIN'] || $o['value'] > $pr['MAX']) {
+                $bad[] = $label . '/' . $o['ident'] . ' Bereich ' . $pr['MIN'] . '..' . $pr['MAX'] . ', Wert ' . $o['value'];
+            }
+        }
+        if (is_array($pr) && $pr['PRESENTATION'] === VARIABLE_PRESENTATION_DATE_TIME) {
+            $times++;
+            if ($pr['DATE'] !== 0 || $pr['TIME'] !== 1) {
+                $bad[] = $label . '/' . $o['ident'] . ' Uhrzeit-Darstellung falsch';
+            }
+        }
+        if ($o['profile'] === '~UnixTimestampTime') {
+            $bad[] = $label . '/' . $o['ident'] . ' noch mit ~UnixTimestampTime';
+        }
+    }
+}
+check($bad === [], 'alle Einstell-Variablen haben Aktion und bedienbare Darstellung' . ($bad ? ': ' . implode('; ', $bad) : ''));
+check($sliders === 35 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
+$w->alarm->RequestAction('CfgExitDelay', 5000);
+check($w->a('CfgExitDelay') === 600, 'zu großer Wert wird auf das Maximum begrenzt');
+$w->sim->RequestAction('CfgSunsetOffset', -30);
+check(GetValue($w->sim->_vid('CfgSunsetOffset')) === -30, 'Versatz zum Sonnenuntergang darf negativ sein');
+$w->alarm->RequestAction('CfgNightStart', \mktime(22, 15, 0, 1, 1, 1970));
+check(\date('H:i', $w->a('CfgNightStart')) === '22:15' && \date('Y-m-d', $w->a('CfgNightStart')) === '2026-12-07', 'Uhrzeit aus der Auswahl (beliebiges Datum) wird als 22:15 übernommen');
+$w->alarm->RequestAction('CfgNightEnd', '5:45');
+check(\date('H:i', $w->a('CfgNightEnd')) === '05:45', 'Uhrzeit als Text "5:45" per Skript');
+Kernel::flush();
+Kernel::advance(2 * 3600 + 15 * 60 + 30);
+check($w->state() === 'Nacht scharf', 'Nacht ab 22:15 wirkt');
+
+scenario('31. Update von v1.2: Werte bleiben, Darstellung wird umgestellt');
+$w = new World('2026-12-07 12:00:00');
+$night = $w->alarm->_vid('CfgNightStart');
+$exit = $w->alarm->_vid('CfgExitDelay');
+Kernel::$objects[$night]['profile'] = '~UnixTimestampTime';
+Kernel::$objects[$night]['presentation'] = null;
+Kernel::$objects[$exit]['profile'] = 'ALARM.Sekunden';
+Kernel::$objects[$exit]['presentation'] = null;
+$w->alarm->RequestAction('CfgNightStart', \mktime(21, 30, 0));
+$w->alarm->RequestAction('CfgExitDelay', 90);
+$w->alarm->ApplyChanges();
+check(\date('H:i', $w->a('CfgNightStart')) === '21:30' && $w->a('CfgExitDelay') === 90, 'eigene Werte bleiben nach dem Update erhalten');
+check((Kernel::$objects[$night]['presentation']['PRESENTATION'] ?? '') === VARIABLE_PRESENTATION_DATE_TIME && (Kernel::$objects[$exit]['presentation']['PRESENTATION'] ?? '') === VARIABLE_PRESENTATION_SLIDER, 'vorhandene Variablen bekommen die neue Darstellung');
+
+scenario('32. Schalter Alarmanruf');
+$w = new World('2026-12-07 12:00:00');
+check($w->a('CfgAlarmCall') === true && $w->a('Alarmanruf') === false, 'Schalter Alarmanruf standardmäßig an, Ausgang aus');
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Küche');
+check($w->a('Alarm') === true && $w->a('Alarmanruf') === true, 'Alarm bei aktivem Schalter: Ausgang Alarmanruf true');
+$w->press();
+check($w->a('Alarm') === false && $w->a('Alarmanruf') === false, 'Entschärfen setzt beide Ausgänge zurück');
+$w->close('Küche');
+$w->alarm->RequestAction('CfgAlarmCall', false);
+Kernel::$notifications = [];
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Küche');
+check($w->state() === 'Alarm' && $w->a('Alarm') === true && $w->a('Alarmanruf') === false, 'Schalter aus: Alarm ja, aber kein Alarmanruf');
+check(count(Kernel::$notifications) > 0, 'Push läuft trotzdem weiter');
+$w->press();
+$w->close('Küche');
+$w->alarm->RequestAction('CfgAlarmCall', true);
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Küche');
+check($w->a('Alarmanruf') === true, 'Schalter wieder an: Anruf-Ausgang wird gesetzt');
+$w->alarm->RequestAction('CfgAlarmCall', false);
+check($w->a('Alarmanruf') === false && $w->a('Alarm') === true, 'Abschalten während Alarm nimmt nur den Anruf-Ausgang zurück');
+
+// ---------------------------------------------------------------- v1.4
+const JPEG = "\xFF\xD8\xFF\xE0testbild";
+function telegramPhotos(): array { return array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/sendPhoto'))); }
+function telegramTexts(): array { return array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/sendMessage'))); }
+/** Welt mit Kamera-Instanz; Telegram-Daten kommen aus der Alarmzentrale. */
+function cameraWorld(string $start, array $camProps = [], array $home = ['Mike', 'Frau', 'Sohn']): World
+{
+    $w = new World($start, ['UseTelegram' => true, 'TelegramToken' => '123:ABC', 'TelegramChatIDs' => '111, 222'], $home);
+    $camId = Kernel::createInstance(0, 'Kamera', '{9E3B6C41-7A2D-4F58-B1C3-5D8E2A7F0B64}');
+    $w->cam = new Kamera($camId);
+    $w->cam->Create();
+    foreach (array_merge(['SnapshotURL' => 'http://192.168.178.50/snapshot.jpg', 'User' => 'admin', 'Password' => 'geheim'], $camProps) as $k => $v) {
+        $w->cam->_setProperty($k, $v);
+    }
+    $w->cam->ApplyChanges();
+    $w->alarm->_setProperty('CameraInstance', $camId);
+    $w->alarm->ApplyChanges();
+    return $w;
+}
+
+scenario('33. Kamerabild per Telegram bei Alarm');
+$w = cameraWorld('2026-12-07 12:00:00');
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+$w->alarm->RequestAction('Modus', 2);
+Kernel::$http = [];
+$w->open('Küche');
+check(count(telegramPhotos()) === 0, 'Alarm wartet nicht auf die Kamera');
+Kernel::advance(1);
+$photos = telegramPhotos();
+check(count($photos) === 2, 'erstes Bild sofort an beide Chats');
+$fields = $photos[0]['options'][CURLOPT_POSTFIELDS];
+check($fields['chat_id'] === '111' && str_starts_with($fields['caption'], 'ALARM: Küche') && $fields['photo'] instanceof \CURLStringFile && $fields['photo']->data === JPEG, 'Bild mit Bildunterschrift "ALARM: Küche" und JPEG-Inhalt');
+$cam = array_values(array_filter(Kernel::$http, fn ($h) => str_starts_with($h['url'], 'http://192.168.178.50/')));
+check(($cam[0]['options'][CURLOPT_USERPWD] ?? '') === 'admin:geheim', 'Kamera mit Benutzer und Passwort abgefragt');
+Kernel::advance(5);
+Kernel::advance(5);
+check(count(telegramPhotos()) === 6 && str_ends_with(telegramPhotos()[5]['options'][CURLOPT_POSTFIELDS]['caption'], '(3/3)'), '3 Bilder im Abstand von 5 s');
+Kernel::advance(30);
+check(count(telegramPhotos()) === 6, 'danach keine weiteren Bilder');
+check(str_contains($w->a('Protokoll'), 'Kamerabild per Telegram'), 'Kamerabild im Protokoll');
+
+scenario('34. Kamerabild bei Haustür im Abwesend-Modus, abschaltbar');
+$w = cameraWorld('2026-12-07 08:00:00', ['Count' => 1], ['Mike']);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+check($w->state() === 'Abwesend scharf', 'Abwesend scharf');
+Kernel::$http = [];
+$w->open('Haustür');
+Kernel::advance(1);
+check(count(telegramPhotos()) === 2 && str_starts_with(telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'], 'Haustür geöffnet (Abwesend scharf)'), 'Haustür geöffnet: Bild an Telegram');
+$w->press();
+$w->close('Haustür');
+$w->alarm->RequestAction('Modus', 2);
+Kernel::$http = [];
+$w->open('Haustür');
+Kernel::advance(31);
+check(count(array_filter(telegramPhotos(), fn ($h) => str_starts_with($h['options'][CURLOPT_POSTFIELDS]['caption'], 'Haustür'))) === 0, 'im Nachtmodus kein Haustür-Bild (nur bei Alarm)');
+$w->press();
+$w->close('Haustür');
+$w->cam->RequestAction('CfgOnDoor', false);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+Kernel::$http = [];
+$w->open('Haustür');
+Kernel::advance(1);
+check(count(telegramPhotos()) === 0, 'Schalter "Kamerabild bei Haustür" aus: kein Bild');
+$w->press();
+$w->close('Haustür');
+$w->alarm->RequestAction('Modus', 2);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [401, 'Unauthorized']];
+Kernel::$http = [];
+$w->open('Küche');
+Kernel::advance(1);
+check(count(telegramPhotos()) === 0 && count(array_filter(telegramTexts(), fn ($h) => str_contains($h['options'][CURLOPT_POSTFIELDS], 'nicht+abrufbar'))) === 2, 'Kamera nicht erreichbar: Text "Kamerabild nicht abrufbar" statt Bild');
+$w->press();
+$w->close('Küche');
+$w->cam->_setProperty('SnapshotURL', '');
+$w->cam->_setProperty('Media', 4711);
+Kernel::$media[4711] = JPEG;
+$w->cam->ApplyChanges();
+check(str_starts_with($w->cam->Test(0), 'Bild gesendet'), 'Knopf "Bild per Telegram senden" mit Medienobjekt');
+$w->cam->RequestAction('Aktiv', false);
+$w->alarm->RequestAction('Modus', 2);
+Kernel::$http = [];
+$w->open('Küche');
+Kernel::advance(20);
+check($w->state() === 'Alarm' && count(telegramPhotos()) === 0, 'Schalter "Kamera aktiv" aus: Alarm ohne Bilder');
+$w->press();
+$w->close('Küche');
+$w->cam->RequestAction('Aktiv', true);
+$w->cam->_setProperty('TelegramToken', '999:XYZ');
+$w->cam->_setProperty('TelegramChatIDs', '333');
+$w->cam->ApplyChanges();
+$w->alarm->RequestAction('Modus', 2);
+Kernel::$http = [];
+$w->open('Küche');
+Kernel::advance(1);
+check(count(telegramPhotos()) === 1 && str_contains(telegramPhotos()[0]['url'], 'bot999:XYZ') && telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['chat_id'] === '333', 'eigener Bot und Chat in der Kamera-Instanz haben Vorrang');
+
+scenario('35. Batterie und Funk: Meldung und Warnung beim Scharfschalten');
+$w = new World('2026-12-07 08:00:00');
+Kernel::$notifications = [];
+$w->set($w->maint['Küche']['LOW_BAT'], true);
+check($w->a('Stoerung') === true && count(array_filter(Kernel::$notifications, fn ($n) => str_contains($n, 'Batterie leer: Küche'))) === 1, 'leere Batterie: Störung und Push');
+$w->set($w->maint['Wohnzimmer']['UNREACH'], true);
+check(str_contains($w->a('StoerungText'), 'Nicht erreichbar: Wohnzimmer'), 'Funkstörung wird gemeldet');
+$w->alarm->RequestAction('CfgNotifyInfo', false);
+Kernel::$notifications = [];
+$w->alarm->RequestAction('Modus', 2);
+check($w->state() === 'Nacht scharf', 'wird trotzdem scharf');
+check(count(array_filter(Kernel::$notifications, fn ($n) => str_starts_with($n, 'Scharf trotz Störung') && str_contains($n, 'Batterie leer: Küche') && str_contains($n, 'Nicht erreichbar: Wohnzimmer'))) === 1, 'Warnung beim Scharfschalten (auch wenn Hinweise aus sind)');
+$w->press();
+$w->alarm->RequestAction('CfgWarnOnArm', false);
+$w->alarm->RequestAction('CfgMonitorUnreach', false);
+Kernel::$notifications = [];
+$w->alarm->RequestAction('Modus', 2);
+check(count(array_filter(Kernel::$notifications, fn ($n) => str_starts_with($n, 'Scharf trotz Störung'))) === 0, 'Warnung abschaltbar');
+$w->set($w->maint['Küche']['LOW_BAT'], false);
+check(!str_contains($w->a('StoerungText'), 'Wohnzimmer') && $w->a('Stoerung') === false, 'Funküberwachung abschaltbar, Batterie wieder ok: keine Störung');
+
+scenario('36. Sabotage löst auch unscharf Alarm aus (abschaltbar)');
+$w = new World('2026-12-07 12:00:00');
+check($w->state() === 'Unscharf', 'unscharf');
+$w->set($w->maint['Küche']['SABOTAGE'], true);
+check($w->state() === 'Alarm' && $w->a('Alarm') === true && $w->a('Alarmanruf') === true && str_starts_with($w->a('Ausloesegrund'), 'Sabotage Küche'), 'Sabotage unscharf: Alarm mit Anruf');
+Kernel::advance(181);
+check($w->state() === 'Unscharf' && $w->a('Alarm') === false, 'nach der Alarmdauer wieder unscharf');
+$w->set($w->maint['Küche']['SABOTAGE'], false);
+$w->alarm->RequestAction('CfgSabotageAlwaysAlarm', false);
+Kernel::$notifications = [];
+$w->set($w->maint['Küche']['SABOTAGE'], true);
+check($w->state() === 'Unscharf' && count(array_filter(Kernel::$notifications, fn ($n) => str_contains($n, 'Sabotage'))) >= 1, 'Schalter aus: unscharf nur Meldung');
+$w->set($w->maint['Küche']['SABOTAGE'], false);
+$w->alarm->RequestAction('CfgSabotageAlwaysAlarm', true);
+$w->close('Haustür');
+$w->alarm->RequestAction('Modus', 1);
+check($w->state() === 'Ausgangsverzögerung', 'Ausgangsverzögerung läuft');
+$w->set($w->maint['Wohnzimmer']['SABOTAGE'], true);
+check($w->state() === 'Alarm', 'Sabotage in der Ausgangsverzögerung: Alarm');
+Kernel::advance(181);
+check($w->state() === 'Abwesend scharf' && $w->a('Abwesend') === true, 'nach der Alarmdauer wird Abwesend fertig scharf');
+$w = new World('2026-12-07 12:00:00');
+$sabId = Kernel::createVariable(IPS_GetParent($w->maint['Küche']['SABOTAGE']), 'ERROR_SABOTAGE', 'Sabotage', VARIABLETYPE_BOOLEAN, false);
+$w->alarm->ApplyChanges();
+$w->set($sabId, true);
+check($w->state() === 'Alarm', 'auch ERROR_SABOTAGE wird erkannt');
+
+scenario('37. Ereignisprotokoll');
+$w = new World('2026-12-07 08:00:00', [], ['Mike']);
+$w->alarm->RequestAction('Modus', 2);
+$w->press();
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Küche');
+$log = $w->a('Protokoll');
+check(str_contains($log, 'Nacht scharf (App)') && str_contains($log, 'Unscharf (Taster Diele)') && str_contains($log, 'ALARM: Küche'), 'wer und wann: App, Taster, Auslöser');
+check(str_contains($log, '>Alarm<') && str_contains($log, '>Scharf<') && str_contains($log, '>Unscharf<'), 'Einträge farbig nach Art markiert');
+check(str_starts_with($w->a('LetztesEreignis'), '07.12. 08:00 ALARM: Küche'), 'Letztes Ereignis als eigene Variable');
+$w->alarm->RequestAction('CfgUsePush', false);
+check(str_contains($w->a('Protokoll'), 'Einstellung geändert'), 'mit Details: Einstellungsänderung sichtbar');
+$w->alarm->RequestAction('CfgLogDetails', false);
+check(!str_contains($w->a('Protokoll'), 'Einstellung geändert') && str_contains($w->a('Protokoll'), 'ALARM: Küche'), 'ohne Details: nur wichtige Ereignisse');
+$w->alarm->RequestAction('CfgLogSize', 10);
+for ($i = 0; $i < 8; $i++) { $w->press(); $w->alarm->RequestAction('Modus', 2); }
+check(substr_count($w->a('Protokoll'), '<tr') === 10, 'Anzahl der Einträge einstellbar (10)');
+$w->alarm->RequestAction('ProtokollLeeren', 1);
+check(substr_count($w->a('Protokoll'), '<tr') <= 1, 'Protokoll leeren');
+
+scenario('38. Hikvision-PTZ: Preset je Melder anfahren, dann Bild');
+$w = cameraWorld('2026-12-07 12:00:00', ['SnapshotURL' => '', 'Host' => '192.168.178.60', 'HomePreset' => 3, 'TelegramChatIDs' => '111']);
+$rows = json_decode((fn () => $this->ReadPropertyString('Sensors'))->call($w->alarm), true);
+foreach ($rows as &$row) {
+    $row['Preset'] = ['Haustür' => 3, 'Wohnzimmer' => 1, 'Schlafzimmer 1' => 2, 'Schlafzimmer 2' => 2][$row['Name']] ?? 0;
+}
+unset($row);
+$w->alarm->_setProperty('Sensors', json_encode($rows));
+$w->alarm->ApplyChanges();
+Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/Streaming/' => [200, JPEG]];
+$w->alarm->RequestAction('Modus', 2);
+Kernel::$http = [];
+$w->open('Wohnzimmer');
+Kernel::advance(1);
+$goto = array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/PTZCtrl/')));
+check(count($goto) === 1 && $goto[0]['url'] === 'http://192.168.178.60/ISAPI/PTZCtrl/channels/1/presets/1/goto' && $goto[0]['options'][CURLOPT_CUSTOMREQUEST] === 'PUT' && $goto[0]['options'][CURLOPT_USERPWD] === 'admin:geheim', 'Alarm Wohnzimmer: Kamera fährt Preset 1 an (ISAPI, PUT, mit Anmeldung)');
+check(count(telegramPhotos()) === 0, 'noch kein Bild während die Kamera fährt');
+Kernel::advance(3);
+$pics = array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/picture')));
+check(count(telegramPhotos()) === 1 && $pics[0]['url'] === 'http://192.168.178.60/ISAPI/Streaming/channels/101/picture', 'nach 3 s Bild vom Hikvision-Stream 101 an Telegram');
+Kernel::advance(10);
+$goto = array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/PTZCtrl/')));
+check(count(telegramPhotos()) === 3 && str_contains(end($goto)['url'], '/presets/3/goto'), '3 Bilder, danach zurück auf Preset 3 (Haustür)');
+check(str_contains($w->a('Protokoll'), '(Preset 1)'), 'Preset im Protokoll');
+$w->press();
+$w->close('Wohnzimmer');
+Kernel::$http = [];
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Küche');
+Kernel::advance(1);
+check(count(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/PTZCtrl/'))) === 0 && count(telegramPhotos()) === 1, 'Melder ohne Preset: Bild ohne Fahren');
+$w->press();
+Kernel::advance(20);
+Kernel::$http = [];
+check(str_starts_with($w->cam->Test(2), 'Bild gesendet') && str_contains(Kernel::$http[0]['url'], '/presets/2/goto'), 'Knopf "Preset anfahren und Bild senden"');
+
+scenario('39. Klingel über den Anrufmonitor der zweiten FRITZ!Box: mehrere Bilder mit Abstand');
+$w = cameraWorld('2026-12-08 07:20:00', ['SnapshotURL' => '', 'Host' => '192.168.178.60', 'BellPreset' => 3, 'BellCount' => 4, 'BellInterval' => 2, 'TelegramChatIDs' => '111']);
+Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/Streaming/' => [200, JPEG]];
+$socket = Kernel::createInstance(0, 'Client Socket', '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}', ['Host' => '', 'Port' => 0, 'Open' => false]);
+$bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
+Kernel::$objects[$bellId]['parentIO'] = $socket;
+$bell = new Klingel($bellId);
+$bell->Create();
+$bell->_setProperty('Host', '192.168.178.2');
+$bell->_setProperty('Number', '+49 30 1234567');
+$bell->_setProperty('CameraInstance', $w->cam->_id());
+$bell->ApplyChanges();
+check(Kernel::$objects[$socket]['props'] === ['Host' => '192.168.178.2', 'Port' => 1012, 'Open' => true] && Kernel::$objects[$socket]['applied'] === 1, 'Client Socket auf die zweite FRITZ!Box, Port 1012 eingestellt');
+$cm = fn (string $line) => $bell->ReceiveData(json_encode(['DataID' => '{018EF6B5-AB94-40C6-AA53-46943E824ACF}', 'Buffer' => $line]));
+Kernel::$http = [];
+$cm("08.12.26 07:20:00;CALL;0;11;0309999999;01711234567;SIP1;\r\n");
+Kernel::advance(1);
+check(count(telegramPhotos()) === 0 && $bell->_value('Klingel') === false, 'anderer Anruf von der Box: kein Bild');
+$cm("08.12.26 07:20:05;CALL;1;11;030123");
+$cm("4567;**9;SIP0;\r\n");
+check($bell->_value('Klingel') === true && str_contains($bell->_value('LetzterAnruf'), '0301234567'), 'Klingel erkannt an der ausgehenden Rufnummer (auch wenn die Zeile in zwei Teilen kommt)');
+Kernel::advance(1);
+$goto = array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/PTZCtrl/')));
+check(count($goto) === 1 && str_contains($goto[0]['url'], '/presets/3/goto'), 'Kamera fährt auf das Klingel-Preset 3');
+Kernel::advance(3);
+check(count(telegramPhotos()) === 1 && str_starts_with(telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'], 'Es klingelt an der Haustür, 07:20 (1/4)'), 'erstes Klingel-Bild "Es klingelt an der Haustür"');
+$t1 = telegramPhotos()[0]['time'];
+Kernel::advance(10);
+$times = array_column(telegramPhotos(), 'time');
+check(count($times) === 4 && $times[1] - $t1 === 2 && $times[3] - $t1 === 6, '4 Bilder im Abstand von 2 s');
+check(str_contains($w->a('Protokoll'), 'Es klingelt an der Haustür'), 'Klingeln im Protokoll der Alarmzentrale');
+Kernel::$http = [];
+$cm("08.12.26 07:20:30;CALL;2;11;0301234567;**9;SIP0;\n");
+Kernel::advance(15);
+check(count(telegramPhotos()) === 0, 'Sperrzeit 30 s: zweites Klingeln gleich danach ohne neue Bilder');
+Kernel::advance(30);
+$w->cam->RequestAction('CfgOnBell', false);
+$cm("08.12.26 07:21:30;CALL;3;11;0301234567;**9;SIP0;\n");
+Kernel::advance(15);
+check(count(telegramPhotos()) === 0, 'Schalter "Bilder beim Klingeln" aus: keine Bilder');
+$w->cam->RequestAction('CfgOnBell', true);
+$bell->_setProperty('Number', '');
+$bell->_setProperty('Extension', '');
+$bell->_setProperty('MatchCall', true);
+$bell->ApplyChanges();
+Kernel::advance(31);
+Kernel::$http = [];
+$cm("08.12.26 07:22:30;RING;4;0301234567;0309999999;SIP0;\n");
+Kernel::advance(15);
+check(count(telegramPhotos()) === 0, 'ohne eingetragene Rufnummer wird nichts erkannt');
+$bell->_setProperty('Number', '030 1234567');
+$bell->ApplyChanges();
+$cm("08.12.26 07:23:00;RING;5;0301234567;0309999999;SIP0;\n");
+Kernel::advance(15);
+check(count(telegramPhotos()) === 4, 'auch erkannt, wenn die Türsprechanlage diese Box anruft (RING)');
+
+scenario('40. Klingel: mehrere Rufnummern, interne Klingeltaste als Anrufer');
+$w = cameraWorld('2026-12-08 10:47:00', ['Count' => 1, 'BellCount' => 1]);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+$bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
+$bell = new Klingel($bellId);
+$bell->Create();
+$bell->_setProperty('Number', '026029924991, 12');
+$bell->_setProperty('CameraInstance', $w->cam->_id());
+$bell->ApplyChanges();
+$cm = fn (string $line) => $bell->ReceiveData(json_encode(['DataID' => '{018EF6B5-AB94-40C6-AA53-46943E824ACF}', 'Buffer' => $line]));
+Kernel::$http = [];
+$cm("08.12.26 10:47:00;DISCONNECT;0;0;\n");
+check($bell->_value('LetzterAnruf') === '08.12.26 10:47:00;DISCONNECT;0;0;', 'jede Zeile des Anrufmonitors wird angezeigt');
+$cm("08.12.26 10:47:05;RING;1;**12;026026867572;SIP0;\n");
+Kernel::advance(1);
+check($bell->_value('Klingel') === true && count(telegramPhotos()) === 2, 'Anrufer "**12" (Klingeltaste 12) erkannt');
+
+scenario('41. Klingel ändert keinen fremden Client Socket (z. B. vom FRITZ!Box-Modul)');
+Kernel::reset(\strtotime('2026-12-08 10:50:00'));
+$shared = Kernel::createInstance(0, 'Client Socket 7530 (FritzBox IO)', '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}', ['Host' => '192.168.2.1', 'Port' => 1012, 'Open' => true]);
+$fbio = Kernel::createInstance(0, 'FritzBox IO', '{FB-IO}');
+Kernel::$objects[$fbio]['parentIO'] = $shared;
+$bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
+Kernel::$objects[$bellId]['parentIO'] = $shared;
+$bell = new Klingel($bellId);
+$bell->Create();
+$bell->_setProperty('Host', '192.168.2.99');
+$bell->_setProperty('Number', '026029924991');
+$bell->ApplyChanges();
+check(Kernel::$objects[$shared]['props']['Host'] === '192.168.2.1' && $bell->_status() === 201, 'geteilter Socket bleibt auf 192.168.2.1, Klingel zeigt Fehler 201');
+$own = Kernel::createInstance(0, 'Client Socket Klingel', '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}', ['Host' => '', 'Port' => 0, 'Open' => false]);
+Kernel::$objects[$bellId]['parentIO'] = $own;
+$bell->ApplyChanges();
+check(Kernel::$objects[$own]['props']['Host'] === '192.168.2.99' && Kernel::$objects[$own]['props']['Port'] === 1012 && $bell->_status() === 102, 'eigener Socket wird auf 192.168.2.99:1012 gestellt');
+
+scenario('42. Klingel: eigener Text je Taste (Anrufmonitor = Eltern, VoIP-Skript = Mike)');
+$w = cameraWorld('2026-12-08 12:45:00', ['Count' => 1, 'BellCount' => 1, 'TelegramChatIDs' => '111']);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+$bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
+$bell = new Klingel($bellId);
+$bell->Create();
+$bell->_setProperty('Number', '026029924991');
+$bell->_setProperty('TextMonitor', 'Klingel Eltern, {zeit}');
+$bell->_setProperty('TextScript', 'Klingel Mike, {zeit}');
+$bell->_setProperty('CameraInstance', $w->cam->_id());
+$bell->ApplyChanges();
+Kernel::$http = [];
+$bell->ReceiveData(json_encode(['Buffer' => "08.12.26 12:45:00;CALL;1;11;026029924991;026026867572;SIP0;\n"]));
+Kernel::advance(1);
+check(count(telegramPhotos()) === 1 && telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'] === 'Klingel Eltern, 12:45', 'Taste 12 über Anrufmonitor: "Klingel Eltern, 12:45"');
+Kernel::advance(40);
+Kernel::$http = [];
+$bell->Ring();
+Kernel::advance(1);
+check(count(telegramPhotos()) === 1 && telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'] === 'Klingel Mike, 12:45' && $bell->_value('LetzteMeldung') === 'Klingel Mike, 12:45', 'Taste 11 über VoIP-Skript (AKLG_Ring): "Klingel Mike, 12:45"');
+Kernel::advance(40);
+$bell->RequestAction('CfgTextScript', 'Jemand für Mike an der Tür');
+Kernel::$http = [];
+$bell->Ring();
+Kernel::advance(1);
+check(telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'] === 'Jemand für Mike an der Tür', 'Text in der App änderbar');
+Kernel::advance(40);
+Kernel::$http = [];
+$bell->RingText('Paketbote');
+Kernel::advance(1);
+check(telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'] === 'Paketbote', 'AKLG_RingText mit eigenem Text');
+
+scenario('43. Kamera: Anzahl der Bilder ohne Obergrenze');
+$w = cameraWorld('2026-12-08 13:10:00', ['Count' => 1, 'TelegramChatIDs' => '111']);
+$w->cam->RequestAction('CfgCount', 250);
+$w->cam->RequestAction('CfgBellCount', 40);
+check(GetValue($w->cam->_vid('CfgCount')) === 250 && GetValue($w->cam->_vid('CfgBellCount')) === 40, 'Bilder pro Ereignis 250, beim Klingeln 40: keine Begrenzung');
+$w->cam->RequestAction('CfgCount', 0);
+check(GetValue($w->cam->_vid('CfgCount')) === 1, 'mindestens 1 Bild');
+$w->cam->RequestAction('CfgInterval', 500);
+check(GetValue($w->cam->_vid('CfgInterval')) === 30, 'andere Regler (Abstand) bleiben begrenzt');
+
+scenario('44. Haustür-Bilder im Ordner ablegen (immer), Tagesordner und Aufräumen');
+$dir = sys_get_temp_dir() . '/alarm-archiv-' . getmypid();
+@mkdir($dir . '/2026-10-01', 0777, true);
+file_put_contents($dir . '/2026-10-01/alt.jpg', JPEG);
+@mkdir($dir . '/Eigene Sachen', 0777, true);
+file_put_contents($dir . '/Eigene Sachen/foto.jpg', JPEG);
+$w = cameraWorld('2026-12-08 14:15:00', ['ArchiveEnabled' => true, 'ArchiveDir' => $dir . '/', 'ArchiveCount' => 3, 'ArchiveInterval' => 2, 'ArchiveKeepDays' => 30, 'OnDoor' => true, 'Count' => 1]);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+check($w->state() === 'Unscharf', 'Anlage unscharf');
+Kernel::$http = [];
+$w->open('Haustür');
+Kernel::advance(6);
+$files = glob($dir . '/2026-12-08/*.jpg');
+check(count($files) === 3 && basename($files[0]) === 'Haustuer_14-15-00_1.jpg' && file_get_contents($files[0]) === JPEG, 'unscharf: 3 Bilder in ' . basename($dir) . '/2026-12-08/Haustuer_14-15-00_1..3.jpg');
+check(count(telegramPhotos()) === 0, 'unscharf: kein Telegram (wie bisher nur Abwesend/Urlaub)');
+check(!is_dir($dir . '/2026-10-01') && is_file($dir . '/Eigene Sachen/foto.jpg'), 'Aufräumen: Tagesordner älter als 30 Tage gelöscht, fremder Ordner bleibt');
+$w->close('Haustür');
+$w->cam->RequestAction('CfgArchiveFolderFormat', 'd.m.Y');
+Kernel::advance(20);
+$w->open('Haustür');
+Kernel::advance(6);
+check(count(glob($dir . '/08.12.2026/*.jpg')) === 3, 'Ordnerformat d.m.Y: 08.12.2026');
+$w->close('Haustür');
+$w->cam->RequestAction('CfgArchiveEnabled', false);
+Kernel::advance(20);
+$w->open('Haustür');
+Kernel::advance(6);
+check(count(glob($dir . '/08.12.2026/*.jpg')) === 3, 'Schalter aus: nichts abgelegt');
+$w->close('Haustür');
+$w->cam->RequestAction('CfgArchiveEnabled', true);
+$w->cam->RequestAction('CfgArchiveFolderFormat', 'Y-m-d');
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+Kernel::$http = [];
+$w->open('Haustür');
+Kernel::advance(6);
+check(count(telegramPhotos()) === 2 && count(glob($dir . '/2026-12-08/*.jpg')) === 6, 'Abwesend: Telegram wie bisher und zusätzlich im Ordner');
+array_map('unlink', glob($dir . '/*/*'));
+array_map('rmdir', glob($dir . '/*'));
+@rmdir($dir);
+
+scenario('45. Klingel-Bilder: per Telegram und zusätzlich im eigenen Ordner');
+$base = sys_get_temp_dir() . '/alarm-klingel-' . getmypid();
+@mkdir($base . '/Klingel/2026-09-01', 0777, true);
+file_put_contents($base . '/Klingel/2026-09-01/alt.jpg', JPEG);
+$w = cameraWorld('2026-12-08 14:30:00', [
+    'ArchiveEnabled' => true, 'ArchiveDir' => $base . '/Haustuer', 'ArchiveKeepDays' => 30,
+    'BellArchiveEnabled' => true, 'BellArchiveDir' => $base . '/Klingel\\', 'BellArchiveCount' => 4, 'BellArchiveInterval' => 1,
+    'BellCount' => 2, 'BellInterval' => 3, 'TelegramChatIDs' => '111'
+]);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+$bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
+$bell = new Klingel($bellId);
+$bell->Create();
+$bell->_setProperty('TextScript', 'Klingel Mike, {zeit}');
+$bell->_setProperty('CameraInstance', $w->cam->_id());
+$bell->ApplyChanges();
+Kernel::$http = [];
+$bell->Ring();
+Kernel::advance(6);
+$files = glob($base . '/Klingel/2026-12-08/*.jpg');
+check(count(telegramPhotos()) === 2 && telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'] === 'Klingel Mike, 14:30 (1/2)', 'Telegram wie gehabt: 2 Bilder "Klingel Mike"');
+check(count($files) === 4 && basename($files[0]) === 'Klingel_14-30-00_1.jpg', 'zusätzlich 4 Bilder in Klingel/2026-12-08/Klingel_14-30-00_1..4.jpg');
+check(!is_dir($base . '/Haustuer/2026-12-08'), 'Haustür-Ordner bleibt leer (getrennte Ordner)');
+check(!is_dir($base . '/Klingel/2026-09-01'), 'Aufräumen gilt auch für den Klingel-Ordner');
+Kernel::advance(40);
+$w->cam->RequestAction('CfgOnBell', false);
+Kernel::$http = [];
+$bell->Ring();
+Kernel::advance(6);
+check(count(telegramPhotos()) === 0 && count(glob($base . '/Klingel/2026-12-08/*.jpg')) === 8, 'Telegram beim Klingeln aus: wird trotzdem abgelegt');
+Kernel::advance(40);
+$w->cam->RequestAction('CfgBellArchiveEnabled', false);
+$bell->Ring();
+Kernel::advance(6);
+check(count(glob($base . '/Klingel/2026-12-08/*.jpg')) === 8, 'Schalter Klingel-Ordner aus: nichts abgelegt');
+array_map('unlink', glob($base . '/*/*/*'));
+array_map('rmdir', glob($base . '/*/*'));
+array_map('rmdir', glob($base . '/*'));
+@rmdir($base);
+
+
+// ---------------------------------------------------------------- 46 Alarmanruf über VoIP
+scenario('46. Alarmanruf: Anrufkette, Bestätigung mit Taste 1');
+\VoipSim::reset();
+function callWorld(): World
+{
+    $w = new World('2026-12-07 22:59:30');
+    $props = ['CallVoIP' => Kernel::createInstance(0, 'VoIP', '{VOIP}'), 'CallTTS' => Kernel::createInstance(0, 'Text to Speech', '{TTS}')] + $GLOBALS['callProps'];
+    foreach ($props as $k => $v) {
+        $w->alarm->_setProperty($k, $v);
+    }
+    $w->alarm->ApplyChanges();
+    Kernel::flush();
+    return $w;
+}
+$callProps = ['CallPrefix' => '*122#', 'CallNumbers' => 'Mike 0171 1234567, Frau 0160/7654321', 'CallRingSeconds' => 20, 'CallRepeat' => 2, 'CallRounds' => 2];
+$w = callWorld();
+Kernel::advance(3 * 3600);
+$w->open('Wohnzimmer');
+check($w->state() === 'Alarm' && $w->notified('ALARM'), 'Alarm und Benachrichtigung');
+check(\VoipSim::$dialed === ['*122#01711234567'], 'wählt Mike mit Vorwahl *122# (ausgehende Rufnummer)');
+check(str_contains(\VoipSim::$tts[0][0] ?? '', 'Auslöser: Wohnzimmer') && str_contains(\VoipSim::$tts[0][0], 'Taste 1') && \VoipSim::$tts[0][2] === 6, 'Ansage per Text-to-Speech mit Auslöser und Taste: ' . (\VoipSim::$tts[0][0] ?? ''));
+Kernel::advance(21);
+check(count(\VoipSim::$dialed) === 2 && \VoipSim::$dialed[1] === '*122#01607654321', 'Mike geht nicht ran: nach 20 s Frau');
+check(\VoipSim::$conns[1]['Disconnected'] === true, 'erster Anruf aufgelegt');
+\VoipSim::$answer['01607654321'] = true;
+Kernel::advance(2);
+check(count(\VoipSim::$plays) === 1 && \VoipSim::$plays[0][0] === 2, 'Frau nimmt ab: Ansage läuft');
+$w->alarm->VoIPEvent('PlayFinish', 2, '');
+Kernel::advance(1);
+check(count(\VoipSim::$plays) === 2, 'Ansage wird wiederholt');
+$w->alarm->VoIPEvent('DTMF', 2, '5');
+check(\VoipSim::$conns[2]['Disconnected'] === false, 'falsche Taste: läuft weiter');
+$w->alarm->VoIPEvent('DTMF', 2, '1');
+Kernel::advance(30);
+check(\VoipSim::$conns[2]['Disconnected'] === true && count(\VoipSim::$dialed) === 2, 'Taste 1: aufgelegt, Kette beendet');
+check($w->notified('Frau hat den Alarm am Telefon bestätigt'), 'Hinweis "bestätigt"');
+check($w->state() === 'Alarm', 'Alarm selbst läuft weiter (nur der Anruf ist bestätigt)');
+
+scenario('47. Alarmanruf: niemand erreichbar, Durchgänge, Unscharf beendet');
+\VoipSim::reset();
+$w = callWorld();
+Kernel::advance(3 * 3600);
+$w->open('Küche');
+Kernel::advance(4 * 21 + 2);
+check(\VoipSim::$dialed === ['*122#01711234567', '*122#01607654321', '*122#01711234567', '*122#01607654321'], '2 Durchgänge über beide Nummern');
+check(count(\VoipSim::$dialed) === 4 && $w->notified('niemand hat mit Taste 1 bestätigt'), 'danach Ende mit Hinweis');
+Kernel::advance(60);
+check(count(\VoipSim::$dialed) === 4, 'kein weiterer Anruf');
+\VoipSim::reset();
+$w = callWorld();
+Kernel::advance(3 * 3600);
+$w->open('Küche');
+Kernel::advance(5);
+$w->press();
+Kernel::advance(60);
+check($w->state() === 'Unscharf' && count(\VoipSim::$dialed) === 1 && \VoipSim::$conns[1]['Disconnected'], 'Unscharf: Anruf aufgelegt, keine weiteren');
+
+scenario('48. Schalter: Anruf aus / Benachrichtigung aus, Testanruf');
+\VoipSim::reset();
+$w = callWorld();
+$w->alarm->RequestAction('CfgAlarmCall', false);
+$w->alarm->RequestAction('CfgAlarmNotify', false);
+Kernel::$notifications = [];
+Kernel::advance(3 * 3600);
+$w->open('Küche');
+check($w->state() === 'Alarm' && count(\VoipSim::$dialed) === 0, 'Anruf aus: kein Anruf');
+check(!$w->notified('ALARM'), 'Benachrichtigung aus: keine Alarm-Nachricht');
+check($w->a('Alarm') === true && $w->a('Alarmanruf') === false, 'Ausgang Alarm true, Ausgang Alarmanruf false');
+$w->press();
+$w->alarm->RequestAction('CfgAlarmCall', true);
+$w->alarm->RequestAction('CfgCallNumbers', 'Sohn 0152 111222');
+$msg = $w->alarm->TestCall();
+check(\VoipSim::$dialed === ['*122#0152111222'] && str_contains($msg, 'Sohn'), 'Testanruf nutzt Zielnummer aus der Variable: ' . $msg);
+check(str_contains(\VoipSim::$tts[0][0], 'TEST'), 'Testansage');
+
+
+scenario('49. Testanruf meldet Einrichtungsfehler (v1.6.1)');
+\VoipSim::reset();
+$w = callWorld();
+$voip = $w->alarm->_getProperty('CallVoIP');
+Kernel::$objects[$voip]['props']['ScriptID'] = 50221;
+$msg = $w->alarm->TestCall();
+check(str_contains($msg, '#50221') && str_contains($msg, 'existiert nicht'), 'gelöschtes Abarbeitungsskript wird gemeldet');
+$sid = Kernel::newId();
+Kernel::$objects[$sid] = ['type' => 3, 'parent' => 0, 'ident' => '', 'name' => 'VoIP', 'content' => '<?php AKLG_Ring(1);'];
+Kernel::$objects[$voip]['props']['ScriptID'] = $sid;
+Kernel::advance(60);
+\VoipSim::reset();
+$msg = $w->alarm->TestCall();
+check(str_contains($msg, 'fehlt die Zeile ALARM_VoIPEvent'), 'Skript ohne ALARM_VoIPEvent wird gemeldet');
+Kernel::$objects[$sid]['content'] = '<?php ALARM_VoIPEvent($id, $_IPS["EVENT"], $_IPS["CONNECTION"], "");';
+Kernel::advance(60);
+\VoipSim::reset();
+$msg = $w->alarm->TestCall();
+check(!str_contains($msg, 'Achtung'), 'alles richtig: keine Warnung: ' . $msg);
+Kernel::$objects[$voip]['status'] = 104;
+$msg = $w->alarm->TestCall();
+check(str_contains($msg, 'nicht aktiv'), 'VoIP-Instanz nicht aktiv wird gemeldet');
+Kernel::$objects[$voip]['status'] = 102;
+Kernel::advance(60);
+\VoipSim::reset();
+Kernel::advance(2);
+$w->alarm->TestCall();
+$c = array_key_last(\VoipSim::$conns);
+\VoipSim::$conns[$c]['Disconnected'] = true;
+Kernel::advance(2);
+check(str_contains($w->alarm->_value('Protokoll'), 'abgelehnt oder besetzt'), 'Abgelehnter Anruf steht im Protokoll');
+
+
+scenario('50. Eigene Rufnummer im Vorwahl-Feld wird ignoriert (v1.6.2)');
+\VoipSim::reset();
+$w = callWorld();
+$w->alarm->RequestAction('CfgCallPrefix', '026026867023');
+$msg = $w->alarm->TestCall();
+check(\VoipSim::$dialed === ['01711234567'], 'wählt nur die Zielnummer: ' . implode(',', \VoipSim::$dialed));
+check(str_contains($msg, 'keine Rufnummer'), 'Popup warnt vor Rufnummer im Vorwahl-Feld');
+Kernel::advance(60);
+\VoipSim::reset();
+$w->alarm->RequestAction('CfgCallPrefix', '*122#');
+$msg = $w->alarm->TestCall();
+check(\VoipSim::$dialed === ['*122#01711234567'] && !str_contains($msg, 'keine Rufnummer'), 'Vorwahl-Code *122# bleibt');
+
+
+scenario('51. Ansage wird ins VoIP-Format umgewandelt (v1.6.3)');
+\VoipSim::reset();
+$w = callWorld();
+$w->alarm->TestCall();
+$file = \VoipSim::$tts[0][1] ?? '';
+$out = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'media' . DIRECTORY_SEPARATOR . 'alarmanruf_' . $w->alarm->_id() . '.wav';
+$h = is_file($out) ? unpack('a4riff/Vsize/a4wave/a4fmt/Vfsize/vformat/vch/Vrate/Vbr/vblock/vbits/a4data/Vdsize', file_get_contents($out, false, null, 0, 44)) : [];
+check(($h['rate'] ?? 0) === 8000 && $h['bits'] === 16 && $h['ch'] === 1 && $h['fsize'] === 16 && $h['data'] === 'data', 'Ausgabe: 8000 Hz, 16 Bit, mono, 44-Byte-Kopf');
+check(abs(($h['dsize'] ?? 0) - 32000) <= 4, '2 s Ansage = 32000 Byte: ' . ($h['dsize'] ?? 0));
+\VoipSim::$answer['01711234567'] = true;
+Kernel::advance(1);
+check(count(\VoipSim::$plays) === 0, 'direkt beim Abnehmen noch keine Ansage');
+Kernel::advance(1);
+check(count(\VoipSim::$plays) === 1 && \VoipSim::$plays[0][1] === $out, 'eine Sekunde später: Ansage mit umgewandelter Datei');
+check(str_contains($w->alarm->_value('Protokoll'), 'Quelle 22050 Hz, 16 Bit, 2 Kanäle'), 'Protokoll nennt das Quellformat');
+
+
+\VoipSim::reset();
+$w = callWorld();
+Kernel::$objects[$w->alarm->_getProperty('CallTTS')]['status'] = 104;
+$msg = $w->alarm->TestCall();
+check(str_contains($msg, 'Text-to-Speech-Instanz') && str_contains($msg, 'nicht aktiv'), 'TTS-Instanz inaktiv wird gemeldet');
+
+
+scenario('52. Variablen in Ordnern (v1.7): verschoben, IDs bleiben, in der App bedienbar');
+// Ausgangslage wie bis v1.6: alles direkt unter der Instanz, alte Namen, eigene Aktion auf einer Variable
+$w = new World('2026-12-08 16:00:00', ['UseFolders' => false]);
+$aid = $w->alarmId;
+$direct = fn () => array_values(array_filter(array_keys(Kernel::$objects), fn ($id) => Kernel::$objects[$id]['parent'] === $aid));
+$before = [];
+foreach ($direct() as $id) {
+    $before[Kernel::$objects[$id]['ident']] = $id;
+}
+check(count($before) === 82 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 82 Variablen direkt unter der Alarmzentrale');
+Kernel::$objects[$before['CfgNightStart']]['name'] = 'Einstellung: Nacht ab';
+Kernel::$objects[$before['CfgExitDelay']]['name'] = 'Meine Ausgangszeit';
+Kernel::$objects[$before['CfgUsePushover']]['customAction'] = 77777;
+
+$w->alarm->_setProperty('UseFolders', true);
+$w->alarm->ApplyChanges();
+$after = [];
+foreach (array_keys($before) as $ident) {
+    $after[$ident] = $w->alarm->_vid($ident);
+}
+check($after === $before, 'alle 82 Variablen haben dieselbe ID wie vorher');
+$names = array_map(fn ($id) => Kernel::$objects[$id]['name'], $direct());
+sort($names);
+check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 4 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
+$folderOf = fn (string $ident) => IPS_GetName(IPS_GetParent($after[$ident]));
+check($folderOf('Zustand') === 'Status' && $folderOf('Alarmanruf') === 'Ausgänge' && $folderOf('ProtokollLeeren') === 'Protokoll' && $folderOf('CfgLogSize') === 'Protokoll', 'Status, Ausgänge, Protokoll richtig einsortiert');
+check($folderOf('CfgNightStart') === 'Nacht' && $folderOf('CfgCallNumbers') === 'Alarmanruf' && $folderOf('CfgTextAlarm') === 'Ansagetexte' && $folderOf('CfgMonitorSabotage') === 'Überwachung & Licht', 'Einstellungen in Unterordnern');
+$settings = IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid);
+check(Kernel::$objects[$settings]['type'] === OBJECTTYPE_INSTANCE && count(IPS_GetChildrenIDs($settings)) === 7, 'Einstellungen ist ein Dummy-Ordner mit 7 Unterordnern (Kachel-Visu zeigt keine Kategorie unter einer Instanz)');
+$cfgCount = 0;
+foreach ($after as $ident => $id) {
+    $cfgCount += strpos($ident, 'Cfg') === 0 ? 1 : 0;
+}
+check($cfgCount === 65, '65 Einstellungen');
+check(Kernel::$objects[$after['CfgNightStart']]['name'] === 'Nacht ab' && Kernel::$objects[$after['CfgExitDelay']]['name'] === 'Meine Ausgangszeit', 'Präfix "Einstellung:" entfällt, eigener Name bleibt');
+check(Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777, 'eigene Aktion auf einer Variable bleibt');
+
+visuAction($after['CfgExitDelay'], 20);
+check($w->a('CfgExitDelay') === 20 && str_contains($w->a('Protokoll'), 'Einstellung geändert: Scharfschalten / Meine Ausgangszeit'), 'Einstellung im Ordner in der App geändert (über das Aktionsskript)');
+visuAction($after['CfgNightStart'], '23:15');
+check(date('H:i', $w->a('CfgNightStart')) === '23:15', 'Uhrzeit im Ordner änderbar');
+visuAction($before['Modus'], 1);
+check($w->state() === 'Ausgangsverzögerung' && GetValue($after['Zustand']) === 1, 'Bedienung direkt an der Instanz, Status im Ordner wird geschrieben');
+Kernel::advance(25);
+check($w->state() === 'Abwesend scharf' && GetValue($after['Abwesend']) === true, 'nach 20 s scharf, Ausgang Abwesend im Ordner true');
+visuAction($after['ProtokollLeeren'], 0);
+check(str_contains($w->a('Protokoll'), 'Protokoll geleert'), 'Protokoll leeren aus dem Ordner');
+
+// Formular speichern und Neustart: keine Duplikate, IDs bleiben
+$count = count(Kernel::$objects);
+$w->alarm->ApplyChanges();
+check(GetValue($after['CfgExitDelay']) === 20, 'Werte bleiben beim Übernehmen erhalten');
+// Neustart (in der Nachbildung ohne gespeicherte Attribute, daher nur Objekte prüfen)
+$restart = new Alarmzentrale($aid);
+Kernel::$runlevel = 10102; // Symcon startet noch
+$restart->Create();
+$restart->ApplyChanges();
+check(count(Kernel::$objects) === $count && IPS_GetParent($after['CfgNightStart']) !== $aid, 'beim Start: Variablen bleiben in den Ordnern, keine Duplikate');
+Kernel::$runlevel = KR_READY;
+$restart->MessageSink(time(), 0, IPS_KERNELSTARTED, []);
+$w->alarm = $restart;
+check(count(Kernel::$objects) === $count, 'erneutes Übernehmen und Neustart: keine doppelten Variablen oder Ordner');
+$same = true;
+foreach ($before as $ident => $id) {
+    $same = $same && $restart->_vid($ident) === $id;
+}
+check($same && $folderOf('CfgNightStart') === 'Nacht', 'IDs und Ordner nach Neustart unverändert');
+
+$restart->_setProperty('ShowSettings', false);
+$restart->ApplyChanges();
+check(Kernel::$objects[$settings]['hidden'] === true && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) !== false, 'Einstellungen in der App ausblenden: nur der Einstellungsordner wird versteckt');
+visuAction($after['CfgAlarmDuration'], 300);
+check($w->a('CfgAlarmDuration') === 300, 'ausgeblendet trotzdem änderbar');
+
+$restart->_setProperty('UseFolders', false);
+$restart->ApplyChanges();
+$back = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $direct());
+check(count($back) === 82 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
+check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777 && $restart->_vid('CfgExitDelay') === $before['CfgExitDelay'], 'IDs gleich, eigene Aktion bleibt');
+visuAction($after['CfgExitDelay'], 40);
+check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
+
+
+
+scenario('53. Simulation und Kamera: Einstellungen in Ordnern (v1.8)');
+$w = cameraWorld('2026-12-08 16:00:00');
+foreach (['Simulation' => [$w->sim, $w->simId, 27, ['Aktiv', 'Urlaub', 'Status'], ['CfgSunsetOffset' => 'Zeiten', 'CfgMusicVolume' => 'Musik', 'CfgBarkValue' => 'Hundebellen', 'CfgAudioVacationOnly' => 'Urlaub', 'CfgMaxOff' => 'Lichter'], 'CfgMusicVolume', 'Einstellung: Musik Lautstärke', 'Lautstärke'],
+          'Kamera' => [$w->cam, $w->cam->_id(), 17, ['Aktiv', 'Status', 'LetztesArchivbild'], ['CfgCount' => 'Alarm & Haustür', 'CfgBellArchiveDir' => 'Klingel', 'CfgArchiveKeepDays' => 'Ablage allgemein'], 'CfgBellArchiveDir', 'Einstellung: Bildordner Klingel', 'Bildordner']] as $label => [$mod, $iid, $nCfg, $directIdents, $expect, $renIdent, $oldName, $newName]) {
+    // Ausgangslage wie bis v1.7: Ordner aus, alter Name
+    $mod->_setProperty('UseFolders', false);
+    $mod->ApplyChanges();
+    $kids = fn () => array_values(array_filter(array_keys(Kernel::$objects), fn ($id) => Kernel::$objects[$id]['parent'] === $iid && Kernel::$objects[$id]['type'] === OBJECTTYPE_VARIABLE));
+    $before = [];
+    foreach ($kids() as $id) {
+        $before[Kernel::$objects[$id]['ident']] = $id;
+    }
+    Kernel::$objects[$before[$renIdent]]['name'] = $oldName;
+    check(count($before) === $nCfg + 3, $label . ': vorher ' . count($before) . ' Variablen direkt an der Instanz');
+    $mod->_setProperty('UseFolders', true);
+    $mod->ApplyChanges();
+    $direct = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $kids());
+    sort($direct);
+    $sortedExpect = $directIdents;
+    sort($sortedExpect);
+    $same = true;
+    foreach ($before as $ident => $id) {
+        $same = $same && $mod->_vid($ident) === $id;
+    }
+    check($direct === $sortedExpect && $same, $label . ': direkt nur ' . implode(', ', $directIdents) . ', alle IDs gleich');
+    $ok = true;
+    foreach ($expect as $ident => $folder) {
+        $ok = $ok && IPS_GetName(IPS_GetParent($before[$ident])) === $folder && IPS_GetName(IPS_GetParent(IPS_GetParent($before[$ident]))) === 'Einstellungen';
+    }
+    check($ok && Kernel::$objects[$before[$renIdent]]['name'] === $newName, $label . ': Einstellungen › Unterordner, Name gekürzt');
+    $count = count(Kernel::$objects);
+    $mod->ApplyChanges();
+    check(count(Kernel::$objects) === $count, $label . ': erneutes Übernehmen ohne Duplikate');
+}
+visuAction($before['CfgArchiveKeepDays'], 14);
+check($w->cam->_value('CfgArchiveKeepDays') === 14, 'Kamera: Einstellung im Ordner in der App änderbar');
+visuAction($w->sim->_vid('CfgMusicVolume'), 45);
+check($w->sim->_value('CfgMusicVolume') === 45, 'Simulation: Einstellung im Ordner in der App änderbar');
+visuAction($w->sim->_vid('Aktiv'), true);
+check($w->sim->_value('Aktiv') === true, 'Simulation aktiv bleibt direkt bedienbar');
+$w->sim->_setProperty('ShowSettings', false);
+$w->sim->ApplyChanges();
+check(Kernel::$objects[IPS_GetObjectIDByIdent('OrdnerEinstellungen', $w->simId)]['hidden'] === true, 'Simulation: Einstellungen ausblendbar');
+
+
+scenario('54. Update von v1.7/v1.8: Kategorie "Einstellungen" wird Dummy-Ordner (v1.8.1)');
+$w = new World('2026-12-08 16:00:00');
+$aid = $w->alarmId;
+$old = IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid);
+Kernel::$objects[$old]['type'] = 0; // so hat v1.7/v1.8 ihn angelegt
+unset(Kernel::$objects[$old]['moduleID']);
+Kernel::$objects[$old]['name'] = 'Meine Einstellungen';
+$subs = IPS_GetChildrenIDs($old);
+$exit = $w->alarm->_vid('CfgExitDelay');
+$w->alarm->ApplyChanges();
+$new = IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid);
+check(Kernel::$objects[$new]['type'] === OBJECTTYPE_INSTANCE && !isset(Kernel::$objects[$old]), 'Kategorie durch Dummy-Ordner ersetzt');
+$kids = IPS_GetChildrenIDs($new);
+sort($kids);
+sort($subs);
+check($kids === $subs && count($kids) === 7 && Kernel::$objects[$new]['name'] === 'Meine Einstellungen', 'Unterordner (gleiche IDs) und eigener Name übernommen');
+check($w->alarm->_vid('CfgExitDelay') === $exit && IPS_GetName(IPS_GetParent($exit)) === 'Scharfschalten', 'Einstellungs-Variablen unverändert');
+visuAction($exit, 25);
+check($w->a('CfgExitDelay') === 25, 'weiter in der App änderbar');
+
+scenario('55. Haustür-Ablage: Test-Knopf und sichtbare Gründe (v1.8.2)');
+$dir = sys_get_temp_dir() . '/alarm-diag-' . getmypid();
+$w = cameraWorld('2026-12-08 17:00:00', ['ArchiveEnabled' => false, 'ArchiveDir' => $dir . '\\']);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+check(str_contains($w->cam->TestArchive('door'), 'Schalter "Im Ordner ablegen (jedes Öffnen)" ist aus'), 'Test-Knopf nennt den ausgeschalteten Schalter');
+$w->cam->RequestAction('CfgArchiveEnabled', true);
+$msg = $w->cam->TestArchive('door');
+check(str_starts_with($msg, 'Testbild gespeichert') && count(glob($dir . '/2026-12-08/Haustuer_*.jpg')) === 1, 'Test-Knopf legt ein Haustür-Bild ab: ' . $msg);
+$w->cam->RequestAction('CfgArchiveDir', '');
+$w->open('Haustür');
+Kernel::advance(3);
+check(str_contains($w->cam->_value('Status'), 'kein Bildordner'), 'Schalter an, aber kein Ordner: Grund im Status der Kamera');
+$w->close('Haustür');
+$w->alarm->_setProperty('CameraInstance', 0);
+$w->alarm->ApplyChanges();
+Kernel::advance(20);
+$w->open('Haustür');
+check(str_contains($w->a('Protokoll'), 'keine Kamera-Instanz verknüpft'), 'Alarmzentrale ohne Kamera-Verknüpfung: Hinweis im Protokoll');
+array_map('unlink', glob($dir . '/*/*'));
+array_map('rmdir', glob($dir . '/*'));
+@rmdir($dir);
+
+
+scenario('56. Quittieren in der Eingangsverzögerung (Abwesend/Urlaub): sofort unscharf, nichts folgt (v1.8.3)');
+foreach ([false, true] as $vac) {
+    $w = new World('2026-12-08 17:00:00', [], []);
+    $call = 0;
+    $w->alarm->RequestAction('Modus', $vac ? 3 : 1);
+    Kernel::advance(61);
+    check($w->state() === ($vac ? 'Urlaub scharf' : 'Abwesend scharf'), ($vac ? 'Urlaub' : 'Abwesend') . ' scharf');
+    Kernel::$pushTargets = [];
+    $w->open('Haustür');
+    check($w->state() === 'Eingangsverzögerung', 'Haustür: Eingangsverzögerung');
+    check($w->notified('Quittieren'), 'Mitteilung mit Hinweis auf Quittieren');
+    check(in_array($w->alarm->_vid('Quittieren'), Kernel::$pushTargets, true), 'Antippen der Mitteilung öffnet Quittieren');
+    Kernel::advance(6);
+    Kernel::$notifications = [];
+    visuAction($w->alarm->_vid('Quittieren'), 1);
+    Kernel::flush();
+    check($w->state() === 'Unscharf' && $w->v($w->hint) === false, 'Quittieren: sofort unscharf, Hinweislicht aus');
+    check($w->notified('Quittiert'), 'Bestätigung aufs Handy');
+    $echo = count(Kernel::$echo);
+    Kernel::advance(300);
+    check($w->a('Alarm') === false && $w->a('Alarmanruf') === false && !$w->notified('ALARM: '), 'kein Alarm, kein Anruf, kein Alarm-Push');
+    check($w->v($w->hint) === false, 'Hinweislicht bleibt aus');
+    check(str_contains($w->a('Protokoll'), 'Quittieren gedrückt'), 'Protokoll zeigt den Tipp auf Quittieren');
+}
+// Blink-Timer läuft weiter, obwohl der Zustand keine Eingangsverzögerung ist: schaltet sich selbst aus.
+$w = new World('2026-12-08 17:00:00');
+IPS_SetProperty($w->alarmId, 'HintLight', $w->hint);
+$w->alarm->RequestAction('T_Blink', 0);
+check($w->v($w->hint) === false, 'verirrtes Blinken außerhalb der Eingangsverzögerung: Licht aus');
+
+
+scenario('57. Quittieren mit einem Tipp, Hinweislicht für Homematic (v1.8.5)');
+$w = new World('2026-12-08 18:00:00', [], []);
+$w->alarm->RequestAction('Modus', 3);
+Kernel::advance(61);
+Kernel::$actions = [];
+$w->open('Haustür');
+Kernel::advance(10);
+$switches = count(array_filter(Kernel::$actions, fn ($a) => $a[0] === $w->hint));
+check($switches >= 3 && $switches <= 5, 'Blinktakt 3 s: in 10 s nur ' . $switches . ' Schaltbefehle (vorher 10)');
+visuAction($w->alarm->_vid('Quittieren'), 1);
+Kernel::flush();
+check($w->state() === 'Unscharf' && $w->v($w->hint) === false, 'ein Tipp: sofort unscharf, Hinweislicht aus');
+Kernel::advance(300);
+check($w->a('Alarm') === false && !$w->notified('ALARM: '), 'kein Alarm, kein Anruf');
+$w = new World('2026-12-08 18:00:00', [], []);
+$w->alarm->RequestAction('CfgHintBlinkInterval', 0);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+Kernel::$actions = [];
+$w->open('Haustür');
+Kernel::advance(20);
+check($w->v($w->hint) === true && count(array_filter(Kernel::$actions, fn ($a) => $a[0] === $w->hint)) === 1, 'Blinktakt 0: Dauerlicht, ein einziger Schaltbefehl');
+$w->alarm->RequestAction('CfgHintLightEnabled', false);
+check($w->v($w->hint) === false, 'Schalter Hinweislicht aus: Licht sofort aus');
+
+
+scenario('58. Zweite Alarmzentrale wird als Störung gemeldet (v1.8.6)');
+$w = new World('2026-12-08 18:00:00');
+check($w->a('Stoerung') === false, 'eine Alarmzentrale: keine Störung');
+$second = Kernel::createInstance(0, 'Alarmzentrale Kopie', '{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
+$w->alarm->RequestAction('T_Watchdog', 0);
+check($w->a('Stoerung') === true && str_contains($w->a('StoerungText'), 'Mehrere Alarmzentralen'), 'zweite Instanz: Störung mit Hinweis');
+check(str_contains($w->a('Protokoll'), 'Mehrere Alarmzentralen'), 'Hinweis im Protokoll');
+
+
+scenario('59. Anwesenheit im Protokoll: eigenes Protokoll mit WLAN-Aussetzern, Kommen/Gehen bei der Alarmzentrale (v1.8.7)');
+$w = new World('2026-12-09 10:00:00');
+$pl = fn () => $w->p('Protokoll');
+check(str_contains($pl(), 'Mike: Start, Handy im WLAN'), 'Start: Ausgangslage je Person im Anwesenheit-Protokoll');
+check(!str_contains($w->a('Protokoll'), 'Start, Handy'), 'Startzeilen nicht im Alarmzentrale-Protokoll');
+// Kurzer Aussetzer: 3 min weg, Karenzzeit 10 min
+$w->phone('Mike', false);
+check(str_contains($pl(), 'Mike: Handy nicht mehr im WLAN, gilt als gegangen in 10 min'), 'Handy weg: Zeile mit Karenzzeit');
+Kernel::advance(180);
+$w->phone('Mike', true);
+check(str_contains($pl(), 'Mike: Handy wieder im WLAN nach 3 min') && str_contains($pl(), 'Aussetzer'), 'zurück nach 3 min: als Aussetzer protokolliert');
+check(preg_match('/\d\d\.\d\d\. \d\d:\d\d:\d\d/', $pl()) === 1, 'Anwesenheit-Protokoll mit Sekunden');
+check(!str_contains($w->a('Protokoll'), 'Aussetzer') && !str_contains($w->a('Protokoll'), 'Mike gegangen'), 'Aussetzer nicht bei der Alarmzentrale');
+// Richtig gegangen
+$w->phone('Mike', false);
+Kernel::advance(11 * 60);
+check(str_contains($pl(), 'Mike gegangen (Handy seit 10:03 nicht im WLAN, Karenzzeit 10 min)'), 'nach Karenzzeit: gegangen, mit Uhrzeit, seit wann weg');
+check(str_contains($w->a('Protokoll'), 'Mike gegangen (seit 10:03 nicht im WLAN)') && str_contains($w->a('Protokoll'), 'Anwesenheit'), 'Alarmzentrale: Mike gegangen, Kategorie Anwesenheit');
+$last = $w->a('LetztesEreignis');
+check(!str_contains($last, 'gegangen'), 'Letztes Ereignis bleibt bei Alarm-Ereignissen');
+// Alle weg
+$w->phone('Frau', false);
+$w->phone('Sohn', false);
+Kernel::advance(11 * 60);
+check(str_contains($pl(), 'Niemand mehr zuhause') && str_contains($w->a('Protokoll'), 'Niemand mehr zuhause'), 'alle weg: in beiden Protokollen');
+check($w->state() !== 'Unscharf', 'Anlage schaltet wie bisher automatisch scharf: ' . $w->state());
+Kernel::advance(2 * 3600);
+$w->phone('Frau', true);
+Kernel::advance(20);
+check(str_contains($pl(), 'Frau angekommen (Handy im WLAN, war 2 h'), 'Ankunft mit Dauer der Abwesenheit');
+$html = $w->a('Protokoll');
+check(str_contains($html, 'Frau angekommen (erste Person zurück)'), 'Alarmzentrale: erste Person zurück');
+$w->phone('Sohn', true);
+check(str_contains($w->a('Protokoll'), 'Sohn angekommen') && !str_contains($w->a('Protokoll'), 'Sohn angekommen (erste'), 'zweite Person: ohne "erste Person zurück"');
+// Schalter
+$w->alarm->RequestAction('CfgLogPresence', false);
+check(!str_contains($w->a('Protokoll'), 'angekommen'), 'Alarmzentrale: Anwesenheit ausblendbar');
+$w->alarm->RequestAction('CfgLogPresence', true);
+$w->pres->RequestAction('CfgLogWlan', false);
+check(!str_contains($pl(), 'Aussetzer') && str_contains($pl(), 'Frau angekommen'), 'Anwesenheit ohne WLAN-Details: nur Kommen/Gehen');
+$w->pres->RequestAction('CfgLogToAlarm', false);
+$w->phone('Mike', true);
+check(str_contains($pl(), 'Mike angekommen') && !str_contains($w->a('Protokoll'), 'Mike angekommen'), 'Weitergabe an die Alarmzentrale abschaltbar');
+APRES_ClearLog($w->presId);
+check(!str_contains($pl(), 'angekommen') && str_contains($pl(), 'Protokoll geleert'), 'Protokoll leeren');
+// FRITZ!Box-Störung
+$w = new World('2026-12-09 10:00:00');
+$w->pres->_setProperty('MaxDataAge', 5);
+$w->pres->ApplyChanges();
+Kernel::advance(6 * 60);
+check(str_contains($w->p('Protokoll'), 'Störung: FRITZ!Box'), 'alte FRITZ!Box-Daten: Störung im Anwesenheit-Protokoll');
+$w->phone('Mike', true);
+check(str_contains($w->p('Protokoll'), 'FRITZ!Box-Daten wieder in Ordnung'), 'neue Daten: wieder in Ordnung');
+
+
+scenario('60. Protokoll vollständig: Melder, Mitteilungen, Ansagen, Kamera, Klingel, Störung behoben, Simulation (v1.8.8)');
+$w = cameraWorld('2026-12-09 12:00:00', ['SnapshotURL' => '', 'Host' => '192.168.178.60', 'HomePreset' => 3, 'TelegramChatIDs' => '111', 'Count' => 1], ['Mike']);
+$log = fn () => $w->a('Protokoll');
+$rows = json_decode((fn () => $this->ReadPropertyString('Sensors'))->call($w->alarm), true);
+foreach ($rows as &$row) {
+    $row['Preset'] = $row['Name'] === 'Küche' ? 2 : 0;
+}
+unset($row);
+$w->alarm->_setProperty('Sensors', json_encode($rows));
+$flur = echoDevice('Echo Flur', 30);
+$w->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'Flur', 'InstanceID' => $flur]]));
+$w->alarm->ApplyChanges();
+Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/' => [200, JPEG]];
+// Melder nur solange scharf
+$w->open('Wohnzimmer');
+$w->close('Wohnzimmer');
+check(!str_contains($log(), 'Wohnzimmer geöffnet'), 'unscharf: Fenster auf/zu steht nicht im Protokoll');
+$w->alarm->RequestAction('Modus', 2);
+check(str_contains($log(), 'Anwesenheitssimulation') === false, 'Nacht: keine Simulation');
+check(str_contains($log(), 'Ansage auf Echo Flur'), 'Ansage im Protokoll mit Gerät');
+$w->set($w->shutter['Schlafzimmer 1'], 0.1);
+$w->open('Schlafzimmer 1');
+check(str_contains($log(), 'Schlafzimmer 1 geöffnet (Nacht scharf)'), 'scharf: Fenster geöffnet mit Zustand');
+check(str_contains($log(), 'Schlafzimmer 1 geöffnet: kein Alarm, Rollladen unten'), 'Vermerk, warum kein Alarm');
+$w->close('Schlafzimmer 1');
+check(str_contains($log(), 'Schlafzimmer 1 geschlossen (Nacht scharf)'), 'scharf: geschlossen');
+// Alarm: Mitteilungen, Kamera-Schwenk, Telegram-Fehler
+Kernel::$httpReplies['https://api.telegram.org/'] = [401, '{"ok":false}'];
+$w->open('Küche');
+Kernel::advance(1);
+check(str_contains($log(), '„ALARM“ an App: ALARM: Küche'), 'Mitteilung: was an welchen Weg ging');
+check(str_contains($log(), 'Telegram fehlgeschlagen (HTTP 401, Token prüfen): ALARM'), 'Telegram-Fehler mit Hinweis');
+check(str_contains($log(), 'Kamera schwenkt auf Preset 2: ALARM: Küche'), 'Kamera-Schwenk im Protokoll');
+Kernel::advance(5);
+check(str_contains($log(), 'Telegram-Bild fehlgeschlagen (HTTP 401, Benutzer/Passwort prüfen): ALARM: Küche'), 'Telegram-Bild fehlgeschlagen im Protokoll');
+check(substr_count($log(), 'Telegram-Bild fehlgeschlagen') === 1, 'nur einmal je Bilderserie');
+check(str_contains($log(), 'Kamera zurück in Grundstellung (Preset 3)'), 'Rückfahrt in Grundstellung (Info)');
+unset(Kernel::$httpReplies['https://api.telegram.org/']);
+// PTZ-Fehler
+Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/PTZCtrl/' => [401, ''], 'http://192.168.178.60/ISAPI/' => [200, JPEG]];
+ACAM_GotoPreset($w->cam->_id(), 1);
+check(str_contains($log(), 'Kamera konnte Preset 1 nicht anfahren (HTTP 401, Benutzer/Passwort prüfen)'), 'fehlgeschlagener Schwenk im Protokoll');
+Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/' => [200, JPEG]];
+// Ablage im Ordner
+$dir = sys_get_temp_dir() . '/alarm-log60-' . getmypid();
+$w->cam->RequestAction('CfgArchiveDir', $dir);
+$w->cam->RequestAction('CfgArchiveEnabled', true);
+$w->cam->RequestAction('CfgArchiveCount', 2);
+$w->alarm->RequestAction('Quittieren', 1);
+$w->open('Haustür');
+Kernel::advance(10);
+check(str_contains($log(), 'Haustür: 2 Bilder abgelegt in ' . $dir), 'Haustür-Bilder im Ordner: Anzahl und Ort');
+array_map('unlink', glob($dir . '/*/*.jpg'));
+array_map('rmdir', glob($dir . '/*'));
+@rmdir($dir);
+// Klingel
+$bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
+$bell = new Klingel($bellId);
+$bell->Create();
+$bell->_setProperty('TextScript', 'Klingel Mike, {zeit}');
+$bell->ApplyChanges();
+$bell->Ring();
+check(str_contains($log(), 'Klingel Mike, ' . date('H:i')), 'Klingeln im Protokoll');
+// Störung behoben
+$w->set($w->maint['Wohnzimmer']['UNREACH'], true);
+check(str_contains($log(), 'Störung: Nicht erreichbar: Wohnzimmer'), 'Störung');
+$w->set($w->maint['Wohnzimmer']['UNREACH'], false);
+check(str_contains($log(), 'Störung behoben: Nicht erreichbar: Wohnzimmer') && str_contains($log(), 'Behoben'), 'Störung behoben (grün)');
+// Simulation an/aus
+$w->phone('Mike', false);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+check(str_contains($log(), 'Anwesenheitssimulation an'), 'Simulation an');
+$w->alarm->RequestAction('Modus', 0);
+check(str_contains($log(), 'Anwesenheitssimulation aus'), 'Simulation aus');
+// Schalter je Gruppe, Fehler bleiben
+foreach (['CfgLogSensors' => 'geöffnet (', 'CfgLogMessages' => '„ALARM“ an App', 'CfgLogCamera' => 'Kamera schwenkt', 'CfgLogBell' => 'Klingel Mike', 'CfgLogSimulation' => '>Anwesenheitssimulation an<'] as $cfg => $needle) {
+    $w->alarm->RequestAction($cfg, false);
+    check(!str_contains($log(), $needle), $cfg . ' aus: ausgeblendet');
+    $w->alarm->RequestAction($cfg, true);
+}
+$w->alarm->RequestAction('CfgLogMessages', false);
+$w->alarm->RequestAction('CfgLogCamera', false);
+check(str_contains($log(), 'Telegram fehlgeschlagen') && str_contains($log(), 'Kamera konnte Preset 1 nicht'), 'Fehler stehen immer drin');
+check(!str_contains($w->a('LetztesEreignis'), 'Klingel') && !str_contains($w->a('LetztesEreignis'), 'Simulation'), 'Letztes Ereignis bleibt bei den wichtigen Ereignissen');
+
+echo "\n$passed bestanden, $failures fehlgeschlagen\n";
+exit($failures > 0 ? 1 : 0);

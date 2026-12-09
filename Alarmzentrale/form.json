@@ -1,0 +1,818 @@
+{
+    "elements": [
+        {
+            "type": "ExpansionPanel",
+            "caption": "Verknüpfungen",
+            "expanded": true,
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Alle Zeiten und Schalter gibt es zusätzlich als Variablen im Ordner \"Einstellungen\" unter der Instanz. Sie lassen sich in der App und per Skript ändern und haben Vorrang. Der Wert hier im Formular ist der Startwert und wird beim Speichern übernommen, wenn er hier geändert wurde."
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "PresenceInstance",
+                    "caption": "Anwesenheit (Instanz dieses Moduls)"
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "SimulationInstance",
+                    "caption": "Anwesenheitssimulation (optional)"
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "CameraInstance",
+                    "caption": "Kamera-Instanz (optional, Bilder per Telegram)"
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "VacationVariable",
+                    "caption": "Deine Urlaubsvariable (optional): true = Abwesend wird automatisch als Urlaub scharf geschaltet"
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "SeasonVariable",
+                    "caption": "Deine Jahreszeit-Variable (optional): Schlafzimmer-Ausnahme nur in den erlaubten Jahreszeiten"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "SeasonAllowed",
+                    "caption": "Erlaubte Jahreszeiten (Text oder Zahlenwert, mit Komma getrennt, z. B. Sommer, Frühling)"
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "CCUInstance",
+                    "caption": "HomeMatic Socket der RaspberryMatic (für den Verbindungswächter)"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Melder",
+            "expanded": true,
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Variable STATE des Fensterkontakts wählen. Rollladen: optional die Variable LEVEL des Rollladenaktors. Ist der Rollladen nachts auf Schlitz oder tiefer (Schwellwert unter Zeiten), löst dieses Fenster keinen Alarm aus."
+                },
+                {
+                    "type": "List",
+                    "name": "Sensors",
+                    "rowCount": 8,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Name",
+                            "name": "Name",
+                            "width": "170px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Kontakt (STATE)",
+                            "name": "VariableID",
+                            "width": "auto",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectVariable"
+                            }
+                        },
+                        {
+                            "caption": "Art",
+                            "name": "Type",
+                            "width": "110px",
+                            "add": 0,
+                            "edit": {
+                                "type": "Select",
+                                "options": [
+                                    {
+                                        "caption": "Fenster",
+                                        "value": 0
+                                    },
+                                    {
+                                        "caption": "Tür",
+                                        "value": 1
+                                    }
+                                ]
+                            }
+                        },
+                        {
+                            "caption": "Abwesend",
+                            "name": "Away",
+                            "width": "90px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Nacht",
+                            "name": "Night",
+                            "width": "70px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Verzögert",
+                            "name": "Delayed",
+                            "width": "90px",
+                            "add": false,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Rollladen (LEVEL, optional)",
+                            "name": "ShutterID",
+                            "width": "220px",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectVariable"
+                            }
+                        },
+                        {
+                            "caption": "Kamera-Preset (0 = keins)",
+                            "name": "Preset",
+                            "width": "180px",
+                            "add": 0,
+                            "edit": {
+                                "type": "NumberSpinner",
+                                "minimum": 0,
+                                "maximum": 255
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "MonitorSabotage",
+                    "caption": "Sabotage überwachen"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "MonitorBattery",
+                    "caption": "Batterie überwachen (Störungsmeldung)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "SabotageAlwaysAlarm",
+                    "caption": "Sabotage löst immer Alarm aus, auch unscharf (aus: unscharf nur Meldung)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "MonitorUnreach",
+                    "caption": "Funkverbindung überwachen (Melder nicht erreichbar: Störungsmeldung)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "WarnOnArm",
+                    "caption": "Beim Scharfschalten warnen, wenn eine Störung besteht (scharf wird trotzdem)"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Taster",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Taster-Variable wählen, z. B. PRESS_LONG für Unscharf (sicherer als ein kurzer Druck)."
+                },
+                {
+                    "type": "List",
+                    "name": "Buttons",
+                    "rowCount": 4,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Name",
+                            "name": "Name",
+                            "width": "170px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Variable",
+                            "name": "VariableID",
+                            "width": "auto",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectVariable"
+                            }
+                        },
+                        {
+                            "caption": "Aktion",
+                            "name": "Action",
+                            "width": "220px",
+                            "add": 0,
+                            "edit": {
+                                "type": "Select",
+                                "options": [
+                                    {
+                                        "caption": "Unscharf / Quittieren",
+                                        "value": 0
+                                    },
+                                    {
+                                        "caption": "Nacht scharf",
+                                        "value": 1
+                                    },
+                                    {
+                                        "caption": "Abwesend scharf",
+                                        "value": 2
+                                    },
+                                    {
+                                        "caption": "Urlaub scharf",
+                                        "value": 3
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Zeiten",
+            "items": [
+                {
+                    "type": "NumberSpinner",
+                    "name": "ExitDelay",
+                    "caption": "Ausgangsverzögerung",
+                    "suffix": "Sekunden",
+                    "minimum": 0,
+                    "maximum": 600
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "EntryDelay",
+                    "caption": "Eingangsverzögerung",
+                    "suffix": "Sekunden",
+                    "minimum": 5,
+                    "maximum": 600
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "ArrivalWindow",
+                    "caption": "Ankunftsfenster WLAN (Handy kam so lange vor dem Türöffnen)",
+                    "suffix": "Minuten",
+                    "minimum": 1,
+                    "maximum": 60
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "AlarmDuration",
+                    "caption": "Alarmdauer (danach wieder scharf)",
+                    "suffix": "Sekunden",
+                    "minimum": 10,
+                    "maximum": 1800
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "ShutterThreshold",
+                    "caption": "Rollladen gilt als unten bei Level kleiner oder gleich",
+                    "suffix": "%",
+                    "minimum": 0,
+                    "maximum": 100
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "MaxFalseTriggers",
+                    "caption": "Melder sperren nach Auslösungen in Folge (0 = nie)",
+                    "minimum": 0,
+                    "maximum": 10
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Automatik",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "AlarmCall",
+                    "caption": "Alarmanruf aktiv (setzt \"Ausgang Alarmanruf\" bei Alarm; auch als Schalter in der Visualisierung)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AutoArmAway",
+                    "caption": "Abwesend automatisch scharf, wenn niemand mehr zuhause ist"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "BlockByOperator",
+                    "caption": "Nicht automatisch scharf, solange ein Handy mit \"Darf bedienen\" im WLAN ist (nur Push)"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "OpenWindowWait",
+                    "caption": "Fenster offen: scharf ohne diese Fenster nach",
+                    "suffix": "Minuten",
+                    "minimum": 0,
+                    "maximum": 60
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "DepartureHint",
+                    "caption": "Hinweis, wenn jemand geht und laut WLAN noch jemand zuhause ist (vergessenes Handy)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "SuppressIfPresent",
+                    "caption": "Abwesend: kein Alarm an der Haustür, wenn jemand längst zuhause ist (Meldung statt Alarm)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NightAuto",
+                    "caption": "Nachtmodus nach Uhrzeit (nur wenn jemand zuhause ist)"
+                },
+                {
+                    "type": "SelectTime",
+                    "name": "NightStart",
+                    "caption": "Nacht ab"
+                },
+                {
+                    "type": "SelectTime",
+                    "name": "NightEnd",
+                    "caption": "Nacht bis"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "WeekendSeparate",
+                    "caption": "Eigene Zeiten am Wochenende (Nächte Fr/Sa und Sa/So)"
+                },
+                {
+                    "type": "SelectTime",
+                    "name": "WeekendStart",
+                    "caption": "Wochenende Nacht ab"
+                },
+                {
+                    "type": "SelectTime",
+                    "name": "WeekendEnd",
+                    "caption": "Wochenende Nacht bis"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NightPrewarn",
+                    "caption": "5 Minuten vorher Hinweis, wenn ein Fenster offen ist"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Licht",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "HintLightEnabled",
+                    "caption": "Hinweislicht verwenden"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "HintBlinkInterval",
+                    "caption": "Blinktakt (0 = Dauerlicht, Homematic: mind. 3 s empfohlen)",
+                    "suffix": " s",
+                    "minimum": 0,
+                    "maximum": 10
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "HintLight",
+                    "caption": "Hinweislicht, blinkt während der Eingangsverzögerung (optional)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AlarmAllLights",
+                    "caption": "Bei Alarm alle Lichter der Simulation einschalten"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Benachrichtigung",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "AlarmNotify",
+                    "caption": "Benachrichtigung bei Alarm (Push/Telegram/Pushover; auch als Schalter in der Visualisierung)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifyInfo",
+                    "caption": "Auch Hinweise senden (nicht nur Alarm)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "EntryPush",
+                    "caption": "Mitteilung bei Eingangsverzögerung (Antippen öffnet „Quittieren“)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "UsePush",
+                    "caption": "Push an die Symcon-App"
+                },
+                {
+                    "type": "Select",
+                    "name": "PushType",
+                    "caption": "Visualisierung",
+                    "options": [
+                        {
+                            "caption": "Kachel-Visualisierung",
+                            "value": 0
+                        },
+                        {
+                            "caption": "WebFront (alt)",
+                            "value": 1
+                        }
+                    ]
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "PushInstance",
+                    "caption": "Visualisierungs-Instanz"
+                },
+                {
+                    "type": "SelectObject",
+                    "name": "PushTarget",
+                    "caption": "Beim Antippen öffnen (leer = diese Instanz)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "UseTelegram",
+                    "caption": "Telegram"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "TelegramToken",
+                    "caption": "Bot-Token"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TelegramChatIDs",
+                    "caption": "Chat-IDs (mit Komma getrennt)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "UsePushover",
+                    "caption": "Pushover (Alarm mit Priorität 2, wiederholt bis zur Bestätigung)"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "PushoverToken",
+                    "caption": "App-Token"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "PushoverUser",
+                    "caption": "User-Key"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Alarmanruf",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Bei Alarm ruft Symcon über eine VoIP-Instanz (IP-Telefon an der FRITZ!Box) die Zielnummern nacheinander an und spielt eine Ansage. Mit der Bestätigungstaste endet die Kette. Ein/aus über den Schalter \"Alarmanruf aktiv\" unter Automatik."
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "CallVoIP",
+                    "caption": "VoIP-Instanz (IP-Telefon an der FRITZ!Box)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CallPrefix",
+                    "caption": "Nur Vorwahl-Code der FRITZ!Box wie *122#, KEINE Rufnummer (leer = Nummer aus \"Ausgehende Anrufe\" des IP-Telefons)",
+                    "width": "700px"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CallNumbers",
+                    "caption": "Zielnummern in Reihenfolge, mit Komma getrennt, z. B. Mike 0171 1234567, Frau 0160 7654321",
+                    "width": "700px"
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "CallTTS",
+                    "caption": "Text-to-Speech-Instanz (für die Ansage)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CallText",
+                    "caption": "Ansagetext ({melder}, {zeit}, {taste})",
+                    "width": "700px"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CallWaveFile",
+                    "caption": "Oder eigene WAV-Datei (8 kHz, 16 Bit, mono; leer = Text-to-Speech)",
+                    "width": "500px"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CallAckKey",
+                    "caption": "Bestätigungstaste"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "CallRingSeconds",
+                    "caption": "Klingeln je Nummer",
+                    "suffix": " s",
+                    "minimum": 10,
+                    "maximum": 120
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "CallRepeat",
+                    "caption": "Ansage wiederholen",
+                    "minimum": 1
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "CallRounds",
+                    "caption": "Durchgänge über alle Nummern",
+                    "minimum": 1
+                },
+                {
+                    "type": "Button",
+                    "caption": "Testanruf (erste Zielnummer)",
+                    "onClick": "echo ALARM_TestCall($id);"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Protokoll",
+            "items": [
+                {
+                    "type": "NumberSpinner",
+                    "name": "LogSize",
+                    "caption": "Einträge anzeigen",
+                    "minimum": 10,
+                    "maximum": 200
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogDetails",
+                    "caption": "Mit Details (Einstellungen, Automatik-Hinweise). Aus: nur Alarm, scharf/unscharf, Störungen, Kamera"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogPresence",
+                    "caption": "Anwesenheit mitschreiben: wer kommt und geht, alle weg, erste Person zurück (Details zu WLAN-Aussetzern stehen im Protokoll der Anwesenheit-Instanz)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogSensors",
+                    "caption": "Fenster und Türen auf/zu mitschreiben, solange die Anlage scharf ist (unscharf nicht, sonst wird das Protokoll voll)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogMessages",
+                    "caption": "Verschickte Mitteilungen (App, Telegram, Pushover) und Alexa-Ansagen mitschreiben. Fehler stehen immer drin"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogCamera",
+                    "caption": "Kamera: Bilder per Telegram, Schwenk auf Preset, Bilder im Ordner abgelegt"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogBell",
+                    "caption": "Klingel (wer wann geklingelt hat)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogSimulation",
+                    "caption": "Anwesenheitssimulation an/aus"
+                },
+                {
+                    "type": "Label",
+                    "caption": "Störungen, \"Störung behoben\" und fehlgeschlagene Mitteilungen, Ansagen und Kamerabilder stehen immer im Protokoll."
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Darstellung (Ordner)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Die Variablen liegen in Ordnern: Status, Ausgänge, Protokoll und Einstellungen (mit Unterordnern). Modus, Gastmodus, Trotzdem scharf und Quittieren bleiben direkt an der Alarmzentrale. Beim Einsortieren werden die Variablen nur verschoben: IDs, Ereignisse und Links bleiben."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "UseFolders",
+                    "caption": "Variablen in Ordnern bündeln"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "ShowSettings",
+                    "caption": "Einstellungen in der App zeigen (aus: Ordner ausgeblendet, per Skript weiter änderbar)"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Alexa-Ansagen (Echo Remote 2)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Alexa sagt Moduswechsel, Scharf/Unscharf, Countdown und Alarm an. Lautstärke wird kurz gesetzt und danach zurückgestellt. Platzhalter: {modus}, {sekunden}, {melder}, {zeit}."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AnnounceEnabled",
+                    "caption": "Ansagen einschalten"
+                },
+                {
+                    "type": "List",
+                    "name": "AnnounceDevices",
+                    "caption": "Echo-Geräte für Ansagen",
+                    "rowCount": 4,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Name",
+                            "name": "Name",
+                            "width": "180px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Echo-Instanz",
+                            "name": "InstanceID",
+                            "width": "auto",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectInstance"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "Select",
+                    "name": "AnnounceType",
+                    "caption": "Ansage über",
+                    "options": [
+                        {
+                            "caption": "Sprachausgabe (TextToSpeech)",
+                            "value": 0
+                        },
+                        {
+                            "caption": "Ankündigung mit Gong (Announcement)",
+                            "value": 1
+                        }
+                    ]
+                },
+                {
+                    "type": "SelectScript",
+                    "name": "AnnounceScript",
+                    "caption": "Oder eigenes Skript (bekommt $_IPS['TEXT'], ['VOLUME'], ['EVENT']); leer = Echo-Geräte oben"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "AnnounceVolume",
+                    "caption": "Lautstärke (0 = nicht ändern)",
+                    "suffix": "%",
+                    "minimum": 0,
+                    "maximum": 100
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "AnnounceAlarmVolume",
+                    "caption": "Lautstärke bei Alarm",
+                    "suffix": "%",
+                    "minimum": 0,
+                    "maximum": 100
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "AnnounceRestore",
+                    "caption": "Lautstärke zurückstellen nach (0 = nie)",
+                    "suffix": "Sekunden",
+                    "minimum": 0,
+                    "maximum": 300
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AnnounceScheduled",
+                    "caption": "Auch ansagen, wenn der Nacht-Zeitplan schaltet (sonst still, damit morgens niemand geweckt wird)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AnnounceExit",
+                    "caption": "Ausgangsverzögerung"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TextExit",
+                    "caption": "Text",
+                    "width": "600px"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AnnounceArmed",
+                    "caption": "Scharf und Moduswechsel"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TextArmed",
+                    "caption": "Text",
+                    "width": "600px"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AnnounceDisarmed",
+                    "caption": "Unscharf"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TextDisarmed",
+                    "caption": "Text",
+                    "width": "600px"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AnnounceOpen",
+                    "caption": "Offene Fenster beim Scharfschalten anhängen"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TextOpen",
+                    "caption": "Text",
+                    "width": "600px"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AnnounceEntry",
+                    "caption": "Eingangsverzögerung (Bitte entschärfen)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TextEntry",
+                    "caption": "Text",
+                    "width": "600px"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AnnounceAlarm",
+                    "caption": "Alarm"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TextAlarm",
+                    "caption": "Text",
+                    "width": "600px"
+                }
+            ]
+        }
+    ],
+    "actions": [
+        {
+            "type": "Button",
+            "caption": "Test-Nachricht senden",
+            "onClick": "ALARM_TestNotification($id);"
+        },
+        {
+            "type": "Button",
+            "caption": "Status anzeigen",
+            "onClick": "echo ALARM_GetStatus($id);"
+        },
+        {
+            "type": "Button",
+            "caption": "Ansage testen",
+            "onClick": "ALARM_Say($id, 'Test der Alarmanlage.');"
+        }
+    ],
+    "status": [
+        {
+            "code": 102,
+            "icon": "active",
+            "caption": "Aktiv"
+        },
+        {
+            "code": 201,
+            "icon": "inactive",
+            "caption": "Bitte mindestens einen Melder eintragen"
+        },
+        {
+            "code": 202,
+            "icon": "error",
+            "caption": "Bitte die Anwesenheit-Instanz auswählen"
+        }
+    ]
+}
