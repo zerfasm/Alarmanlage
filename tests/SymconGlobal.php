@@ -7,6 +7,7 @@
 function APRES_GetPersons($id) { return \Sim\Kernel::$modules[$id]->GetPersons(); }
 function APRES_Refresh($id) { return \Sim\Kernel::$modules[$id]->Refresh(); }
 function APRES_MarkForgotten($id) { return \Sim\Kernel::$modules[$id]->MarkForgotten(); }
+function APRES_ClearLog($id) { return \Sim\Kernel::$modules[$id]->ClearLog(); }
 function ASIM_Start($id, $v) { return \Sim\Kernel::$modules[$id]->Start($v); }
 function ASIM_Stop($id) { return \Sim\Kernel::$modules[$id]->Stop(); }
 function ASIM_AllLightsOn($id) { return \Sim\Kernel::$modules[$id]->AllLightsOn(); }
@@ -47,6 +48,7 @@ function ALARM_Say($id, $text) { return \Sim\Kernel::$modules[$id]->Say($text); 
 function ACAM_Event($id, $kind, $caption, $preset, $source) { return \Sim\Kernel::$modules[$id]->Event($kind, $caption, $preset, $source); }
 function ACAM_Capture($id, $caption, $preset) { return \Sim\Kernel::$modules[$id]->Capture($caption, $preset); }
 function ACAM_Test($id, $preset) { return \Sim\Kernel::$modules[$id]->Test($preset); }
+function ACAM_GotoPreset($id, $p) { return \Sim\Kernel::$modules[$id]->GotoPreset($p); }
 function ALARM_LogEvent($id, $text, $category) { return \Sim\Kernel::$modules[$id]->LogEvent($text, $category); }
 function ACAM_Doorbell($id) { return \Sim\Kernel::$modules[$id]->Doorbell(); }
 function ACAM_DoorbellText($id, $t) { return \Sim\Kernel::$modules[$id]->DoorbellText($t); }

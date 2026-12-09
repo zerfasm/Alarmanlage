@@ -74,6 +74,12 @@ class Alarmzentrale extends IPSModule
         // Protokoll
         $this->RegisterPropertyInteger('LogSize', 50);
         $this->RegisterPropertyBoolean('LogDetails', true);
+        $this->RegisterPropertyBoolean('LogPresence', true);
+        $this->RegisterPropertyBoolean('LogSensors', true);
+        $this->RegisterPropertyBoolean('LogMessages', true);
+        $this->RegisterPropertyBoolean('LogCamera', true);
+        $this->RegisterPropertyBoolean('LogBell', true);
+        $this->RegisterPropertyBoolean('LogSimulation', true);
 
         // Zeiten
         $this->RegisterPropertyInteger('ExitDelay', 60);
@@ -481,10 +487,13 @@ class Alarmzentrale extends IPSModule
         return true;
     }
 
-    /** Eintrag im Ereignisprotokoll, z. B. von der Kamera-Instanz oder eigenen Skripten. Kategorie: alarm, arm, disarm, fault, camera, info. */
+    /**
+     * Eintrag im Ereignisprotokoll, z. B. von der Kamera-, der Anwesenheit-Instanz oder eigenen Skripten.
+     * Kategorie: alarm, arm, disarm, fault, resolved, camera, presence, sensor, message, bell, simulation, info.
+     */
     public function LogEvent(string $Text, string $Category): bool
     {
-        $this->AddLog($Text, in_array($Category, ['alarm', 'arm', 'disarm', 'fault', 'camera', 'info'], true) ? $Category : 'info');
+        $this->AddLog($Text, in_array($Category, ['alarm', 'arm', 'disarm', 'fault', 'resolved', 'camera', 'presence', 'sensor', 'message', 'bell', 'simulation', 'info'], true) ? $Category : 'info');
         return true;
     }
 
@@ -641,6 +650,11 @@ class Alarmzentrale extends IPSModule
     private function OnSensor(array $s, bool $open): void
     {
         $this->UpdateOpenSensors();
+        $current = $this->GetVar('Zustand');
+        if ($current !== self::S_DISARMED && $this->Cfg('LogSensors')) {
+            // Nur solange scharf (auch Ausgangs-/Eingangsverzögerung und Alarm), sonst wird das Protokoll voll.
+            $this->AddLog($s['name'] . ($open ? ' geöffnet' : ' geschlossen') . ' (' . self::STATE_NAMES[$current] . ')', 'sensor');
+        }
         if ($open && $s['delayed']) {
             // Haustür: Kamera legt (wenn eingeschaltet) immer Bilder im Ordner ab, unabhängig vom Modus.
             $this->Camera('archive', $s['name'] . ' geöffnet', $s['preset']);
@@ -668,10 +682,12 @@ class Alarmzentrale extends IPSModule
         }
         if (in_array($s['vid'], json_decode($this->ReadAttributeString('Locked'), true) ?: [], true)) {
             $this->SendDebug('Gesperrt', $s['name'], 0);
+            $this->AddLog($s['name'] . ' geöffnet: kein Alarm, Melder ist gesperrt (zu oft ausgelöst)');
             return;
         }
         if ($base === self::S_NIGHT && $this->ShutterClosed($s)) {
             $this->SendDebug('Rollladen unten', $s['name'] . ' geöffnet, kein Alarm', 0);
+            $this->AddLog($s['name'] . ' geöffnet: kein Alarm, Rollladen unten bzw. auf Schlitz');
             return;
         }
 
@@ -1108,6 +1124,10 @@ class Alarmzentrale extends IPSModule
         $this->WriteAttributeString('Faults', json_encode($faults));
         $this->SetVar('Stoerung', count($faults) > 0);
         $this->SetVar('StoerungText', implode("\n", $faults));
+        $gone = array_values(array_diff($old, $faults));
+        if (count($gone) > 0) {
+            $this->AddLog('Störung behoben: ' . implode(', ', $gone), 'resolved');
+        }
         if (count($new) > 0) {
             $this->AddLog('Störung: ' . implode(', ', $new), 'fault');
             $this->Notify('info', 'Störung Alarmanlage', implode(', ', $new));
@@ -1496,6 +1516,7 @@ class Alarmzentrale extends IPSModule
             return;
         }
         $alarm = $level === 'alarm';
+        $sent = [];
 
         if ($this->Cfg('UsePush')) {
             $visu = $this->ReadPropertyInteger('PushInstance');
@@ -1507,14 +1528,23 @@ class Alarmzentrale extends IPSModule
                     } else {
                         WFC_PushNotification($visu, mb_substr($title, 0, 32), mb_substr($text, 0, 256), $alarm ? 'alarm' : '', $target);
                     }
+                    $sent[] = 'App';
                 } catch (Throwable $e) {
                     $this->LogMessage('Push fehlgeschlagen: ' . $e->getMessage(), KL_WARNING);
+                    $this->AddLog('Push an die App fehlgeschlagen: ' . $e->getMessage(), 'fault');
                 }
+            } else {
+                $this->AddLog('Push an die App nicht möglich: keine Visualisierung gewählt', 'fault');
             }
         }
 
         if ($this->TelegramReady()) {
-            $this->SendTelegramText($title . "\n" . $text, !$alarm);
+            $error = $this->SendTelegramText($title . "\n" . $text, !$alarm);
+            if ($error === '') {
+                $sent[] = 'Telegram';
+            } else {
+                $this->AddLog('Telegram fehlgeschlagen (' . $error . '): ' . $title, 'fault');
+            }
         }
 
         if ($this->Cfg('UsePushover') && $this->ReadPropertyString('PushoverToken') !== '') {
@@ -1530,7 +1560,15 @@ class Alarmzentrale extends IPSModule
                 $data['expire'] = '3600';
                 $data['sound'] = 'siren';
             }
-            $this->HttpPost('https://api.pushover.net/1/messages.json', $data);
+            $error = $this->HttpPost('https://api.pushover.net/1/messages.json', $data);
+            if ($error === '') {
+                $sent[] = 'Pushover';
+            } else {
+                $this->AddLog('Pushover fehlgeschlagen (' . $error . '): ' . $title, 'fault');
+            }
+        }
+        if (count($sent) > 0) {
+            $this->AddLog('„' . $title . '“ an ' . implode(', ', $sent) . ': ' . mb_strimwidth($text, 0, 140, '…'), 'message');
         }
     }
 
@@ -1572,15 +1610,29 @@ class Alarmzentrale extends IPSModule
         $this->SendDebug('Ansage', $text, 0);
         $script = $this->ReadPropertyInteger('AnnounceScript');
         if ($script > 0) {
-            return $this->RunUserScript($script, ['ACTION' => 'announce', 'EVENT' => $event, 'TEXT' => $text, 'VOLUME' => $volume, 'SENDER' => 'Alarmzentrale']);
+            $ok = $this->RunUserScript($script, ['ACTION' => 'announce', 'EVENT' => $event, 'TEXT' => $text, 'VOLUME' => $volume, 'SENDER' => 'Alarmzentrale']);
+            $this->AddLog($ok ? 'Ansage über dein Skript: „' . $text . '“' : 'Ansage-Skript fehlgeschlagen: „' . $text . '“', $ok ? 'message' : 'fault');
+            return $ok;
         }
-        $ok = false;
+        $done = [];
+        $failed = [];
         $function = $this->ReadPropertyInteger('AnnounceType') === 1 ? 'Announcement' : 'TextToSpeech';
         foreach ($this->EchoDevices('AnnounceDevices') as $device) {
             $this->EchoTempVolume($device, $volume, $this->Cfg('AnnounceRestore'));
-            $ok = $this->EchoCall($function, $device, $text) || $ok;
+            $name = IPS_InstanceExists($device) ? IPS_GetName($device) : (string) $device;
+            if ($this->EchoCall($function, $device, $text)) {
+                $done[] = $name;
+            } else {
+                $failed[] = $name;
+            }
         }
-        return $ok;
+        if (count($done) > 0) {
+            $this->AddLog('Ansage auf ' . implode(', ', $done) . ': „' . $text . '“', 'message');
+        }
+        if (count($failed) > 0) {
+            $this->AddLog('Ansage fehlgeschlagen auf ' . implode(', ', $failed) . ' (Echo Remote, siehe Meldungen)', 'fault');
+        }
+        return count($done) > 0;
     }
 
     private function IsScheduled(string $source): bool
@@ -1588,7 +1640,8 @@ class Alarmzentrale extends IPSModule
         return strpos($source, 'Zeitplan') === 0;
     }
 
-    private function HttpPost(string $url, array $data): void
+    /** Ergebnis: '' = ok, sonst Fehlertext. */
+    private function HttpPost(string $url, array $data): string
     {
         [$code] = $this->Curl($url, [
             CURLOPT_POST           => true,
@@ -1598,12 +1651,17 @@ class Alarmzentrale extends IPSModule
         ]);
         if ($code === 0 || $code >= 400) {
             $this->LogMessage('Benachrichtigung fehlgeschlagen (' . parse_url($url, PHP_URL_HOST) . ', HTTP ' . $code . ')', KL_WARNING);
+            return $code === 0 ? 'keine Verbindung' : 'HTTP ' . $code . ($code === 401 || $code === 404 ? ', Token prüfen' : ($code === 400 || $code === 403 ? ', Chat-ID prüfen' : ''));
         }
+        return '';
     }
 
     /**
-     * Ereignisprotokoll. Kategorien: alarm, arm (scharf), disarm (unscharf), fault (Störung), camera, info.
-     * "info" wird nur angezeigt, wenn "Protokoll mit Details" an ist.
+     * Ereignisprotokoll. Kategorien: alarm, arm (scharf), disarm (unscharf), fault (Störung), camera,
+     * presence (Person kommt/geht, von der Anwesenheit-Instanz), sensor (Fenster/Tür auf/zu, solange scharf),
+     * message (verschickte Mitteilungen und Alexa-Ansagen), bell (Klingel), simulation (an/aus), resolved (Störung behoben), info.
+     * "info" wird nur angezeigt, wenn "Protokoll mit Details" an ist; presence, sensor, message, camera, bell und simulation
+     * haben je einen eigenen Schalter. Störungen und "behoben" stehen immer drin.
      */
     private function AddLog(string $text, string $category = 'info'): void
     {
@@ -1612,7 +1670,7 @@ class Alarmzentrale extends IPSModule
         $log = array_slice($log, 0, 200);
         $this->WriteAttributeString('Log', json_encode($log));
         $this->SendDebug('Protokoll', $text, 0);
-        if ($category !== 'info') {
+        if (!in_array($category, ['info', 'presence', 'sensor', 'message', 'bell', 'simulation', 'camera', 'resolved'], true)) {
             $this->SetVar('LetztesEreignis', date('d.m. H:i', time()) . ' ' . $text);
         }
         $this->RenderLog();
@@ -1626,15 +1684,28 @@ class Alarmzentrale extends IPSModule
             'disarm' => ['Unscharf', '#0B7A55'],
             'fault'  => ['Störung', '#E08A00'],
             'camera' => ['Kamera', '#7A5AF8'],
+            'presence' => ['Anwesenheit', '#0E9AA7'],
+            'resolved' => ['Behoben', '#0B7A55'],
+            'sensor' => ['Melder', '#9A5B00'],
+            'message' => ['Mitteilung', '#5B6B8C'],
+            'bell'   => ['Klingel', '#C2185B'],
+            'simulation' => ['Simulation', '#6D8B00'],
             'info'   => ['Info', '#8A8A8A']
         ];
         $details = $this->Cfg('LogDetails');
+        $hidden = [];
+        $switches = ['presence' => 'LogPresence', 'sensor' => 'LogSensors', 'message' => 'LogMessages', 'camera' => 'LogCamera', 'bell' => 'LogBell', 'simulation' => 'LogSimulation'];
+        foreach ($switches as $cat => $cfg) {
+            if (!$this->Cfg($cfg)) {
+                $hidden[] = $cat;
+            }
+        }
         $max = max(10, $this->Cfg('LogSize'));
         $html = '<table style="width:100%;border-collapse:collapse">';
         $shown = 0;
         foreach (json_decode($this->ReadAttributeString('Log'), true) ?: [] as $row) {
             $category = (string) ($row[2] ?? 'info');
-            if (!$details && $category === 'info') {
+            if ((!$details && $category === 'info') || in_array($category, $hidden, true)) {
                 continue;
             }
             if ($shown++ >= $max) {
@@ -1694,12 +1765,16 @@ class Alarmzentrale extends IPSModule
         return array_values(array_filter(array_map('trim', explode(',', $this->ReadPropertyString('TelegramChatIDs')))));
     }
 
-    private function SendTelegramText(string $text, bool $silent): void
+    /** Ergebnis: '' = an alle Chats gesendet, sonst der erste Fehler. */
+    private function SendTelegramText(string $text, bool $silent): string
     {
         $url = 'https://api.telegram.org/bot' . $this->ReadPropertyString('TelegramToken') . '/sendMessage';
+        $error = '';
         foreach ($this->TelegramChats() as $chat) {
-            $this->HttpPost($url, ['chat_id' => $chat, 'text' => $text, 'disable_notification' => $silent ? 'true' : 'false']);
+            $e = $this->HttpPost($url, ['chat_id' => $chat, 'text' => $text, 'disable_notification' => $silent ? 'true' : 'false']);
+            $error = $error !== '' ? $error : $e;
         }
+        return $error;
     }
 
     /** Ein HTTP-Aufruf mit cURL. Ergebnis: [HTTP-Code, Inhalt]. */
@@ -1801,6 +1876,12 @@ class Alarmzentrale extends IPSModule
             'ProtokollLeeren' => 'Protokoll',
             'CfgLogSize' => 'Protokoll',
             'CfgLogDetails' => 'Protokoll',
+            'CfgLogPresence' => 'Protokoll',
+            'CfgLogSensors' => 'Protokoll',
+            'CfgLogMessages' => 'Protokoll',
+            'CfgLogCamera' => 'Protokoll',
+            'CfgLogBell' => 'Protokoll',
+            'CfgLogSimulation' => 'Protokoll',
             'CfgAutoArmAway' => 'Scharfschalten',
             'CfgBlockByOperator' => 'Scharfschalten',
             'CfgDepartureHint' => 'Scharfschalten',
@@ -1975,6 +2056,12 @@ class Alarmzentrale extends IPSModule
             'SabotageAlwaysAlarm' => ['bool', 'Sabotage löst auch unscharf Alarm aus', '~Switch'],
             'LogSize'           => ['int', 'Einträge', $this->SettingSlider(10, 200, 10, '')],
             'LogDetails'        => ['bool', 'Mit Details', '~Switch'],
+            'LogPresence'       => ['bool', 'Anwesenheit (kommt/geht)', '~Switch'],
+            'LogSensors'        => ['bool', 'Fenster und Türen (solange scharf)', '~Switch'],
+            'LogMessages'       => ['bool', 'Mitteilungen und Ansagen', '~Switch'],
+            'LogCamera'         => ['bool', 'Kamera (Bilder, Schwenk, Ablage)', '~Switch'],
+            'LogBell'           => ['bool', 'Klingel', '~Switch'],
+            'LogSimulation'     => ['bool', 'Anwesenheitssimulation an/aus', '~Switch'],
             'NotifyInfo'        => ['bool', 'Hinweise senden', '~Switch'],
             'EntryPush'         => ['bool', 'Mitteilung bei Eingangsverzögerung', '~Switch'],
             'UsePush'           => ['bool', 'Push an die App', '~Switch'],

@@ -565,6 +565,40 @@
                     "type": "CheckBox",
                     "name": "LogDetails",
                     "caption": "Mit Details (Einstellungen, Automatik-Hinweise). Aus: nur Alarm, scharf/unscharf, Störungen, Kamera"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogPresence",
+                    "caption": "Anwesenheit mitschreiben: wer kommt und geht, alle weg, erste Person zurück (Details zu WLAN-Aussetzern stehen im Protokoll der Anwesenheit-Instanz)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogSensors",
+                    "caption": "Fenster und Türen auf/zu mitschreiben, solange die Anlage scharf ist (unscharf nicht, sonst wird das Protokoll voll)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogMessages",
+                    "caption": "Verschickte Mitteilungen (App, Telegram, Pushover) und Alexa-Ansagen mitschreiben. Fehler stehen immer drin"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogCamera",
+                    "caption": "Kamera: Bilder per Telegram, Schwenk auf Preset, Bilder im Ordner abgelegt"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogBell",
+                    "caption": "Klingel (wer wann geklingelt hat)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogSimulation",
+                    "caption": "Anwesenheitssimulation an/aus"
+                },
+                {
+                    "type": "Label",
+                    "caption": "Störungen, \"Störung behoben\" und fehlgeschlagene Mitteilungen, Ansagen und Kamerabilder stehen immer im Protokoll."
                 }
             ]
         },

@@ -11,6 +11,10 @@ require_once __DIR__ . '/../libs/SettingsTrait.php';
  * aus einer Instanz "FritzBox Hosts" oder "FritzBox WLAN". Eine Person gilt erst nach
  * der Karenzzeit als abwesend, damit ein schlafendes Handy keinen Fehlstart auslöst.
  * Eine "Ankunft" wird nur gemeldet, wenn die Person vorher wirklich abwesend war.
+ *
+ * Protokoll (ab v1.8.7): eigenes Protokoll mit allen Ereignissen sekundengenau, auch kurze
+ * WLAN-Aussetzer innerhalb der Karenzzeit. Wer kommt/geht, "alle weg" und "erste Person zurück"
+ * gehen zusätzlich an jede Alarmzentrale, die diese Anwesenheit-Instanz nutzt.
  */
 class Anwesenheit extends IPSModule
 {
@@ -28,7 +32,13 @@ class Anwesenheit extends IPSModule
         $this->RegisterPropertyInteger('AwayDelay', 10);
         $this->RegisterPropertyInteger('MaxDataAge', 10);
 
+        $this->RegisterPropertyInteger('LogSize', 100);
+        $this->RegisterPropertyBoolean('LogWlan', true);
+        $this->RegisterPropertyBoolean('LogToAlarm', true);
+
         $this->RegisterAttributeString('PersonState', '{}');
+        $this->RegisterAttributeString('Log', '[]');
+        $this->RegisterAttributeInteger('LastConnection', -1);
 
         $this->RegisterProfileOK('APRES.Verbindung');
         if (!IPS_VariableProfileExists('APRES.Minuten')) {
@@ -42,6 +52,13 @@ class Anwesenheit extends IPSModule
         $this->RegisterVariableString('LetzteAnkunft', 'Letzte Ankunft', '', 40);
         $this->RegisterVariableInteger('LetzteAnkunftZeit', 'Letzte Ankunft Zeit', '~UnixTimestamp', 41);
         $this->RegisterVariableBoolean('Verbindung', 'FRITZ!Box erreichbar', 'APRES.Verbindung', 50);
+        $this->RegisterVariableString('Protokoll', 'Protokoll', '~HTMLBox', 60);
+        if (!IPS_VariableProfileExists('APRES.ProtokollLeeren')) {
+            IPS_CreateVariableProfile('APRES.ProtokollLeeren', VARIABLETYPE_INTEGER);
+            IPS_SetVariableProfileAssociation('APRES.ProtokollLeeren', 1, 'Protokoll leeren', 'Close', -1);
+        }
+        $this->RegisterVariableInteger('ProtokollLeeren', 'Protokoll leeren', 'APRES.ProtokollLeeren', 61);
+        $this->EnableAction('ProtokollLeeren');
 
         $this->RegisterTimer('Evaluate', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Evaluate\', 0);');
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
@@ -51,6 +68,7 @@ class Anwesenheit extends IPSModule
     {
         parent::ApplyChanges();
         $this->MaintainSettings(300);
+        $this->RenderLog();
 
         foreach ($this->GetMessageList() as $sender => $messages) {
             foreach ($messages as $message) {
@@ -109,6 +127,9 @@ class Anwesenheit extends IPSModule
         switch ($Ident) {
             case 'Evaluate':
                 $this->Evaluate([]);
+                break;
+            case 'ProtokollLeeren':
+                $this->ClearLog();
                 break;
             default:
                 if (!$this->HandleSettingAction($Ident, $Value)) {
@@ -189,8 +210,19 @@ class Anwesenheit extends IPSModule
             $state[$p['mac']] = $s;
         }
         $this->WriteAttributeString('PersonState', json_encode($state));
+        if (count($names) > 0) {
+            $this->AddLog('„Trotzdem scharf“: als zuhause vergessen markiert (zählen nicht, bis sie neu ins WLAN kommen): ' . implode(', ', $names), 'info');
+        }
         $this->Evaluate([]);
         return implode(', ', $names);
+    }
+
+    /** Protokoll der Anwesenheit leeren (Knopf im Formular und Variable "Protokoll leeren"). */
+    public function ClearLog(): bool
+    {
+        $this->WriteAttributeString('Log', '[]');
+        $this->AddLog('Protokoll geleert', 'info');
+        return true;
     }
 
     public function IsConnectionOK(): bool
@@ -205,14 +237,19 @@ class Anwesenheit extends IPSModule
         $now = time();
         $ok = $this->CheckConnection();
         $this->SetValueIfChanged('Verbindung', $ok);
+        $this->LogConnection($ok);
         $delay = max(0, $this->Cfg('AwayDelay')) * 60;
+        $wasPresent = $this->GetValue('Anwesend');
 
         $present = 0;
         $operatorOnline = false;
+        $arrived = [];
         foreach ($persons as $p) {
             $mac = $p['mac'];
+            $name = $p['name'];
             $initial = !isset($state[$mac]);
             $s = $state[$mac] ?? $this->EmptyState();
+            $active = isset($override[$mac]) ? ' (aktive Abfrage)' : '';
             $online = $override[$mac] ?? $this->ReadOnline($mac);
 
             if ($ok) {
@@ -220,15 +257,23 @@ class Anwesenheit extends IPSModule
                     $s['online'] = $online;
                     $s['away'] = !$online;
                     $s['offlineSince'] = $online ? 0 : $now;
+                    $this->AddLog($name . ': Start, ' . ($online ? 'Handy im WLAN, zählt als zuhause' : 'Handy nicht im WLAN, zählt als abwesend'), 'info');
                 } elseif ($online) {
                     if (!$s['online'] && $s['away']) {
+                        $gone = (int) ($s['offlineSince'] ?? 0) > 0 ? ', war ' . $this->Duration($now - (int) $s['offlineSince']) . ' weg' : '';
                         $s['lastArrival'] = $now;
                         $s['forgotten'] = false;
                         if ($p['mayOperate']) {
-                            $this->SetValue('LetzteAnkunft', $p['name']);
+                            $this->SetValue('LetzteAnkunft', $name);
                             $this->SetValue('LetzteAnkunftZeit', $now);
                         }
-                        $this->SendDebug('Ankunft', $p['name'], 0);
+                        $this->SendDebug('Ankunft', $name, 0);
+                        $this->AddLog($name . ' angekommen (Handy im WLAN' . $active . $gone . ')', 'arrive');
+                        $arrived[] = $p;
+                    } elseif (!$s['online']) {
+                        // Wieder da, bevor die Karenzzeit abgelaufen war: zählte die ganze Zeit als zuhause.
+                        $gap = (int) ($s['offlineSince'] ?? 0) > 0 ? $now - (int) $s['offlineSince'] : 0;
+                        $this->AddLog($name . ': Handy wieder im WLAN' . $active . ' nach ' . $this->Duration($gap) . ' (kurzer Aussetzer, zählte weiter als zuhause)', 'gap');
                     }
                     $s['online'] = true;
                     $s['away'] = false;
@@ -236,12 +281,21 @@ class Anwesenheit extends IPSModule
                 } else {
                     if ($s['online']) {
                         $s['offlineSince'] = $now;
+                        if (!$s['away']) {
+                            $this->AddLog($name . ': Handy nicht mehr im WLAN, gilt als gegangen in ' . $this->Duration($delay) . ', wenn es nicht zurückkommt', 'wlan');
+                        }
                     }
                     $s['online'] = false;
                     if (!$s['away'] && $s['offlineSince'] > 0 && ($now - $s['offlineSince']) >= $delay) {
                         $s['away'] = true;
+                        $wasForgotten = $s['forgotten'];
                         $s['forgotten'] = false;
-                        $this->SendDebug('Abwesend', $p['name'], 0);
+                        $this->SendDebug('Abwesend', $name, 0);
+                        $text = $name . ' gegangen (Handy seit ' . date('H:i', (int) $s['offlineSince']) . ' nicht im WLAN, Karenzzeit ' . $this->Duration($delay) . ')';
+                        $this->AddLog($text, 'leave');
+                        if (!$wasForgotten) {
+                            $this->ToAlarm($name . ' gegangen (seit ' . date('H:i', (int) $s['offlineSince']) . ' nicht im WLAN)');
+                        }
                     }
                 }
             }
@@ -259,10 +313,121 @@ class Anwesenheit extends IPSModule
         $this->WriteAttributeString('PersonState', json_encode($state));
 
         if ($ok) {
+            // Ins Protokoll der Alarmzentrale vor dem Umschalten von "Jemand zuhause", damit die Reihenfolge stimmt.
+            foreach ($arrived as $p) {
+                $first = !$wasPresent && $p['counts'] && $present > 0;
+                $this->ToAlarm($p['name'] . ' angekommen' . ($first ? ' (erste Person zurück)' : ''));
+            }
+            if ($wasPresent && $present === 0) {
+                $this->AddLog('Niemand mehr zuhause', 'leave');
+                $this->ToAlarm('Niemand mehr zuhause');
+            }
             $this->SetValueIfChanged('AnzahlZuhause', $present);
             $this->SetValueIfChanged('Anwesend', $present > 0);
             $this->SetValueIfChanged('BerechtigtImWLAN', $operatorOnline);
         }
+    }
+
+    /** Störung der FRITZ!Box-Daten (Anwesenheit eingefroren) und Ende der Störung protokollieren. */
+    private function LogConnection(bool $ok): void
+    {
+        $last = $this->ReadAttributeInteger('LastConnection');
+        $now = $ok ? 1 : 0;
+        if ($last === $now) {
+            return;
+        }
+        $this->WriteAttributeInteger('LastConnection', $now);
+        if ($last < 0 && $ok) {
+            return;
+        }
+        if ($ok) {
+            $this->AddLog('FRITZ!Box-Daten wieder in Ordnung, Anwesenheit wird wieder ausgewertet', 'info');
+        } else {
+            $this->AddLog('Störung: FRITZ!Box nicht erreichbar oder Daten zu alt. Anwesenheit bleibt auf dem letzten Stand', 'fault');
+        }
+    }
+
+    // ---------------------------------------------------------------- Protokoll
+
+    /**
+     * Kategorien: arrive (angekommen), leave (gegangen / niemand zuhause), wlan (Handy aus dem WLAN, Karenzzeit läuft),
+     * gap (kurzer Aussetzer: Handy kam innerhalb der Karenzzeit zurück), fault (FRITZ!Box-Störung), info.
+     */
+    private function AddLog(string $text, string $category): void
+    {
+        $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
+        array_unshift($log, [time(), $text, $category]);
+        $log = array_slice($log, 0, 500);
+        $this->WriteAttributeString('Log', json_encode($log));
+        $this->SendDebug('Protokoll', $text, 0);
+        $this->RenderLog();
+    }
+
+    private function RenderLog(): void
+    {
+        $styles = [
+            'arrive' => ['Kommt', '#0B7A55'],
+            'leave'  => ['Geht', '#1D2BD8'],
+            'wlan'   => ['WLAN weg', '#8A8A8A'],
+            'gap'    => ['Aussetzer', '#E08A00'],
+            'fault'  => ['Störung', '#FF2E7E'],
+            'info'   => ['Info', '#8A8A8A']
+        ];
+        $wlan = $this->Cfg('LogWlan');
+        $max = max(10, $this->Cfg('LogSize'));
+        $html = '<table style="width:100%;border-collapse:collapse">';
+        $shown = 0;
+        foreach (json_decode($this->ReadAttributeString('Log'), true) ?: [] as $row) {
+            $category = (string) ($row[2] ?? 'info');
+            if (!$wlan && in_array($category, ['wlan', 'gap'], true)) {
+                continue;
+            }
+            if ($shown++ >= $max) {
+                break;
+            }
+            [$label, $color] = $styles[$category] ?? $styles['info'];
+            $html .= '<tr style="border-left:4px solid ' . $color . '">'
+                . '<td style="white-space:nowrap;padding:3px 8px;opacity:.7">' . date('d.m. H:i:s', (int) $row[0]) . '</td>'
+                . '<td style="white-space:nowrap;padding:3px 8px 3px 0;color:' . $color . ';font-weight:600">' . $label . '</td>'
+                . '<td style="padding:3px 0">' . htmlspecialchars((string) $row[1]) . '</td></tr>';
+        }
+        $html .= '</table>';
+        $this->SetValueIfChanged('Protokoll', $html);
+    }
+
+    /** Wichtige Ereignisse zusätzlich ins Protokoll jeder Alarmzentrale, die diese Instanz nutzt. */
+    private function ToAlarm(string $text): void
+    {
+        if (!$this->Cfg('LogToAlarm') || !function_exists('ALARM_LogEvent')) {
+            return;
+        }
+        foreach (IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}') as $id) {
+            try {
+                if ((int) @IPS_GetProperty($id, 'PresenceInstance') === $this->InstanceID) {
+                    ALARM_LogEvent($id, $text, 'presence');
+                }
+            } catch (Throwable $e) {
+                $this->SendDebug('Protokoll', 'Alarmzentrale ' . $id . ': ' . $e->getMessage(), 0);
+            }
+        }
+    }
+
+    private function Duration(int $seconds): string
+    {
+        if ($seconds < 60) {
+            return $seconds . ' s';
+        }
+        if ($seconds < 3600) {
+            $m = intdiv($seconds, 60);
+            $r = $seconds % 60;
+            return $m . ' min' . ($r > 0 && $m < 10 ? ' ' . $r . ' s' : '');
+        }
+        $h = intdiv($seconds, 3600);
+        $m = intdiv($seconds % 3600, 60);
+        if ($h >= 48) {
+            return intdiv($h, 24) . ' Tage';
+        }
+        return $h . ' h' . ($m > 0 ? ' ' . $m . ' min' : '');
     }
 
     private function CheckConnection(): bool
@@ -373,12 +538,19 @@ class Anwesenheit extends IPSModule
     {
         return [
             'AwayDelay'  => ['int', 'Einstellung: Karenzzeit (abwesend nach)', $this->SettingSlider(1, 120, 1, ' min', 'clock')],
-            'MaxDataAge' => ['int', 'Einstellung: Störung, wenn FRITZ!Box-Daten älter als', $this->SettingSlider(0, 120, 1, ' min', 'clock')]
+            'MaxDataAge' => ['int', 'Einstellung: Störung, wenn FRITZ!Box-Daten älter als', $this->SettingSlider(0, 120, 1, ' min', 'clock')],
+            'LogSize'    => ['int', 'Einstellung: Protokoll Einträge', $this->SettingSlider(10, 500, 10, '')],
+            'LogWlan'    => ['bool', 'Einstellung: Protokoll mit WLAN-Aussetzern', '~Switch'],
+            'LogToAlarm' => ['bool', 'Einstellung: Kommen/Gehen ins Protokoll der Alarmzentrale', '~Switch']
         ];
     }
 
     private function OnSettingChanged(string $ident): void
     {
+        if (strpos($ident, 'CfgLog') === 0) {
+            $this->RenderLog();
+            return;
+        }
         $this->Evaluate([]);
     }
 }

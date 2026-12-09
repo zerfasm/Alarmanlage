@@ -172,6 +172,9 @@ class Anwesenheitssimulation extends IPSModule
 
     public function Start(bool $Vacation): bool
     {
+        if (!$this->GetVar('Aktiv') || $this->GetVar('Urlaub') !== $Vacation) {
+            $this->ToAlarm('Anwesenheitssimulation an' . ($Vacation ? ' (Urlaub)' : ''));
+        }
         $this->SetVar('Aktiv', true);
         $this->SetVar('Urlaub', $Vacation);
         $this->WriteAttributeString('Plan', '{}');
@@ -182,6 +185,9 @@ class Anwesenheitssimulation extends IPSModule
 
     public function Stop(): bool
     {
+        if ($this->GetVar('Aktiv')) {
+            $this->ToAlarm('Anwesenheitssimulation aus');
+        }
         $this->SetVar('Aktiv', false);
         $this->SetTimerInterval('Tick', 0);
         $this->AllOwnLightsOff();
@@ -190,6 +196,23 @@ class Anwesenheitssimulation extends IPSModule
         $this->WriteAttributeString('Plan', '{}');
         $this->SetVar('Status', 'Aus');
         return true;
+    }
+
+    /** An/Aus ins Protokoll der Alarmzentrale, die diese Simulation nutzt. */
+    private function ToAlarm(string $text): void
+    {
+        if (!function_exists('ALARM_LogEvent')) {
+            return;
+        }
+        foreach (IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}') as $id) {
+            try {
+                if ((int) @IPS_GetProperty($id, 'SimulationInstance') === $this->InstanceID) {
+                    ALARM_LogEvent($id, $text, 'simulation');
+                }
+            } catch (Throwable $e) {
+                $this->SendDebug('Protokoll', $e->getMessage(), 0);
+            }
+        }
     }
 
     /** Bei Alarm: alle Lichter der Liste einschalten. */

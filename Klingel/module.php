@@ -170,6 +170,21 @@ class Klingel extends IPSModule
         return ltrim((string) $digits, '0');
     }
 
+    /** Klingeln ins Protokoll der Alarmzentrale(n) schreiben. */
+    private function ToAlarm(string $text): void
+    {
+        if (!function_exists('ALARM_LogEvent')) {
+            return;
+        }
+        foreach (IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}') as $id) {
+            try {
+                ALARM_LogEvent($id, $text, 'bell');
+            } catch (Throwable $e) {
+                $this->SendDebug('Protokoll', $e->getMessage(), 0);
+            }
+        }
+    }
+
     private function OnRing(string $how, string $text): bool
     {
         $text = trim(str_replace('{zeit}', date('H:i'), $text));
@@ -187,6 +202,7 @@ class Klingel extends IPSModule
         $this->SetValue('LetzteMeldung', $text);
         $this->SetTimerInterval('Reset', 10 * 1000);
         $this->SendDebug('Klingel', $how . ': ' . $text, 0);
+        $this->ToAlarm($text . ' (' . $how . ')');
 
         $cam = $this->ReadPropertyInteger('CameraInstance');
         if ($cam > 0 && IPS_InstanceExists($cam) && function_exists('ACAM_DoorbellText')) {

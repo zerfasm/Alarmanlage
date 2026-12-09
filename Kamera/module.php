@@ -141,6 +141,9 @@ class Kamera extends IPSModule
         }
         if (!$this->GetVar('Aktiv')) {
             $this->SendDebug('Ereignis ' . $Kind, 'ignoriert: Kamera ausgeschaltet (Schalter "Kamera aktiv")', 0);
+            if ($Kind === 'alarm') {
+                $this->Report($Source, 'Keine Kamerabilder: Kamera ist ausgeschaltet (Schalter "Kamera aktiv")', 'info');
+            }
             return false;
         }
         if ($Kind === 'archive') {
@@ -184,7 +187,7 @@ class Kamera extends IPSModule
     /** Hikvision: Preset anfahren (z. B. 1 = Wohnen, 2 = Schlafen, 3 = Haustür). */
     public function GotoPreset(int $Preset): bool
     {
-        return $this->PtzGoto($Preset);
+        return $this->PtzGoto($Preset, 'von Hand oder Skript');
     }
 
     /** Formular-Knopf: ein Bild per Telegram senden, vorher optional ein Preset anfahren. */
@@ -206,7 +209,10 @@ class Kamera extends IPSModule
         if ($image === '') {
             return 'Kamerabild nicht abrufbar. IP bzw. URL, Benutzer und Passwort prüfen.';
         }
-        $this->SendPhoto($image, 'TEST Kamera Alarmanlage' . ($Preset > 0 ? ', Preset ' . $Preset : '') . ', ' . date('H:i'), 0);
+        $error = $this->SendPhoto($image, 'TEST Kamera Alarmanlage' . ($Preset > 0 ? ', Preset ' . $Preset : '') . ', ' . date('H:i'), 0);
+        if ($error !== '') {
+            return 'Telegram hat das Bild abgelehnt (' . $error . '). Bot-Token und Chat-ID prüfen.';
+        }
         return 'Bild gesendet (' . round(strlen($image) / 1024) . ' KB).';
     }
 
@@ -242,7 +248,7 @@ class Kamera extends IPSModule
             // PTZ-Kamera erst auf den Melder fahren, dann nach der Wartezeit das erste Bild.
             $job['moved'] = true;
             $this->WriteAttributeString('Job', json_encode($job));
-            $this->PtzGoto($preset);
+            $this->PtzGoto($preset, (string) $job['caption']);
             $this->SetTimerInterval('Snapshot', max(1, $this->ReadPropertyInteger('PtzWait')) * 1000);
             return;
         }
@@ -261,14 +267,20 @@ class Kamera extends IPSModule
                 $this->SendText($caption . "\nKamerabild nicht abrufbar.", $source);
             }
         } else {
-            $this->SendPhoto($image, $caption, $source);
-            $this->SetVar('Status', 'Bild gesendet ' . date('d.m. H:i'));
-            if ($number === 1) {
+            $error = $this->SendPhoto($image, $caption, $source);
+            $this->SetVar('Status', ($error === '' ? 'Bild gesendet ' : 'Telegram-Fehler ') . date('d.m. H:i'));
+            if ($error !== '' && !($job['failed'] ?? false)) {
+                // Nur einmal je Serie, sonst steht bei 10 Bildern 10-mal dasselbe im Protokoll.
+                $job['failed'] = true;
+                $this->WriteAttributeString('Job', json_encode($job));
+                $this->Report($source, 'Telegram-Bild fehlgeschlagen (' . $error . '): ' . $job['caption'], 'fault');
+            }
+            if ($number === 1 && $error === '') {
                 $this->Report($source, 'Kamerabild per Telegram: ' . $job['caption'] . ($preset > 0 ? ' (Preset ' . $preset . ')' : ''), 'camera');
             }
         }
         if ($job['left'] === 0 && ($job['moved'] ?? false) && $this->ReadPropertyInteger('HomePreset') > 0) {
-            $this->PtzGoto($this->ReadPropertyInteger('HomePreset'));
+            $this->PtzGoto($this->ReadPropertyInteger('HomePreset'), '', true);
         }
     }
 
@@ -355,7 +367,7 @@ class Kamera extends IPSModule
         if ($preset > 0 && !($job['moved'] ?? false)) {
             $job['moved'] = true;
             $this->WriteAttributeString($k['job'], json_encode($job));
-            $this->PtzGoto($preset);
+            $this->PtzGoto($preset, ($kind === 'door' ? 'Haustür' : 'Klingel') . ', Bilder für den Ordner');
             $this->SetTimerInterval($k['timer'], max(1, $this->ReadPropertyInteger('PtzWait')) * 1000);
             return;
         }
@@ -365,15 +377,28 @@ class Kamera extends IPSModule
         $this->SetTimerInterval($k['timer'], $job['left'] > 0 ? max(1, $this->Cfg($k['interval'])) * 1000 : 0);
 
         $image = $this->FetchSnapshot();
-        if ($image !== '') {
-            $this->SaveImage($kind, $image, (int) $job['start'], $number);
+        if ($image !== '' && $this->SaveImage($kind, $image, (int) $job['start'], $number)) {
+            $job['saved'] = (int) ($job['saved'] ?? 0) + 1;
         } else {
-            $this->SendDebug('Ablage ' . $kind, 'Bild ' . $number . ': Kamerabild nicht abrufbar', 0);
-            $this->SetVar('Status', 'Kein Kamerabild für den Ordner, ' . date('d.m. H:i'));
+            if ($image === '') {
+                $this->SendDebug('Ablage ' . $kind, 'Bild ' . $number . ': Kamerabild nicht abrufbar', 0);
+                $this->SetVar('Status', 'Kein Kamerabild für den Ordner, ' . date('d.m. H:i'));
+            }
+            $job['missing'] = (int) ($job['missing'] ?? 0) + 1;
         }
+        $this->WriteAttributeString($k['job'], json_encode($job));
         if ($job['left'] === 0) {
+            $label = $kind === 'door' ? 'Haustür' : 'Klingel';
+            $saved = (int) ($job['saved'] ?? 0);
+            $missing = (int) ($job['missing'] ?? 0);
+            if ($saved > 0) {
+                $this->Report(0, $label . ': ' . $saved . ' Bild' . ($saved === 1 ? '' : 'er') . ' abgelegt in ' . $this->DayFolder($kind, time())
+                    . ($missing > 0 ? ', ' . $missing . ' fehlgeschlagen' : ''), $missing > 0 ? 'fault' : 'camera');
+            } else {
+                $this->Report(0, $label . ': kein Bild abgelegt (' . $this->GetVar('Status') . ')', 'fault');
+            }
             if (($job['moved'] ?? false) && $this->ReadPropertyInteger('HomePreset') > 0) {
-                $this->PtzGoto($this->ReadPropertyInteger('HomePreset'));
+                $this->PtzGoto($this->ReadPropertyInteger('HomePreset'), '', true);
             }
             $this->CleanupArchive(false);
         }
@@ -483,8 +508,13 @@ class Kamera extends IPSModule
     private function Report(int $source, string $text, string $category): void
     {
         $this->SendDebug('Kamera', $text, 0);
-        if ($source > 0 && IPS_InstanceExists($source) && function_exists('ALARM_LogEvent')) {
-            @ALARM_LogEvent($source, $text, $category);
+        $source = $this->AlarmInstance($source);
+        if ($source > 0 && function_exists('ALARM_LogEvent')) {
+            try {
+                @ALARM_LogEvent($source, $text, $category);
+            } catch (Throwable $e) {
+                $this->SendDebug('Kamera', 'Protokoll: ' . $e->getMessage(), 0);
+            }
         }
     }
 
@@ -505,8 +535,11 @@ class Kamera extends IPSModule
         return preg_match('#^https?://#i', $host) ? $host : 'http://' . $host;
     }
 
-    /** Hikvision ISAPI: PTZ-Kamera auf ein Preset fahren. */
-    private function PtzGoto(int $preset): bool
+    /**
+     * Hikvision ISAPI: PTZ-Kamera auf ein Preset fahren. $why erscheint im Protokoll der Alarmzentrale
+     * ('' = kein Eintrag bei Erfolg), $home = Rückfahrt in die Grundstellung (nur Info-Eintrag).
+     */
+    private function PtzGoto(int $preset, string $why = '', bool $home = false): bool
     {
         if ($this->Base() === '' || $preset <= 0) {
             return false;
@@ -521,9 +554,26 @@ class Kamera extends IPSModule
         ]));
         if ($code !== 200) {
             $this->LogMessage('PTZ-Preset ' . $preset . ' fehlgeschlagen (HTTP ' . $code . ')', KL_WARNING);
+            $this->Report(0, 'Kamera konnte Preset ' . $preset . ' nicht anfahren (' . $this->HttpText($code) . ')' . ($why !== '' ? ': ' . $why : ''), 'fault');
             return false;
         }
+        if ($home) {
+            $this->Report(0, 'Kamera zurück in Grundstellung (Preset ' . $preset . ')', 'info');
+        } elseif ($why !== '') {
+            $this->Report(0, 'Kamera schwenkt auf Preset ' . $preset . ': ' . $why, 'camera');
+        }
         return true;
+    }
+
+    private function HttpText(int $code): string
+    {
+        if ($code === 0) {
+            return 'keine Antwort';
+        }
+        if ($code === 401 || $code === 403) {
+            return 'HTTP ' . $code . ', Benutzer/Passwort prüfen';
+        }
+        return 'HTTP ' . $code;
     }
 
     /** Holt ein JPEG/PNG aus dem Medienobjekt, von der Snapshot-URL oder von der Hikvision. Leer = kein Bild. */
@@ -609,8 +659,10 @@ class Kamera extends IPSModule
         return 0;
     }
 
-    private function SendPhoto(string $image, string $caption, int $source): void
+    /** Schickt das Bild an alle Chats. Ergebnis: '' = alles ok, sonst der Fehler. */
+    private function SendPhoto(string $image, string $caption, int $source): string
     {
+        $error = '';
         $url = 'https://api.telegram.org/bot' . $this->TelegramToken($source) . '/sendPhoto';
         $png = strncmp($image, "\x89PNG", 4) === 0;
         $name = $png ? 'kamera.png' : 'kamera.jpg';
@@ -635,20 +687,26 @@ class Kamera extends IPSModule
             }
             if ($code === 0 || $code >= 400) {
                 $this->LogMessage('Telegram-Bild fehlgeschlagen (HTTP ' . $code . ')', KL_WARNING);
+                $error = $this->HttpText($code);
             }
         }
+        return $error;
     }
 
     private function SendText(string $text, int $source): void
     {
         $url = 'https://api.telegram.org/bot' . $this->TelegramToken($source) . '/sendMessage';
         foreach ($this->TelegramChats($source) as $chat) {
-            $this->Curl($url, [
+            [$code] = $this->Curl($url, [
                 CURLOPT_POST           => true,
                 CURLOPT_POSTFIELDS     => http_build_query(['chat_id' => $chat, 'text' => $text]),
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_TIMEOUT        => 10
             ]);
+            if ($code === 0 || $code >= 400) {
+                $this->Report($source, 'Telegram-Text fehlgeschlagen (' . $this->HttpText($code) . ')', 'fault');
+                return;
+            }
         }
     }
 

@@ -720,7 +720,7 @@ foreach (['Alarmzentrale' => $w->alarmId, 'Anwesenheit' => $w->presId, 'Simulati
     }
 }
 check($bad === [], 'alle Einstell-Variablen haben Aktion und bedienbare Darstellung' . ($bad ? ': ' . implode('; ', $bad) : ''));
-check($sliders === 34 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
+check($sliders === 35 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
 $w->alarm->RequestAction('CfgExitDelay', 5000);
 check($w->a('CfgExitDelay') === 600, 'zu großer Wert wird auf das Maximum begrenzt');
 $w->sim->RequestAction('CfgSunsetOffset', -30);
@@ -1346,7 +1346,7 @@ $before = [];
 foreach ($direct() as $id) {
     $before[Kernel::$objects[$id]['ident']] = $id;
 }
-check(count($before) === 76 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 76 Variablen direkt unter der Alarmzentrale');
+check(count($before) === 82 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 82 Variablen direkt unter der Alarmzentrale');
 Kernel::$objects[$before['CfgNightStart']]['name'] = 'Einstellung: Nacht ab';
 Kernel::$objects[$before['CfgExitDelay']]['name'] = 'Meine Ausgangszeit';
 Kernel::$objects[$before['CfgUsePushover']]['customAction'] = 77777;
@@ -1357,7 +1357,7 @@ $after = [];
 foreach (array_keys($before) as $ident) {
     $after[$ident] = $w->alarm->_vid($ident);
 }
-check($after === $before, 'alle 76 Variablen haben dieselbe ID wie vorher');
+check($after === $before, 'alle 82 Variablen haben dieselbe ID wie vorher');
 $names = array_map(fn ($id) => Kernel::$objects[$id]['name'], $direct());
 sort($names);
 check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 4 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
@@ -1370,7 +1370,7 @@ $cfgCount = 0;
 foreach ($after as $ident => $id) {
     $cfgCount += strpos($ident, 'Cfg') === 0 ? 1 : 0;
 }
-check($cfgCount === 59, '59 Einstellungen');
+check($cfgCount === 65, '65 Einstellungen');
 check(Kernel::$objects[$after['CfgNightStart']]['name'] === 'Nacht ab' && Kernel::$objects[$after['CfgExitDelay']]['name'] === 'Meine Ausgangszeit', 'Präfix "Einstellung:" entfällt, eigener Name bleibt');
 check(Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777, 'eigene Aktion auf einer Variable bleibt');
 
@@ -1414,7 +1414,7 @@ check($w->a('CfgAlarmDuration') === 300, 'ausgeblendet trotzdem änderbar');
 $restart->_setProperty('UseFolders', false);
 $restart->ApplyChanges();
 $back = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $direct());
-check(count($back) === 76 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
+check(count($back) === 82 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
 check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777 && $restart->_vid('CfgExitDelay') === $before['CfgExitDelay'], 'IDs gleich, eigene Aktion bleibt');
 visuAction($after['CfgExitDelay'], 40);
 check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
@@ -1573,6 +1573,148 @@ $second = Kernel::createInstance(0, 'Alarmzentrale Kopie', '{C84C57CF-6DD8-43D0-
 $w->alarm->RequestAction('T_Watchdog', 0);
 check($w->a('Stoerung') === true && str_contains($w->a('StoerungText'), 'Mehrere Alarmzentralen'), 'zweite Instanz: Störung mit Hinweis');
 check(str_contains($w->a('Protokoll'), 'Mehrere Alarmzentralen'), 'Hinweis im Protokoll');
+
+
+scenario('59. Anwesenheit im Protokoll: eigenes Protokoll mit WLAN-Aussetzern, Kommen/Gehen bei der Alarmzentrale (v1.8.7)');
+$w = new World('2026-12-09 10:00:00');
+$pl = fn () => $w->p('Protokoll');
+check(str_contains($pl(), 'Mike: Start, Handy im WLAN'), 'Start: Ausgangslage je Person im Anwesenheit-Protokoll');
+check(!str_contains($w->a('Protokoll'), 'Start, Handy'), 'Startzeilen nicht im Alarmzentrale-Protokoll');
+// Kurzer Aussetzer: 3 min weg, Karenzzeit 10 min
+$w->phone('Mike', false);
+check(str_contains($pl(), 'Mike: Handy nicht mehr im WLAN, gilt als gegangen in 10 min'), 'Handy weg: Zeile mit Karenzzeit');
+Kernel::advance(180);
+$w->phone('Mike', true);
+check(str_contains($pl(), 'Mike: Handy wieder im WLAN nach 3 min') && str_contains($pl(), 'Aussetzer'), 'zurück nach 3 min: als Aussetzer protokolliert');
+check(preg_match('/\d\d\.\d\d\. \d\d:\d\d:\d\d/', $pl()) === 1, 'Anwesenheit-Protokoll mit Sekunden');
+check(!str_contains($w->a('Protokoll'), 'Aussetzer') && !str_contains($w->a('Protokoll'), 'Mike gegangen'), 'Aussetzer nicht bei der Alarmzentrale');
+// Richtig gegangen
+$w->phone('Mike', false);
+Kernel::advance(11 * 60);
+check(str_contains($pl(), 'Mike gegangen (Handy seit 10:03 nicht im WLAN, Karenzzeit 10 min)'), 'nach Karenzzeit: gegangen, mit Uhrzeit, seit wann weg');
+check(str_contains($w->a('Protokoll'), 'Mike gegangen (seit 10:03 nicht im WLAN)') && str_contains($w->a('Protokoll'), 'Anwesenheit'), 'Alarmzentrale: Mike gegangen, Kategorie Anwesenheit');
+$last = $w->a('LetztesEreignis');
+check(!str_contains($last, 'gegangen'), 'Letztes Ereignis bleibt bei Alarm-Ereignissen');
+// Alle weg
+$w->phone('Frau', false);
+$w->phone('Sohn', false);
+Kernel::advance(11 * 60);
+check(str_contains($pl(), 'Niemand mehr zuhause') && str_contains($w->a('Protokoll'), 'Niemand mehr zuhause'), 'alle weg: in beiden Protokollen');
+check($w->state() !== 'Unscharf', 'Anlage schaltet wie bisher automatisch scharf: ' . $w->state());
+Kernel::advance(2 * 3600);
+$w->phone('Frau', true);
+Kernel::advance(20);
+check(str_contains($pl(), 'Frau angekommen (Handy im WLAN, war 2 h'), 'Ankunft mit Dauer der Abwesenheit');
+$html = $w->a('Protokoll');
+check(str_contains($html, 'Frau angekommen (erste Person zurück)'), 'Alarmzentrale: erste Person zurück');
+$w->phone('Sohn', true);
+check(str_contains($w->a('Protokoll'), 'Sohn angekommen') && !str_contains($w->a('Protokoll'), 'Sohn angekommen (erste'), 'zweite Person: ohne "erste Person zurück"');
+// Schalter
+$w->alarm->RequestAction('CfgLogPresence', false);
+check(!str_contains($w->a('Protokoll'), 'angekommen'), 'Alarmzentrale: Anwesenheit ausblendbar');
+$w->alarm->RequestAction('CfgLogPresence', true);
+$w->pres->RequestAction('CfgLogWlan', false);
+check(!str_contains($pl(), 'Aussetzer') && str_contains($pl(), 'Frau angekommen'), 'Anwesenheit ohne WLAN-Details: nur Kommen/Gehen');
+$w->pres->RequestAction('CfgLogToAlarm', false);
+$w->phone('Mike', true);
+check(str_contains($pl(), 'Mike angekommen') && !str_contains($w->a('Protokoll'), 'Mike angekommen'), 'Weitergabe an die Alarmzentrale abschaltbar');
+APRES_ClearLog($w->presId);
+check(!str_contains($pl(), 'angekommen') && str_contains($pl(), 'Protokoll geleert'), 'Protokoll leeren');
+// FRITZ!Box-Störung
+$w = new World('2026-12-09 10:00:00');
+$w->pres->_setProperty('MaxDataAge', 5);
+$w->pres->ApplyChanges();
+Kernel::advance(6 * 60);
+check(str_contains($w->p('Protokoll'), 'Störung: FRITZ!Box'), 'alte FRITZ!Box-Daten: Störung im Anwesenheit-Protokoll');
+$w->phone('Mike', true);
+check(str_contains($w->p('Protokoll'), 'FRITZ!Box-Daten wieder in Ordnung'), 'neue Daten: wieder in Ordnung');
+
+
+scenario('60. Protokoll vollständig: Melder, Mitteilungen, Ansagen, Kamera, Klingel, Störung behoben, Simulation (v1.8.8)');
+$w = cameraWorld('2026-12-09 12:00:00', ['SnapshotURL' => '', 'Host' => '192.168.178.60', 'HomePreset' => 3, 'TelegramChatIDs' => '111', 'Count' => 1], ['Mike']);
+$log = fn () => $w->a('Protokoll');
+$rows = json_decode((fn () => $this->ReadPropertyString('Sensors'))->call($w->alarm), true);
+foreach ($rows as &$row) {
+    $row['Preset'] = $row['Name'] === 'Küche' ? 2 : 0;
+}
+unset($row);
+$w->alarm->_setProperty('Sensors', json_encode($rows));
+$flur = echoDevice('Echo Flur', 30);
+$w->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'Flur', 'InstanceID' => $flur]]));
+$w->alarm->ApplyChanges();
+Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/' => [200, JPEG]];
+// Melder nur solange scharf
+$w->open('Wohnzimmer');
+$w->close('Wohnzimmer');
+check(!str_contains($log(), 'Wohnzimmer geöffnet'), 'unscharf: Fenster auf/zu steht nicht im Protokoll');
+$w->alarm->RequestAction('Modus', 2);
+check(str_contains($log(), 'Anwesenheitssimulation') === false, 'Nacht: keine Simulation');
+check(str_contains($log(), 'Ansage auf Echo Flur'), 'Ansage im Protokoll mit Gerät');
+$w->set($w->shutter['Schlafzimmer 1'], 0.1);
+$w->open('Schlafzimmer 1');
+check(str_contains($log(), 'Schlafzimmer 1 geöffnet (Nacht scharf)'), 'scharf: Fenster geöffnet mit Zustand');
+check(str_contains($log(), 'Schlafzimmer 1 geöffnet: kein Alarm, Rollladen unten'), 'Vermerk, warum kein Alarm');
+$w->close('Schlafzimmer 1');
+check(str_contains($log(), 'Schlafzimmer 1 geschlossen (Nacht scharf)'), 'scharf: geschlossen');
+// Alarm: Mitteilungen, Kamera-Schwenk, Telegram-Fehler
+Kernel::$httpReplies['https://api.telegram.org/'] = [401, '{"ok":false}'];
+$w->open('Küche');
+Kernel::advance(1);
+check(str_contains($log(), '„ALARM“ an App: ALARM: Küche'), 'Mitteilung: was an welchen Weg ging');
+check(str_contains($log(), 'Telegram fehlgeschlagen (HTTP 401, Token prüfen): ALARM'), 'Telegram-Fehler mit Hinweis');
+check(str_contains($log(), 'Kamera schwenkt auf Preset 2: ALARM: Küche'), 'Kamera-Schwenk im Protokoll');
+Kernel::advance(5);
+check(str_contains($log(), 'Telegram-Bild fehlgeschlagen (HTTP 401, Benutzer/Passwort prüfen): ALARM: Küche'), 'Telegram-Bild fehlgeschlagen im Protokoll');
+check(substr_count($log(), 'Telegram-Bild fehlgeschlagen') === 1, 'nur einmal je Bilderserie');
+check(str_contains($log(), 'Kamera zurück in Grundstellung (Preset 3)'), 'Rückfahrt in Grundstellung (Info)');
+unset(Kernel::$httpReplies['https://api.telegram.org/']);
+// PTZ-Fehler
+Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/PTZCtrl/' => [401, ''], 'http://192.168.178.60/ISAPI/' => [200, JPEG]];
+ACAM_GotoPreset($w->cam->_id(), 1);
+check(str_contains($log(), 'Kamera konnte Preset 1 nicht anfahren (HTTP 401, Benutzer/Passwort prüfen)'), 'fehlgeschlagener Schwenk im Protokoll');
+Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/' => [200, JPEG]];
+// Ablage im Ordner
+$dir = sys_get_temp_dir() . '/alarm-log60-' . getmypid();
+$w->cam->RequestAction('CfgArchiveDir', $dir);
+$w->cam->RequestAction('CfgArchiveEnabled', true);
+$w->cam->RequestAction('CfgArchiveCount', 2);
+$w->alarm->RequestAction('Quittieren', 1);
+$w->open('Haustür');
+Kernel::advance(10);
+check(str_contains($log(), 'Haustür: 2 Bilder abgelegt in ' . $dir), 'Haustür-Bilder im Ordner: Anzahl und Ort');
+array_map('unlink', glob($dir . '/*/*.jpg'));
+array_map('rmdir', glob($dir . '/*'));
+@rmdir($dir);
+// Klingel
+$bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
+$bell = new Klingel($bellId);
+$bell->Create();
+$bell->_setProperty('TextScript', 'Klingel Mike, {zeit}');
+$bell->ApplyChanges();
+$bell->Ring();
+check(str_contains($log(), 'Klingel Mike, ' . date('H:i')), 'Klingeln im Protokoll');
+// Störung behoben
+$w->set($w->maint['Wohnzimmer']['UNREACH'], true);
+check(str_contains($log(), 'Störung: Nicht erreichbar: Wohnzimmer'), 'Störung');
+$w->set($w->maint['Wohnzimmer']['UNREACH'], false);
+check(str_contains($log(), 'Störung behoben: Nicht erreichbar: Wohnzimmer') && str_contains($log(), 'Behoben'), 'Störung behoben (grün)');
+// Simulation an/aus
+$w->phone('Mike', false);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+check(str_contains($log(), 'Anwesenheitssimulation an'), 'Simulation an');
+$w->alarm->RequestAction('Modus', 0);
+check(str_contains($log(), 'Anwesenheitssimulation aus'), 'Simulation aus');
+// Schalter je Gruppe, Fehler bleiben
+foreach (['CfgLogSensors' => 'geöffnet (', 'CfgLogMessages' => '„ALARM“ an App', 'CfgLogCamera' => 'Kamera schwenkt', 'CfgLogBell' => 'Klingel Mike', 'CfgLogSimulation' => '>Anwesenheitssimulation an<'] as $cfg => $needle) {
+    $w->alarm->RequestAction($cfg, false);
+    check(!str_contains($log(), $needle), $cfg . ' aus: ausgeblendet');
+    $w->alarm->RequestAction($cfg, true);
+}
+$w->alarm->RequestAction('CfgLogMessages', false);
+$w->alarm->RequestAction('CfgLogCamera', false);
+check(str_contains($log(), 'Telegram fehlgeschlagen') && str_contains($log(), 'Kamera konnte Preset 1 nicht'), 'Fehler stehen immer drin');
+check(!str_contains($w->a('LetztesEreignis'), 'Klingel') && !str_contains($w->a('LetztesEreignis'), 'Simulation'), 'Letztes Ereignis bleibt bei den wichtigen Ereignissen');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

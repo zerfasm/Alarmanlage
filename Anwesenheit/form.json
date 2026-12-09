@@ -21,10 +21,21 @@
             ]
         },
         { "type": "NumberSpinner", "name": "AwayDelay", "caption": "Abwesend nach (Karenzzeit)", "suffix": "Minuten", "minimum": 1, "maximum": 120 },
-        { "type": "NumberSpinner", "name": "MaxDataAge", "caption": "Störung, wenn FRITZ!Box-Daten älter als (0 = aus)", "suffix": "Minuten", "minimum": 0, "maximum": 120 }
+        { "type": "NumberSpinner", "name": "MaxDataAge", "caption": "Störung, wenn FRITZ!Box-Daten älter als (0 = aus)", "suffix": "Minuten", "minimum": 0, "maximum": 120 },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Protokoll",
+            "items": [
+                { "type": "Label", "caption": "Die Variable \"Protokoll\" zeigt sekundengenau, wann welches Handy ins WLAN kam oder es verlassen hat. \"Aussetzer\" heißt: Handy war kurz weg und kam vor Ablauf der Karenzzeit zurück. Viele Aussetzer deuten auf ein WLAN-Problem oder Energiesparen am Handy hin." },
+                { "type": "NumberSpinner", "name": "LogSize", "caption": "Einträge anzeigen", "minimum": 10, "maximum": 500 },
+                { "type": "CheckBox", "name": "LogWlan", "caption": "Mit WLAN-Details (Handy aus dem WLAN, kurze Aussetzer). Aus: nur Kommen, Gehen, Störungen" },
+                { "type": "CheckBox", "name": "LogToAlarm", "caption": "Kommen, Gehen, \"Niemand mehr zuhause\" und \"erste Person zurück\" auch ins Protokoll der Alarmzentrale schreiben" }
+            ]
+        }
     ],
     "actions": [
-        { "type": "Button", "caption": "Jetzt aktiv abfragen", "onClick": "APRES_Refresh($id); echo APRES_GetPersons($id);" }
+        { "type": "Button", "caption": "Jetzt aktiv abfragen", "onClick": "APRES_Refresh($id); echo APRES_GetPersons($id);" },
+        { "type": "Button", "caption": "Protokoll leeren", "onClick": "APRES_ClearLog($id);" }
     ],
     "status": [
         { "code": 102, "icon": "active", "caption": "Aktiv" },
