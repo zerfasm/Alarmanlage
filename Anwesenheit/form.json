@@ -149,12 +149,21 @@
                     }
                 },
                 {
-                    "caption": "Geofence „zuhause“ (optional)",
+                    "caption": "Geofence-Variable (optional)",
                     "name": "GeofenceID",
                     "width": "220px",
                     "add": 0,
                     "edit": {
                         "type": "SelectVariable"
+                    }
+                },
+                {
+                    "caption": "Geofence-Gerät (optional, Geräte-ID)",
+                    "name": "GeoDevice",
+                    "width": "200px",
+                    "add": "",
+                    "edit": {
+                        "type": "ValidationTextBox"
                     }
                 },
                 {
@@ -191,7 +200,40 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Pro Person in der Liste oben eine Ja/Nein-Variable „zuhause“ eintragen, z. B. aus dem Modul EgiGeoZone (Android) oder OwnTracks. Den Radius (Entfernung) stellst du in der App bei der Zone „Zuhause“ ein, etwa 100 m. Die App meldet Symcon nur „drin“ oder „draußen“."
+                    "caption": "Zwei Wege: (1) Eigener WebHook (empfohlen): Die App (z. B. EgiGeoZone) ruft direkt die Anwesenheit auf, jeder Aufruf steht im Protokoll. (2) Oder pro Person eine Ja/Nein-Variable „zuhause“ aus einem anderen Modul eintragen. Den Radius (Entfernung) stellst du in der App bei der Zone ein, etwa 100 m."
+                },
+                {
+                    "type": "Label",
+                    "caption": "Eigener Geofence-WebHook"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "GeoHookEnabled",
+                    "caption": "WebHook aktiv"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "GeoHookName",
+                    "caption": "Name des WebHooks (/hook/…)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "GeoUser",
+                    "caption": "Benutzer (in der App gleich eintragen)"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "GeoPassword",
+                    "caption": "Passwort (in der App gleich eintragen)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "GeoZone",
+                    "caption": "Nur diese Zone (leer = jede Zone)"
+                },
+                {
+                    "type": "Label",
+                    "caption": "%HOOKURL%"
                 },
                 {
                     "type": "Label",

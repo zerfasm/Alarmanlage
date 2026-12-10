@@ -363,6 +363,10 @@ function IPS_MediaExists($id) { return isset(Kernel::$media[$id]); }
 function IPS_GetMediaContent($id) { return base64_encode(Kernel::$media[$id]); }
 
 // cURL-Nachbildung (die Module rufen curl_* unqualifiziert auf und landen im Namensraum Sim)
+// Webhook-Ausgaben (in der Kommandozeile ohne Wirkung)
+function http_response_code($code = 0) { return 200; }
+function header($line, $replace = true, $code = 0) {}
+
 function curl_init($url) { return (object) ['url' => $url, 'options' => []]; }
 function curl_setopt_array($ch, $options) { $ch->options = $options; return true; }
 function curl_exec($ch)
@@ -445,5 +449,7 @@ function loadModule(string $file): void
         }
         return '';
     }, $code);
+    // __DIR__ zeigt im eval-Code sonst auf tests/
+    $code = str_replace('__DIR__', var_export(dirname(realpath($file)), true), $code);
     eval('namespace Sim; ' . $code);
 }

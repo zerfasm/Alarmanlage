@@ -33,6 +33,8 @@ class Anwesenheit extends IPSModule
     private const SOURCE_FRITZ = 0;
     private const SOURCE_UNIFI = 1;
     private const UNIFI_API = '/proxy/network/integration/v1';
+    private const WEBHOOK_CONTROL = '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}';
+    private const CONNECT_CONTROL = '{9486D575-BE8C-4ED8-B5B5-20930E26DE6F}';
 
     public function Create()
     {
@@ -59,6 +61,13 @@ class Anwesenheit extends IPSModule
         $this->RegisterPropertyBoolean('UseGeofence', true);
         $this->RegisterPropertyInteger('GeofenceBridge', 20);
         $this->RegisterPropertyInteger('ZoneArrivalWait', 5);
+        $this->RegisterPropertyBoolean('GeoHookEnabled', true);
+        $this->RegisterPropertyString('GeoHookName', 'alarmanlage-geo');
+        $this->RegisterPropertyString('GeoUser', '');
+        $this->RegisterPropertyString('GeoPassword', '');
+        $this->RegisterPropertyString('GeoZone', '');
+        $this->RegisterAttributeString('HookGeo', '{}');
+        $this->RegisterAttributeString('HookRegistered', '');
 
         $this->RegisterPropertyInteger('LogSize', 100);
         $this->RegisterPropertyBoolean('LogWlan', true);
@@ -131,6 +140,7 @@ class Anwesenheit extends IPSModule
         if (IPS_GetKernelRunlevel() !== KR_READY) {
             return;
         }
+        $this->MaintainHook();
 
         $persons = $this->GetPersonList();
         $keep = [];
@@ -144,6 +154,8 @@ class Anwesenheit extends IPSModule
             }
             if ($p['geofence'] > 0) {
                 $this->RegisterMessage($p['geofence'], VM_UPDATE);
+            }
+            if ($p['geofence'] > 0 || $this->HookState($p['mac']) !== null) {
                 // "im Umfeld": für eigene Ereignisse (Hoflicht, Heizung), folgt dem Geofence
                 $keep[] = 'U' . $p['mac'];
                 $this->MaintainVariable('U' . $p['mac'], $p['name'] . ' im Umfeld', VARIABLETYPE_BOOLEAN, '~Presence', 200 + $pos, true);
@@ -563,6 +575,7 @@ class Anwesenheit extends IPSModule
             'wlan'   => ['WLAN weg', '#8A8A8A'],
             'gap'    => ['Aussetzer', '#E08A00'],
             'geo'    => ['Geofence', '#7A4FD8'],
+            'hook'   => ['Geo-Aufruf', '#7A4FD8'],
             'fault'  => ['Störung', '#FF2E7E'],
             'info'   => ['Info', '#8A8A8A']
         ];
@@ -709,14 +722,234 @@ class Anwesenheit extends IPSModule
         return false;
     }
 
-    /** Geofence der Person: true = zuhause, false = weg, null = keine Variable eingetragen. */
+    /**
+     * Geofence der Person: true = zuhause, false = weg, null = unbekannt.
+     * Eingetragene Variable hat Vorrang, sonst der letzte Aufruf des eigenen WebHooks (ab v1.9.3).
+     */
     private function ReadGeofence(array $p): ?bool
     {
         $vid = (int) ($p['geofence'] ?? 0);
-        if ($vid <= 0 || !IPS_VariableExists($vid)) {
+        if ($vid > 0 && IPS_VariableExists($vid)) {
+            return (bool) GetValue($vid);
+        }
+        return $this->HookState((string) $p['mac']);
+    }
+
+    // ---------------------------------------------------------------- Geofence-WebHook (v1.9.3)
+
+    private function HookState(string $mac): ?bool
+    {
+        $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
+        if (!is_array($hook) || !isset($hook[$mac])) {
             return null;
         }
-        return (bool) GetValue($vid);
+        return (bool) $hook[$mac][0];
+    }
+
+    private function HookPath(): string
+    {
+        $name = trim((string) preg_replace('/[^A-Za-z0-9_\-]/', '', $this->ReadPropertyString('GeoHookName')));
+        return '/hook/' . ($name !== '' ? $name : 'alarmanlage-geo');
+    }
+
+    /** Volle Adresse für die App (über Connect), leer wenn Connect nicht gefunden. */
+    private function HookUrl(): string
+    {
+        foreach (IPS_GetInstanceListByModuleID(self::CONNECT_CONTROL) as $cc) {
+            if (function_exists('CC_GetUrl')) {
+                $url = (string) @CC_GetUrl($cc);
+                if ($url !== '') {
+                    return rtrim($url, '/') . $this->HookPath();
+                }
+            }
+        }
+        return '';
+    }
+
+    /** WebHook beim WebHook Control eintragen bzw. austragen (klassischer Weg, läuft ab Symcon 5). */
+    private function MaintainHook(): void
+    {
+        $ids = IPS_GetInstanceListByModuleID(self::WEBHOOK_CONTROL);
+        if (count($ids) === 0) {
+            return;
+        }
+        $wanted = $this->ReadPropertyBoolean('GeoHookEnabled') ? $this->HookPath() : '';
+        $hooks = json_decode((string) IPS_GetProperty($ids[0], 'Hooks'), true);
+        $hooks = is_array($hooks) ? $hooks : [];
+        $new = [];
+        $found = false;
+        foreach ($hooks as $h) {
+            if ((int) ($h['TargetID'] ?? 0) === $this->InstanceID) {
+                if ($h['Hook'] === $wanted && !$found) {
+                    $found = true;
+                    $new[] = $h;
+                }
+                continue; // alte/geänderte Hooks dieser Instanz entfernen
+            }
+            if ($h['Hook'] === $wanted) {
+                $this->LogMessage('WebHook ' . $wanted . ' gehört schon Objekt ' . $h['TargetID'] . ', bitte anderen Namen wählen', KL_WARNING);
+                $wanted = '';
+            }
+            $new[] = $h;
+        }
+        if ($wanted !== '' && !$found) {
+            $new[] = ['Hook' => $wanted, 'TargetID' => $this->InstanceID];
+        }
+        if ($new !== $hooks) {
+            IPS_SetProperty($ids[0], 'Hooks', json_encode($new));
+            IPS_ApplyChanges($ids[0]);
+        }
+        $this->WriteAttributeString('HookRegistered', $wanted);
+    }
+
+    /**
+     * Aufruf der Geofence-App (EgiGeoZone, aber auch andere): GET oder POST, Parameter im Formular-Body,
+     * als JSON oder in der Adresse. Jeder Aufruf landet im Protokoll, auch fehlerhafte.
+     * Zuordnung: Parameter person=Name (in der Adresse) oder Geräte-ID (Spalte "Geofence-Gerät").
+     * Richtung: event=enter/exit (in der Adresse) oder entry=1/0 bzw. enter/exit/trigger aus der App.
+     */
+    protected function ProcessHookData()
+    {
+        $method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
+        $data = array_merge(is_array($_POST) ? $_POST : [], is_array($_GET) ? $_GET : []);
+        $raw = @file_get_contents('php://input');
+        if (is_string($raw) && $raw !== '') {
+            $json = json_decode($raw, true);
+            if (is_array($json)) {
+                $data = array_merge($json, $data);
+            } elseif (count($_POST) === 0) {
+                parse_str($raw, $form);
+                $data = array_merge(is_array($form) ? $form : [], $data);
+            }
+        }
+        $shown = $data;
+        unset($shown['password'], $shown['pw']);
+        $detail = $method . ' ' . $this->ShortParams($shown);
+
+        $user = (string) $this->ReadPropertyString('GeoUser');
+        $pass = (string) $this->ReadPropertyString('GeoPassword');
+        if ($user === '' || $pass === '') {
+            http_response_code(403);
+            echo 'Bitte im Modul Anwesenheit Benutzer und Passwort für den Geofence eintragen.';
+            $this->AddLog('Geofence-Aufruf abgelehnt: im Modul sind Benutzer/Passwort nicht eingetragen (' . $detail . ')', 'fault');
+            return;
+        }
+        if ((string) ($_SERVER['PHP_AUTH_USER'] ?? '') !== $user || (string) ($_SERVER['PHP_AUTH_PW'] ?? '') !== $pass) {
+            header('WWW-Authenticate: Basic Realm="Alarmanlage Geofence"');
+            http_response_code(401);
+            echo 'Anmeldung erforderlich';
+            $sent = isset($_SERVER['PHP_AUTH_USER']) ? 'Benutzer „' . $_SERVER['PHP_AUTH_USER'] . '“ oder Passwort falsch' : 'ohne Anmeldung';
+            $this->AddLog('Geofence-Aufruf abgelehnt: ' . $sent . ' (' . $detail . ')', 'fault');
+            return;
+        }
+
+        // Person
+        $person = null;
+        $wantedName = trim((string) ($data['person'] ?? ''));
+        $device = trim((string) ($data['device'] ?? ($data['geraet'] ?? '')));
+        foreach ($this->GetPersonList() as $p) {
+            if ($wantedName !== '' && strcasecmp($wantedName, $p['name']) === 0) {
+                $person = $p;
+                break;
+            }
+            if ($wantedName === '' && $device !== '' && $p['geoDevice'] !== '' && strcasecmp($device, $p['geoDevice']) === 0) {
+                $person = $p;
+                break;
+            }
+        }
+        if ($person === null) {
+            http_response_code(200);
+            echo 'Nicht zugeordnet: person=Name in der Adresse angeben oder Geräte-ID in der Personenliste eintragen.';
+            $this->AddLog('Geofence-Aufruf ohne Zuordnung (' . ($wantedName !== '' ? 'Person „' . $wantedName . '“ unbekannt' : 'Gerät „' . $device . '“ keiner Person zugeordnet') . '): ' . $detail, 'fault');
+            return;
+        }
+
+        // Zone (optional prüfen)
+        $zone = trim((string) ($data['name'] ?? ($data['zone'] ?? '')));
+        $wantedZone = trim($this->ReadPropertyString('GeoZone'));
+        if ($wantedZone !== '' && $zone !== '' && strcasecmp($wantedZone, $zone) !== 0) {
+            echo 'Andere Zone, ignoriert.';
+            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone „' . $zone . '“ ist nicht „' . $wantedZone . '“, ignoriert (' . $detail . ')', 'hook');
+            return;
+        }
+
+        // Richtung
+        $inside = $this->HookDirection($data);
+        if ($inside === null) {
+            http_response_code(200);
+            echo 'Betreten/Verlassen nicht erkannt: event=enter bzw. event=exit an die Adresse anhängen.';
+            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Betreten/Verlassen nicht erkannt (' . $detail . ')', 'fault');
+            return;
+        }
+
+        $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
+        $hook = is_array($hook) ? $hook : [];
+        $first = !isset($hook[$person['mac']]);
+        $hook[$person['mac']] = [$inside, time()];
+        $this->WriteAttributeString('HookGeo', json_encode($hook));
+        $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone ' . ($zone !== '' ? '„' . $zone . '“ ' : '') . ($inside ? 'betreten' : 'verlassen') . ' (' . $detail . ')', 'hook');
+        echo 'OK: ' . $person['name'] . ' ' . ($inside ? 'im Umfeld' : 'nicht im Umfeld');
+        if ($first) {
+            $this->MaintainVariable('U' . $person['mac'], $person['name'] . ' im Umfeld', VARIABLETYPE_BOOLEAN, '~Presence', 250, true);
+        }
+        // Jeder Aufruf ist ein echtes Ereignis: auch der erste zählt als Wechsel (z. B. Ankunft erwartet).
+        $state = $this->GetState();
+        if (isset($state[$person['mac']]) && (!array_key_exists('geo', $state[$person['mac']]) || $state[$person['mac']]['geo'] === null)) {
+            $state[$person['mac']]['geo'] = !$inside;
+            $this->WriteAttributeString('PersonState', json_encode($state));
+        }
+        $this->Evaluate([]);
+    }
+
+    /** true = betreten, false = verlassen, null = nicht erkannt. */
+    private function HookDirection(array $data): ?bool
+    {
+        foreach (['event', 'trigger', 'transition', 'zustand', 'action'] as $key) {
+            if (isset($data[$key]) && is_scalar($data[$key])) {
+                $v = strtolower(trim((string) $data[$key]));
+                if (in_array($v, ['enter', 'entry', 'entered', 'betreten', 'in', 'arrive', '1', 'true'], true)) {
+                    return true;
+                }
+                if (in_array($v, ['exit', 'leave', 'left', 'exited', 'verlassen', 'out', '0', 'false'], true)) {
+                    return false;
+                }
+            }
+        }
+        if (isset($data['entry']) && is_scalar($data['entry']) && trim((string) $data['entry']) !== '') {
+            return (int) $data['entry'] > 0 || strtolower((string) $data['entry']) === 'true';
+        }
+        if (isset($data['enter'])) {
+            return true;
+        }
+        if (isset($data['exit'])) {
+            return false;
+        }
+        return null;
+    }
+
+    private function ShortParams(array $data): string
+    {
+        $parts = [];
+        foreach ($data as $k => $v) {
+            $parts[] = $k . '=' . (is_scalar($v) ? (string) $v : json_encode($v));
+        }
+        $text = implode(', ', $parts);
+        return $text === '' ? 'ohne Daten' : (strlen($text) > 300 ? substr($text, 0, 300) . ' …' : $text);
+    }
+
+    public function GetConfigurationForm()
+    {
+        $form = json_decode((string) file_get_contents(__DIR__ . '/form.json'), true);
+        $url = $this->HookUrl();
+        $text = $url !== ''
+            ? 'Adresse für die App: ' . $url . '?person=NAME&event=enter (Zone betreten) bzw. …&event=exit (Zone verlassen). NAME = Name der Person aus der Liste, z. B. Mike.'
+            : 'Adresse für die App: deine Connect-Adresse + ' . $this->HookPath() . '?person=NAME&event=enter bzw. &event=exit (Connect-Adresse: Kern-Instanzen › Connect).';
+        array_walk_recursive($form, function (&$value) use ($text) {
+            if ($value === '%HOOKURL%') {
+                $value = $text;
+            }
+        });
+        return json_encode($form);
     }
 
     // ---------------------------------------------------------------- UniFi
@@ -984,7 +1217,8 @@ class Anwesenheit extends IPSModule
                 'mac'        => $mac,
                 'counts'     => (bool) ($row['CountsPresence'] ?? true),
                 'mayOperate' => (bool) ($row['MayOperate'] ?? true),
-                'geofence'   => (int) ($row['GeofenceID'] ?? 0)
+                'geofence'   => (int) ($row['GeofenceID'] ?? 0),
+                'geoDevice'  => trim((string) ($row['GeoDevice'] ?? ''))
             ];
         }
         return $result;

@@ -2029,5 +2029,98 @@ $w->alarm->RequestAction('CfgAlexaArmMode', 1);
 $w->alarm->RequestAction('AlexaSchloss', true);
 check($w->state() === 'Ausgangsverzögerung', 'Modus fest auf Abwesend: auch nachts Abwesend');
 
+scenario('67. Eigener Geofence-WebHook: EgiGeoZone ruft die Anwesenheit direkt auf, alles im Protokoll (v1.9.3)');
+function hook(World $w, array $post, array $get = [], ?string $user = 'geo', ?string $pw = 'geheim'): string
+{
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    unset($_SERVER['PHP_AUTH_USER'], $_SERVER['PHP_AUTH_PW']);
+    if ($user !== null) {
+        $_SERVER['PHP_AUTH_USER'] = $user;
+        $_SERVER['PHP_AUTH_PW'] = $pw;
+    }
+    $_POST = $post;
+    $_GET = $get;
+    ob_start();
+    (fn () => $this->ProcessHookData())->call($w->pres);
+    Kernel::flush();
+    return (string) ob_get_clean();
+}
+$w = unifiWorld('2026-12-10 13:00:00', ['Mike']);
+$wh = Kernel::createInstance(0, 'WebHook Control', '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}', ['Hooks' => json_encode([['Hook' => '/hook/egigeozone', 'TargetID' => 4711]])]);
+$w->pres->ApplyChanges();
+$hooks = json_decode(IPS_GetProperty($wh, 'Hooks'), true);
+check(count($hooks) === 2 && $hooks[1] === ['Hook' => '/hook/alarmanlage-geo', 'TargetID' => $w->presId] && $hooks[0]['Hook'] === '/hook/egigeozone', 'WebHook /hook/alarmanlage-geo eingetragen, fremder Hook bleibt');
+$w->pres->ApplyChanges();
+check(count(json_decode(IPS_GetProperty($wh, 'Hooks'), true)) === 2, 'kein doppelter Eintrag');
+$pl = fn () => $w->p('Protokoll');
+$egi = fn (int $entry) => ['name' => 'Zuhause', 'id' => '1', 'device' => 'a1b2c3d4e5', 'entry' => (string) $entry, 'date' => '2026-12-10T13:00:00 0000', 'latitude' => '50.1', 'longitude' => '7.6'];
+// ohne Benutzer/Passwort im Modul
+$out = hook($w, $egi(0), ['person' => 'Mike']);
+check(str_contains($pl(), 'Geofence-Aufruf abgelehnt: im Modul sind Benutzer/Passwort nicht eingetragen') && str_contains($pl(), 'device=a1b2c3d4e5'), 'ohne Zugangsdaten im Modul: abgelehnt, mit Inhalt im Protokoll');
+$w->pres->_setProperty('GeoUser', 'geo');
+$w->pres->_setProperty('GeoPassword', 'geheim');
+$w->pres->ApplyChanges();
+// falsches Passwort
+hook($w, $egi(0), ['person' => 'Mike'], 'geo', 'falsch');
+check(str_contains($pl(), 'Geofence-Aufruf abgelehnt: Benutzer „geo“ oder Passwort falsch'), 'falsches Passwort im Protokoll');
+hook($w, $egi(0), ['person' => 'Mike'], null);
+check(str_contains($pl(), 'abgelehnt: ohne Anmeldung'), 'ohne Anmeldung im Protokoll');
+// nicht zuordenbar
+hook($w, $egi(0));
+check(str_contains($pl(), 'Geofence-Aufruf ohne Zuordnung (Gerät „a1b2c3d4e5“ keiner Person zugeordnet)'), 'unbekanntes Gerät: Geräte-ID steht im Protokoll');
+hook($w, $egi(0), ['person' => 'Mieke']);
+check(str_contains($pl(), 'Person „Mieke“ unbekannt'), 'falscher Name im Protokoll');
+check(@IPS_GetObjectIDByIdent('U' . MAC['Mike'], $w->presId) === false, 'noch keine Umfeld-Variable');
+// richtig: Mike verlässt die Zone (POST-Daten wie EgiGeoZone, Person in der Adresse)
+$out = hook($w, $egi(0), ['person' => 'Mike']);
+check(str_starts_with($out, 'OK: Mike nicht im Umfeld') && str_contains($pl(), 'Geofence-Aufruf Mike: Zone „Zuhause“ verlassen (POST name=Zuhause'), 'Zone verlassen erkannt (entry=0 im POST), Antwort sichtbar');
+check($w->p('U' . MAC['Mike']) === false, 'Umfeld-Variable angelegt: nicht im Umfeld');
+unifiOnline([]);
+Kernel::advance(11 * 60);
+check($w->p('P' . MAC['Mike']) === false && $w->state() !== 'Unscharf', 'WLAN weg + Zone verlassen: gegangen, Anlage wird scharf');
+Kernel::advance(120);
+// Betreten über event=enter in der Adresse (falls die App kein entry schickt)
+$out = hook($w, ['name' => 'Zuhause', 'device' => 'a1b2c3d4e5'], ['person' => 'mike', 'event' => 'enter']);
+check($w->p('U' . MAC['Mike']) === true && $w->p('AnkunftErwartet') === true && str_contains($pl(), 'Mike im Umfeld (Geofence betreten), Ankunft erwartet'), 'event=enter: im Umfeld, Ankunft erwartet');
+check($w->state() === 'Abwesend scharf' && $w->p('P' . MAC['Mike']) === false, 'Geofence-Aufruf entschärft nichts');
+$w->open('Haustür');
+check(str_contains($w->a('Protokoll'), 'Mike im Umfeld: Wartezeit bis'), 'Haustür: Wartezeit gilt auch mit WebHook');
+unifiOnline(['Mike']);
+Kernel::advance(10);
+check($w->state() === 'Unscharf', 'WLAN kommt: entschärft');
+$w->close('Haustür');
+// Zuordnung über Geräte-ID, Zone filtern, Richtung unklar
+$persons = json_decode($w->pres->_getProperty('Persons'), true);
+foreach ($persons as &$row) {
+    if ($row['Name'] === 'Mike') {
+        $row['GeoDevice'] = 'A1B2C3D4E5';
+    }
+}
+unset($row);
+$w->pres->_setProperty('Persons', json_encode($persons));
+$w->pres->_setProperty('GeoZone', 'Zuhause');
+$w->pres->ApplyChanges();
+$out = hook($w, $egi(0));
+check(str_starts_with($out, 'OK: Mike') && str_contains($pl(), 'Geofence-Aufruf Mike: Zone „Zuhause“ verlassen'), 'Zuordnung über Geräte-ID (ohne person=)');
+hook($w, array_merge($egi(1), ['name' => 'Büro']));
+check(str_contains($pl(), 'Zone „Büro“ ist nicht „Zuhause“, ignoriert') && $w->p('U' . MAC['Mike']) === false, 'andere Zone wird ignoriert');
+hook($w, ['device' => 'a1b2c3d4e5', 'name' => 'Zuhause']);
+check(str_contains($pl(), 'Betreten/Verlassen nicht erkannt'), 'ohne Richtung: Hinweis im Protokoll');
+$w->pres->RequestAction('CfgLogWlan', false);
+check(str_contains($pl(), 'Geo-Aufruf') && str_contains($pl(), 'Betreten/Verlassen nicht erkannt'), 'Aufrufe stehen auch ohne WLAN-Details im Protokoll');
+// Geofence-Variable hat Vorrang
+$geo = geofence($w, ['Mike']);
+check($w->p('U' . MAC['Mike']) === true, 'eingetragene Variable hat Vorrang vor dem WebHook');
+// Formular zeigt die Adresse
+$form = json_encode(json_decode($w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+check(str_contains($form, '/hook/alarmanlage-geo?person=NAME&event=enter') && !str_contains($form, '%HOOKURL%'), 'Formular zeigt die Hook-Adresse');
+$cc = Kernel::createInstance(0, 'Connect', '{9486D575-BE8C-4ED8-B5B5-20930E26DE6F}');
+$form = json_encode(json_decode($w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+check(str_contains($form, 'https://abc123.ipmagic.de/hook/alarmanlage-geo?person=NAME&event=enter'), 'mit Connect: volle Adresse');
+// Hook abschalten
+$w->pres->_setProperty('GeoHookEnabled', false);
+$w->pres->ApplyChanges();
+check(count(json_decode(IPS_GetProperty($wh, 'Hooks'), true)) === 1, 'WebHook aus: wieder ausgetragen');
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

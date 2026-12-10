@@ -24,14 +24,21 @@ Updates spielst du später ein, indem du die Dateien auf GitHub ersetzt und im M
 3. Port: **UniFi OS Server 11443** (dein Fall), UniFi-Konsole wie UDM oder Cloud Key 443.
 4. Auf allen Handys für das Heim-WLAN die **zufällige MAC** (Android: WLAN › Netzwerk › Datenschutz › „Geräte-MAC verwenden“) ausschalten.
 
-**Geofence mit EgiGeoZone (Android), je Handy:**
-1. In Symcon im Module Store das Modul **EgiGeoZone** installieren, Instanz „EgiGeoZone“ anlegen, **Benutzername und Passwort** setzen (nie leer lassen).
-2. Handy: App **EgiGeoZone** installieren. Unter Server/Profile einen Server anlegen: URL = deine Connect-Adresse + `/hook/egigeozone` (Connect-Adresse steht in der Konsole unter Kern-Instanzen › Connect), Benutzer und Passwort wie in Symcon.
-3. Zone **„Zuhause“** anlegen: Mittelpunkt dein Haus, **Radius etwa 100 m** (das ist die Entfernung; kleiner wird auf dem Handy oft ungenau). Beim Betreten und Verlassen den eben angelegten Server aufrufen lassen, Gerätename z. B. „Mike“.
-4. In Android für EgiGeoZone die **Akku-Optimierung ausschalten** und den Standortzugriff auf **„Immer zulassen“** stellen.
-5. Einmal das Haus verlassen und zurückkommen: In Symcon erscheint unter der EgiGeoZone-Instanz ein Ordner „Mike“ mit der Ja/Nein-Variable der Zone. Diese Variable trägst du in der Anwesenheit bei der Person ein.
+**Geofence mit EgiGeoZone (Android), ab v1.9.3 direkt in die Anwesenheit:**
 
-OwnTracks (Modul „OwnTracks“) geht genauso, dort heißt die Variable „zu Hause“.
+Ein Zusatzmodul ist nicht nötig. Die Anwesenheit hat einen eigenen WebHook, und **jeder Aufruf steht im Anwesenheitsprotokoll** (auch abgelehnte, mit Grund und Inhalt). Das offizielle Modul „EgiGeoZone“ kannst du löschen: Es liest nur Daten aus der Adresse (GET), die App schickt aber per POST. Darum wurde dort nie eine Variable angelegt.
+
+1. Symcon › Anwesenheit › Bereich **Geofence**: „WebHook aktiv“ an, **Benutzer** und **Passwort** ausdenken und eintragen, „Änderungen übernehmen“. Darunter steht die fertige **Adresse für die App**.
+2. Handy, App **EgiGeoZone** › Server/Profil:
+   - **URL Zone betreten:** `https://DEINE-CONNECT-ADRESSE/hook/alarmanlage-geo?person=Mike&event=enter`
+   - **URL Zone verlassen:** `https://DEINE-CONNECT-ADRESSE/hook/alarmanlage-geo?person=Mike&event=exit`
+   - Methode **POST**, Benutzer und Passwort wie in Symcon.
+   - `person=` ist der Name aus der Personenliste (Mike, Frau, Sohn). Auf jedem Handy steht der eigene Name.
+3. Zone **„Zuhause“**: Mittelpunkt dein Haus, **Radius etwa 100 m** (das ist die Entfernung). Ein Alias ist egal. Nur wenn du mehrere Zonen hast, trägst du in Symcon bei „Nur diese Zone“ den Zonennamen ein.
+4. Android: für EgiGeoZone die **Akku-Optimierung ausschalten**, Standort **„Immer zulassen“**.
+5. **Prüfen:** Die Adresse mit `…&event=exit` im Browser öffnen und anmelden. Es erscheint „OK: Mike nicht im Umfeld“, und im Protokoll steht „Geo-Aufruf … verlassen“. Danach einmal wirklich rausgehen und zurückkommen. Steht nichts im Protokoll, kommt der Aufruf nicht bei Symcon an (Adresse/Connect prüfen). Steht „abgelehnt“ oder „ohne Zuordnung“ drin, steht der Grund gleich dabei.
+
+Alternativ geht weiterhin eine Ja/Nein-Variable aus einem anderen Modul (z. B. OwnTracks), die du bei der Person in „Geofence-Variable“ einträgst. Sie hat Vorrang vor dem WebHook.
 
 ## 3. FRITZ!Box-Modul (Nall-chan) vorbereiten (als Quelle oder als Reserve für UniFi)
 
@@ -288,6 +295,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
 | 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
 | 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
+
+**Version 1.9.3: Geofence-WebHook in der Anwesenheit.** EgiGeoZone ruft die Anwesenheit direkt auf (Abschnitt 3a), jeder Aufruf steht im Protokoll („Geo-Aufruf“, auch ohne WLAN-Details). Neue Spalte „Geofence-Gerät“ (Zuordnung über die Geräte-ID der App statt `person=`). Die Variable „… im Umfeld“ entsteht beim ersten Aufruf.
 
 **Version 1.9.2: Alexa-Sprachsteuerung.** Neue Variable „Alarmanlage (Alexa)“ (Schloss) direkt an der Alarmzentrale, neuer Einstellungsordner „Alexa-Sprachsteuerung“. Einrichtung in Abschnitt 4a.
 

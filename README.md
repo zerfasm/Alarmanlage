@@ -216,7 +216,7 @@ Immer drin, ohne Schalter: Störungen, **Behoben** (grün, „Störung behoben: 
 
 **Quelle UniFi:** Die Anwesenheit fragt den UniFi-Controller alle 15 s (einstellbar) nach den verbundenen Geräten, über die offizielle Network-API mit API-Schlüssel (`X-API-KEY`, `/proxy/network/integration/v1/sites/{site}/clients`, ab UniFi Network 10.1) oder ersatzweise mit einem lokalen Benutzer (`/api/auth/login`, `stat/sta`). Eigene Zertifikate im Heimnetz werden akzeptiert. Antwortet UniFi länger als 3 Abfragen (mindestens 60 s) nicht, springt die FRITZ!Box als **Reserve** ein, wenn eingetragen und eingeschaltet. Es zählt immer nur eine Quelle, nie beide gemischt. Ohne Reserve friert die Anwesenheit wie bisher ein und die Alarmzentrale meldet „UniFi nicht erreichbar“ und schaltet nicht automatisch.
 
-**Geofence:** Pro Person optional eine Ja/Nein-Variable „zuhause“ (z. B. aus EgiGeoZone oder OwnTracks). Regeln:
+**Geofence:** Ab v1.9.3 über den eigenen WebHook der Anwesenheit (`/hook/alarmanlage-geo`, Basic-Auth mit Benutzer/Passwort aus dem Modul, GET oder POST, Formular oder JSON). Person über `person=Name` in der Adresse oder über die Geräte-ID (`device`, Spalte „Geofence-Gerät“). Richtung über `event=enter|exit` in der Adresse oder `entry=1|0` von EgiGeoZone. Optional nur eine bestimmte Zone (`name`). Jeder Aufruf, auch abgelehnte und nicht zuordenbare, steht mit Uhrzeit und Inhalt im Anwesenheitsprotokoll (Kategorie „Geo-Aufruf“). Alternativ pro Person eine Ja/Nein-Variable „zuhause“ aus einem anderen Modul (hat Vorrang). Regeln:
 - Handy aus dem WLAN, Geofence „weg“ (oder keine Variable): gegangen nach der Karenzzeit, wie bisher.
 - Handy aus dem WLAN, Geofence „zuhause“: zählt weiter als zuhause, längstens die **Überbrückungszeit** (Standard 20 min) ab dem Verschwinden aus dem WLAN. Danach entscheidet das WLAN allein. So gilt man beim Nachbarn im Radius nicht ewig als zuhause.
 - Verlässt man während der Überbrückung den Geofence, ist man sofort gegangen (wenn die Karenzzeit schon um ist).
@@ -314,7 +314,7 @@ ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 66 Szenarien, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 67 Szenarien, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php
