@@ -138,6 +138,7 @@ Die Schalter unter „Darstellung“ im Formular und das versteckte Aktionsskrip
 | Klingel | `CfgTextMonitor`, `CfgTextScript` | Telegram-Text bei Erkennung über Anrufmonitor bzw. über `AKLG_Ring` aus einem Skript, `{zeit}` = Uhrzeit | Text |
 | Alarmzentrale | `CfgLogSize`, `CfgLogDetails` | Protokoll: Anzahl Einträge, mit Details | Schieberegler, Schalter |
 | Alarmzentrale | `CfgUsePush`, `CfgUseTelegram`, `CfgUsePushover`, `CfgNotifyInfo` | Alarmwege, Hinweise senden | Schalter |
+| Alarmzentrale | `CfgPushAlarm`, `CfgPushInfo`, `CfgTelegramAlarm`, `CfgTelegramInfo`, `CfgPushoverAlarm`, `CfgPushoverInfo` | je Weg: bei Alarm / bei Hinweisen | Schalter |
 | Simulation | `CfgStartMode`, `CfgStartTime`, `CfgEndTime` | Beginn (Uhrzeit, Sonnenuntergang oder Dunkelheit), Ende | Auswahl, Uhrzeit |
 | Simulation | `CfgSunsetOffset` | Versatz zum Sonnenuntergang (auch negativ) | min |
 | Simulation | `CfgRandomMinutes`, `CfgMinOn`, `CfgMaxOn`, `CfgMinOff`, `CfgMaxOff` | Zufall, Brenndauern, Pausen | min |
@@ -178,7 +179,8 @@ Der **Ausgang Alarmanruf** bleibt wie bisher erhalten. Nutzt du den eingebauten 
 
 - **Push an die Symcon-App:** über `VISU_PostNotificationEx` der Kachel-Visualisierung, wahlweise `WFC_PushNotification` für das alte WebFront. Das braucht ein gültiges Abo und ein in Symcon registriertes Handy.
 - **Telegram:** Bot-Token und Chat-IDs.
-- **Pushover:** Ein Alarm geht mit Priorität 2 raus und wird wiederholt, bis jemand bestätigt.
+- **Pushover (optional):** Ein Alarm geht mit Priorität 2 raus und wird wiederholt, bis jemand bestätigt.
+- **Welcher Weg was meldet (ab v1.9.4):** Je Weg zwei Schalter, „bei Alarm“ (auch Warnungen: Eingangsverzögerung, Quittiert, Scharf trotz Störung) und „bei Hinweisen“ (alles andere). Standard: alles an. Der Hauptschalter „Bei Alarm benachrichtigen“ und „Hinweise senden“ gelten weiter für alle Wege. Geht ein Alarm an keinen Weg, steht „ging an keinen Meldeweg“ als Störung im Protokoll. Kamera- und Klingelbilder laufen unabhängig davon weiter über Telegram.
 
 ### Kamerabild per Telegram (ab v1.4)
 

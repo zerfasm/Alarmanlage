@@ -1346,7 +1346,7 @@ $before = [];
 foreach ($direct() as $id) {
     $before[Kernel::$objects[$id]['ident']] = $id;
 }
-check(count($before) === 85 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 85 Variablen direkt unter der Alarmzentrale');
+check(count($before) === 91 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 91 Variablen direkt unter der Alarmzentrale');
 Kernel::$objects[$before['CfgNightStart']]['name'] = 'Einstellung: Nacht ab';
 Kernel::$objects[$before['CfgExitDelay']]['name'] = 'Meine Ausgangszeit';
 Kernel::$objects[$before['CfgUsePushover']]['customAction'] = 77777;
@@ -1357,7 +1357,7 @@ $after = [];
 foreach (array_keys($before) as $ident) {
     $after[$ident] = $w->alarm->_vid($ident);
 }
-check($after === $before, 'alle 85 Variablen haben dieselbe ID wie vorher');
+check($after === $before, 'alle 91 Variablen haben dieselbe ID wie vorher');
 $names = array_map(fn ($id) => Kernel::$objects[$id]['name'], $direct());
 sort($names);
 check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Alarmanlage (Alexa)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 5 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
@@ -1370,7 +1370,7 @@ $cfgCount = 0;
 foreach ($after as $ident => $id) {
     $cfgCount += strpos($ident, 'Cfg') === 0 ? 1 : 0;
 }
-check($cfgCount === 67, '67 Einstellungen');
+check($cfgCount === 73, '73 Einstellungen');
 check(Kernel::$objects[$after['CfgNightStart']]['name'] === 'Nacht ab' && Kernel::$objects[$after['CfgExitDelay']]['name'] === 'Meine Ausgangszeit', 'Präfix "Einstellung:" entfällt, eigener Name bleibt');
 check(Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777, 'eigene Aktion auf einer Variable bleibt');
 
@@ -1414,7 +1414,7 @@ check($w->a('CfgAlarmDuration') === 300, 'ausgeblendet trotzdem änderbar');
 $restart->_setProperty('UseFolders', false);
 $restart->ApplyChanges();
 $back = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $direct());
-check(count($back) === 85 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
+check(count($back) === 91 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
 check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777 && $restart->_vid('CfgExitDelay') === $before['CfgExitDelay'], 'IDs gleich, eigene Aktion bleibt');
 visuAction($after['CfgExitDelay'], 40);
 check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
@@ -2121,6 +2121,57 @@ check(str_contains($form, 'https://abc123.ipmagic.de/hook/alarmanlage-geo?person
 $w->pres->_setProperty('GeoHookEnabled', false);
 $w->pres->ApplyChanges();
 check(count(json_decode(IPS_GetProperty($wh, 'Hooks'), true)) === 1, 'WebHook aus: wieder ausgetragen');
+
+scenario('68. Meldewege je Art einstellbar: welcher Weg bei Alarm, welcher bei Hinweisen (v1.9.4)');
+$w = new World('2026-12-10 12:00:00', ['UseTelegram' => true, 'TelegramToken' => '123:ABC', 'TelegramChatIDs' => '111', 'UsePushover' => true, 'PushoverToken' => 'tok', 'PushoverUser' => 'usr']);
+$pushover = fn () => array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], 'pushover')));
+$info = fn () => $w->set($w->maint['Küche']['LOW_BAT'], true);
+// Standard: alles wie bisher
+Kernel::$http = [];
+Kernel::$notifications = [];
+$info();
+check(count(Kernel::$notifications) === 1 && count(telegramTexts()) === 1 && count($pushover()) === 1, 'Standard: Hinweis an App, Telegram und Pushover (wie bisher)');
+$w->set($w->maint['Küche']['LOW_BAT'], false);
+// Hinweise nur noch per Telegram, Alarm nur App + Pushover
+foreach (['CfgPushInfo' => false, 'CfgPushoverInfo' => false, 'CfgTelegramAlarm' => false] as $k => $v) {
+    $w->alarm->RequestAction($k, $v);
+}
+Kernel::$http = [];
+Kernel::$notifications = [];
+$info();
+check(count(Kernel::$notifications) === 0 && count($pushover()) === 0 && str_contains($w->a('Protokoll'), '„Störung Alarmanlage“ an Telegram:'), 'Hinweis nur per Telegram');
+$w->set($w->maint['Küche']['LOW_BAT'], false);
+Kernel::$http = [];
+Kernel::$notifications = [];
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Küche');
+check($w->state() === 'Alarm', 'Alarm');
+check($w->notified('ALARM') && str_contains($w->a('Protokoll'), '„ALARM“ an App, Pushover:'), 'Alarm per App und Pushover, nicht per Telegram');
+$po = $pushover();
+check(count($po) === 1 && str_contains($po[0]['options'][CURLOPT_POSTFIELDS], 'priority=2'), 'Alarm per Pushover mit Priorität 2');
+$w->press();
+$w->close('Küche');
+$w->close('Wohnzimmer');
+// Ohne Pushover (nicht eingerichtet): Alarm nur über die übrigen Wege, kein Fehler
+$w->alarm->RequestAction('CfgUsePushover', false);
+$w->alarm->RequestAction('CfgTelegramAlarm', true);
+Kernel::$http = [];
+Kernel::$notifications = [];
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Wohnzimmer');
+check($w->notified('ALARM') && count($pushover()) === 0 && str_contains($w->a('Protokoll'), '„ALARM“ an App, Telegram:'), 'ohne Pushover: Alarm per App und Telegram');
+check(!str_contains($w->a('Protokoll'), 'keinen Meldeweg'), 'kein Fehler, solange ein Weg meldet');
+$w->press();
+$w->close('Küche');
+$w->close('Wohnzimmer');
+// Alle Wege bei Alarm aus: Fehler im Protokoll
+$w->alarm->RequestAction('CfgPushAlarm', false);
+$w->alarm->RequestAction('CfgTelegramAlarm', false);
+Kernel::$notifications = [];
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Küche');
+check(!$w->notified('ALARM') && str_contains($w->a('Protokoll'), 'ging an keinen Meldeweg'), 'kein Weg bei Alarm: Störung im Protokoll');
+check(count(array_filter(Kernel::$objects, fn ($o) => ($o['ident'] ?? '') === 'CfgPushoverInfo')) >= 1, 'Schalter gibt es als Variablen (App)');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

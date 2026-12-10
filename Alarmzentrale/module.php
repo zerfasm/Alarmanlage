@@ -133,6 +133,13 @@ class Alarmzentrale extends IPSModule
         $this->RegisterPropertyString('PushoverToken', '');
         $this->RegisterPropertyString('PushoverUser', '');
         $this->RegisterPropertyBoolean('NotifyInfo', true);
+        // Je Meldeweg: bei Alarm (auch Warnungen) / bei Hinweisen (ab v1.9.4)
+        $this->RegisterPropertyBoolean('PushAlarm', true);
+        $this->RegisterPropertyBoolean('PushInfo', true);
+        $this->RegisterPropertyBoolean('TelegramAlarm', true);
+        $this->RegisterPropertyBoolean('TelegramInfo', true);
+        $this->RegisterPropertyBoolean('PushoverAlarm', true);
+        $this->RegisterPropertyBoolean('PushoverInfo', true);
         $this->RegisterPropertyBoolean('EntryPush', true);
         $this->RegisterPropertyBoolean('AlexaDisarm', true);
         $this->RegisterPropertyInteger('AlexaArmMode', 0);
@@ -1596,9 +1603,14 @@ class Alarmzentrale extends IPSModule
             return;
         }
         $alarm = $level === 'alarm';
+        // Alarm und Warnungen (Eingangsverzögerung, Quittiert, Scharf trotz Störung) laufen über "bei Alarm",
+        // alles andere über "bei Hinweisen". Je Meldeweg einzeln schaltbar.
+        $group = ($alarm || $level === 'warn') ? 'Alarm' : 'Info';
         $sent = [];
+        $tried = false;
 
-        if ($this->Cfg('UsePush')) {
+        if ($this->Cfg('UsePush') && $this->Cfg('Push' . $group)) {
+            $tried = true;
             $visu = $this->ReadPropertyInteger('PushInstance');
             $target = $pushTarget > 0 ? $pushTarget : ($this->ReadPropertyInteger('PushTarget') > 0 ? $this->ReadPropertyInteger('PushTarget') : $this->InstanceID);
             if ($visu > 0 && IPS_InstanceExists($visu)) {
@@ -1618,7 +1630,8 @@ class Alarmzentrale extends IPSModule
             }
         }
 
-        if ($this->TelegramReady()) {
+        if ($this->TelegramReady() && $this->Cfg('Telegram' . $group)) {
+            $tried = true;
             $error = $this->SendTelegramText($title . "\n" . $text, !$alarm);
             if ($error === '') {
                 $sent[] = 'Telegram';
@@ -1627,7 +1640,8 @@ class Alarmzentrale extends IPSModule
             }
         }
 
-        if ($this->Cfg('UsePushover') && $this->ReadPropertyString('PushoverToken') !== '') {
+        if ($this->Cfg('UsePushover') && $this->ReadPropertyString('PushoverToken') !== '' && $this->Cfg('Pushover' . $group)) {
+            $tried = true;
             $data = [
                 'token'    => $this->ReadPropertyString('PushoverToken'),
                 'user'     => $this->ReadPropertyString('PushoverUser'),
@@ -1646,6 +1660,9 @@ class Alarmzentrale extends IPSModule
             } else {
                 $this->AddLog('Pushover fehlgeschlagen (' . $error . '): ' . $title, 'fault');
             }
+        }
+        if ($alarm && !$tried) {
+            $this->AddLog('Alarm-Mitteilung „' . $title . '“ ging an keinen Meldeweg (bei Push/Telegram/Pushover ist „bei Alarm“ aus oder nichts eingerichtet)', 'fault');
         }
         if (count($sent) > 0) {
             $this->AddLog('„' . $title . '“ an ' . implode(', ', $sent) . ': ' . mb_strimwidth($text, 0, 140, '…'), 'message');
@@ -2000,6 +2017,12 @@ class Alarmzentrale extends IPSModule
             'CfgUsePush' => 'Benachrichtigung',
             'CfgUseTelegram' => 'Benachrichtigung',
             'CfgUsePushover' => 'Benachrichtigung',
+            'CfgPushAlarm' => 'Benachrichtigung',
+            'CfgPushInfo' => 'Benachrichtigung',
+            'CfgTelegramAlarm' => 'Benachrichtigung',
+            'CfgTelegramInfo' => 'Benachrichtigung',
+            'CfgPushoverAlarm' => 'Benachrichtigung',
+            'CfgPushoverInfo' => 'Benachrichtigung',
             'CfgAlarmCall' => 'Alarmanruf',
             'CfgCallNumbers' => 'Alarmanruf',
             'CfgCallPrefix' => 'Alarmanruf',
@@ -2157,6 +2180,12 @@ class Alarmzentrale extends IPSModule
             'UsePush'           => ['bool', 'Push an die App', '~Switch'],
             'UseTelegram'       => ['bool', 'Telegram', '~Switch'],
             'UsePushover'       => ['bool', 'Pushover', '~Switch'],
+            'PushAlarm'         => ['bool', 'App: bei Alarm', '~Switch'],
+            'PushInfo'          => ['bool', 'App: bei Hinweisen', '~Switch'],
+            'TelegramAlarm'     => ['bool', 'Telegram: bei Alarm', '~Switch'],
+            'TelegramInfo'      => ['bool', 'Telegram: bei Hinweisen', '~Switch'],
+            'PushoverAlarm'     => ['bool', 'Pushover: bei Alarm', '~Switch'],
+            'PushoverInfo'      => ['bool', 'Pushover: bei Hinweisen', '~Switch'],
             'AnnounceEnabled'   => ['bool', 'Alexa-Ansagen', '~Switch'],
             'AnnounceVolume'    => ['int', 'Lautstärke', $this->SettingSlider(0, 100, 5, ' %')],
             'AnnounceAlarmVolume' => ['int', 'Lautstärke bei Alarm', $this->SettingSlider(0, 100, 5, ' %')],

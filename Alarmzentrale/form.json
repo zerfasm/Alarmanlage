@@ -402,7 +402,7 @@
                 {
                     "type": "CheckBox",
                     "name": "AlarmNotify",
-                    "caption": "Benachrichtigung bei Alarm (Push/Telegram/Pushover; auch als Schalter in der Visualisierung)"
+                    "caption": "Benachrichtigung bei Alarm (Hauptschalter; welcher Weg meldet, steht unten je Weg)"
                 },
                 {
                     "type": "CheckBox",
@@ -446,6 +446,16 @@
                 },
                 {
                     "type": "CheckBox",
+                    "name": "PushAlarm",
+                    "caption": "   App: bei Alarm und Warnungen"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "PushInfo",
+                    "caption": "   App: bei Hinweisen"
+                },
+                {
+                    "type": "CheckBox",
                     "name": "UseTelegram",
                     "caption": "Telegram"
                 },
@@ -461,6 +471,16 @@
                 },
                 {
                     "type": "CheckBox",
+                    "name": "TelegramAlarm",
+                    "caption": "   Telegram: bei Alarm und Warnungen"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "TelegramInfo",
+                    "caption": "   Telegram: bei Hinweisen"
+                },
+                {
+                    "type": "CheckBox",
                     "name": "UsePushover",
                     "caption": "Pushover (Alarm mit Priorität 2, wiederholt bis zur Bestätigung)"
                 },
@@ -473,6 +493,16 @@
                     "type": "PasswordTextBox",
                     "name": "PushoverUser",
                     "caption": "User-Key"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "PushoverAlarm",
+                    "caption": "   Pushover: bei Alarm und Warnungen"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "PushoverInfo",
+                    "caption": "   Pushover: bei Hinweisen"
                 }
             ]
         },

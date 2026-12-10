@@ -166,7 +166,8 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
 - **Licht:** Hinweislicht (z. B. Flur EG) und „Bei Alarm alle Lichter an“.
 - **Benachrichtigung:**
   - Kachel-Visualisierung auswählen.
-  - Für Telegram Bot-Token und Chat-IDs eintragen, für Pushover App-Token und User-Key.
+  - Für Telegram Bot-Token und Chat-IDs eintragen, für Pushover App-Token und User-Key. Pushover ist optional: ohne Token bleibt es einfach aus.
+  - Unter jedem Weg (App, Telegram, Pushover) stehen zwei Haken: **bei Alarm und Warnungen** und **bei Hinweisen**. Standard: beide an. Beispiel: Alarm per App und Pushover, Hinweise nur per Telegram. Dieselben Schalter gibt es in der App unter Einstellungen › Benachrichtigung.
   - Zum Schluss **Test-Nachricht senden** drücken.
 - **Kamera-Preset je Melder (optional):** unter Melder in der Spalte „Kamera-Preset“ die Nummer des Hikvision-Presets eintragen, das den Melder zeigt (z. B. Wohnzimmerfenster 1, Schlafzimmerfenster 2, Haustür 3). 0 = Kamera nicht fahren.
 - **Verknüpfungen:** die Kamera-Instanz auswählen (siehe unten).
@@ -295,6 +296,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
 | 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
 | 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
+
+**Version 1.9.4: Meldewege je Art.** Je Weg (App, Telegram, Pushover) eigener Schalter „bei Alarm“ und „bei Hinweisen“ (Formular › Benachrichtigung und App › Einstellungen › Benachrichtigung). „Bei Alarm“ umfasst auch Warnungen (Eingangsverzögerung, Quittiert, Scharf trotz Störung). Standard: alles an, es ändert sich also nichts. Geht ein Alarm an keinen Weg, steht eine Störung im Protokoll.
 
 **Version 1.9.3: Geofence-WebHook in der Anwesenheit.** EgiGeoZone ruft die Anwesenheit direkt auf (Abschnitt 3a), jeder Aufruf steht im Protokoll („Geo-Aufruf“, auch ohne WLAN-Details). Neue Spalte „Geofence-Gerät“ (Zuordnung über die Geräte-ID der App statt `person=`). Die Variable „… im Umfeld“ entsteht beim ersten Aufruf.
 
