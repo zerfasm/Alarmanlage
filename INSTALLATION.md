@@ -16,7 +16,24 @@
 
 Updates spielst du später ein, indem du die Dateien auf GitHub ersetzt und im Module Control **Aktualisieren** wählst.
 
-## 3. FRITZ!Box-Modul (Nall-chan) vorbereiten
+## 3a. UniFi und Geofence vorbereiten (ab v1.9, empfohlen, wenn das WLAN über UniFi läuft)
+
+**UniFi-Controller (API-Schlüssel):**
+1. UniFi Network öffnen › **Einstellungen › Control Plane › Integrationen** › **API-Schlüssel erstellen**. Namen z. B. „Symcon“, Schlüssel kopieren (er wird nur einmal angezeigt). Das gibt es ab **UniFi Network 10.1**.
+2. Gibt es den Punkt „Integrationen“ nicht (ältere Version): in UniFi einen **lokalen Benutzer** mit Nur-Lesen-Rechten anlegen und in der Anwesenheit „Lokaler Benutzer“ wählen.
+3. Port: **UniFi OS Server 11443** (dein Fall), UniFi-Konsole wie UDM oder Cloud Key 443.
+4. Auf allen Handys für das Heim-WLAN die **zufällige MAC** (Android: WLAN › Netzwerk › Datenschutz › „Geräte-MAC verwenden“) ausschalten.
+
+**Geofence mit EgiGeoZone (Android), je Handy:**
+1. In Symcon im Module Store das Modul **EgiGeoZone** installieren, Instanz „EgiGeoZone“ anlegen, **Benutzername und Passwort** setzen (nie leer lassen).
+2. Handy: App **EgiGeoZone** installieren. Unter Server/Profile einen Server anlegen: URL = deine Connect-Adresse + `/hook/egigeozone` (Connect-Adresse steht in der Konsole unter Kern-Instanzen › Connect), Benutzer und Passwort wie in Symcon.
+3. Zone **„Zuhause“** anlegen: Mittelpunkt dein Haus, **Radius etwa 100 m** (das ist die Entfernung; kleiner wird auf dem Handy oft ungenau). Beim Betreten und Verlassen den eben angelegten Server aufrufen lassen, Gerätename z. B. „Mike“.
+4. In Android für EgiGeoZone die **Akku-Optimierung ausschalten** und den Standortzugriff auf **„Immer zulassen“** stellen.
+5. Einmal das Haus verlassen und zurückkommen: In Symcon erscheint unter der EgiGeoZone-Instanz ein Ordner „Mike“ mit der Ja/Nein-Variable der Zone. Diese Variable trägst du in der Anwesenheit bei der Person ein.
+
+OwnTracks (Modul „OwnTracks“) geht genauso, dort heißt die Variable „zu Hause“.
+
+## 3. FRITZ!Box-Modul (Nall-chan) vorbereiten (als Quelle oder als Reserve für UniFi)
 
 1. Instanz **FritzBox Hosts** öffnen.
 2. **Erzeuge Variable pro Netzwerkgerät** aktivieren.
@@ -111,18 +128,21 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
 | Knopf „Klingeln testen“ schickt kein Bild | Kamera oder Telegram | Kamera-Instanz: Knopf „Bild per Telegram senden“ prüfen, Telegram-Daten in der Alarmzentrale |
 
 ### Anwesenheit
-- **FRITZ!Box Hosts-Instanz** auswählen.
+- **WLAN-Quelle:** „UniFi-Controller“ (ab v1.9) oder „FRITZ!Box“.
+- **UniFi** (Bereich aufklappen): Adresse des Controllers, Port 11443, Anmeldung „API-Schlüssel“, Schlüssel einfügen, Site „default“, Abfrage alle 15 s. Haken **FRITZ!Box als Reserve** an lassen. Dann „Änderungen übernehmen“ und **UniFi jetzt testen**: Es zeigt, wie viele Geräte verbunden sind und welches Handy gefunden wurde.
+- **FRITZ!Box** (Bereich aufklappen): **FRITZ!Box Hosts-Instanz** auswählen. Bei UniFi als Quelle ist das nur die Reserve: Sie zählt erst, wenn UniFi länger als 1 Minute nicht antwortet, und dann allein (nie gemischt).
 - **Personen und Handys:**
 
-| Person | Zählt zur Anwesenheit | Darf bedienen |
-| --- | --- | --- |
-| Mike | ja | ja |
-| Frau | ja | ja |
-| Sohn | ja | ja |
-| Mutter | nein | ja |
-| Vater | nein | ja |
+| Person | Geofence „zuhause“ | Zählt zur Anwesenheit | Darf bedienen |
+| --- | --- | --- | --- |
+| Mike | Variable aus EgiGeoZone | ja | ja |
+| Frau | Variable aus EgiGeoZone | ja | ja |
+| Sohn | Variable aus EgiGeoZone | ja | ja |
+| Mutter | leer | nein | ja |
+| Vater | leer | nein | ja |
 
 - **Karenzzeit:** 10 Minuten.
+- **Geofence** (ab v1.9): „Geofence nutzen“ an, **Überbrückung** z. B. 20 Minuten (0 = unbegrenzt), **Wartezeit nach Ankunft im Umfeld** 5 Minuten. Ist das Handy aus dem WLAN, meldet der Geofence aber „zuhause“, zählt die Person weiter als zuhause, längstens 20 Minuten ab dem Verschwinden aus dem WLAN. Danach entscheidet das WLAN allein, z. B. wenn du beim Nachbarn bist. Meldet der Geofence „weg“, gilt wie bisher nur die Karenzzeit. Ankommen geht immer nur über das WLAN, nie über den Geofence.
 - **Protokoll** (ab v1.8.7): Standard passt. Die Variable „Protokoll“ der Anwesenheit am besten in die App holen (oder im Browser-WebFront ansehen), dort siehst du jedes Kommen, Gehen und jeden WLAN-Aussetzer mit Sekunden.
 
 ### Alarmzentrale
@@ -145,6 +165,25 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
 - **Verknüpfungen:** die Kamera-Instanz auswählen (siehe unten).
 - **Melder:** Sabotage, Batterie und Funkverbindung überwachen, „Sabotage löst immer Alarm aus“ und „Beim Scharfschalten warnen“ sind standardmäßig an.
 - **Alexa-Ansagen (optional):** die Echo-Instanzen aus Echo Remote 2 eintragen, auf denen angesagt werden soll (z. B. Flur und Wohnzimmer, besser nicht das Schlafzimmer). Lautstärke und Alarm-Lautstärke einstellen, Texte bei Bedarf anpassen, dann **Ansage testen** drücken.
+
+## 4a. Alexa-Sprachsteuerung (ab v1.9.2)
+
+Scharf schalten per Sprache ohne Code, ausschalten nur mit **Sprachcode**. Den Code fragt Alexa selbst ab. Er bleibt bei Alexa und wird nie an Symcon geschickt. Das geht, weil die Alarmanlage für Alexa als **Schloss** erscheint, und Alexa schließt Schlösser nur mit Sprachcode auf.
+
+1. In Symcon muss **Connect** laufen und der **Symcon-Skill** in der Alexa-App aktiviert sein (wie für deine anderen Geräte).
+2. Konsole › Instanz **Alexa** (Amazon Alexa) öffnen › Liste **Schloss** › Hinzufügen: Name **„Alarmanlage“**, Variable = **Alarmanlage (Alexa)** der Alarmzentrale. Übernehmen.
+3. Alexa-App › **Geräte** › „Geräte suchen“ (oder „Alexa, suche Geräte“). Das Schloss „Alarmanlage“ erscheint.
+4. Alexa-App › Geräte › **Alarmanlage** › Einstellungen (Zahnrad) › **„Per Sprache entriegeln“** einschalten und einen **4-stelligen Sprachcode** festlegen. Ohne diesen Schritt lässt Alexa das Ausschalten gar nicht zu.
+5. In der Alarmzentrale unter Einstellungen › **Alexa-Sprachsteuerung**: „Alexa schaltet scharf als“ (Standard: in der Nachtzeit Nacht, sonst Abwesend) und „Ausschalten per Alexa erlauben“ (Standard an).
+
+Sprachbefehle:
+- „Alexa, schließe die Alarmanlage ab“ (oder „sperre die Alarmanlage“): scharf. Bei Abwesend läuft die normale Ausgangsverzögerung.
+- „Alexa, schließe die Alarmanlage auf“ (oder „entsperre die Alarmanlage“): Alexa fragt nach dem Sprachcode, dann unscharf. Ein laufender Alarm wird damit quittiert.
+- „Alexa, ist die Alarmanlage abgeschlossen?“: zeigt, ob scharf.
+
+Hinweise: Nach drei falschen Codes schaltet Alexa „Per Sprache entriegeln“ ab, dann in der Alexa-App wieder einschalten. Jeder, der den Code kennt und am Echo spricht, kann entschärfen, auch durch ein gekipptes Fenster. Den Code also nicht laut sagen, wenn Fremde in der Nähe sind. Im Protokoll steht „Alexa: scharf schalten“ bzw. „Alexa: ausschalten (mit Sprach-PIN)“.
+
+Probelauf: tagsüber „Alexa, schließe die Alarmanlage ab“ › Ausgangsverzögerung, dann Abwesend scharf. „Alexa, schließe die Alarmanlage auf“ › Code nennen › unscharf.
 
 ## 5. Einstellungen in der App
 
@@ -249,6 +288,14 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
 | 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
 | 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
+
+**Version 1.9.2: Alexa-Sprachsteuerung.** Neue Variable „Alarmanlage (Alexa)“ (Schloss) direkt an der Alarmzentrale, neuer Einstellungsordner „Alexa-Sprachsteuerung“. Einrichtung in Abschnitt 4a.
+
+**Version 1.9.1: Im Umfeld.** Pro Person mit Geofence neue Variable „… im Umfeld“ (für eigene Ereignisse, z. B. Hoflicht). Neue Einstellung **Wartezeit nach Ankunft im Umfeld** (Standard 5 min, 0 = aus): Kommst du ins Umfeld und öffnest die Haustür, bevor dein Handy im WLAN ist, läuft diese Wartezeit statt der 30 s Eingangsverzögerung. Entschärft wird nur über das WLAN (oder Quittieren). Kommt kein WLAN, löst die Tür nach Ablauf aus wie bisher. **Überbrückung 0** bedeutet jetzt unbegrenzt (weg erst, wenn WLAN weg und Geofence „weg“). Neue Variable „Ankunft erwartet (im Umfeld)“. Probelauf: Abwesend scharf, mit WLAN aus nach Hause kommen, Tür öffnen › Protokoll „Wartezeit bis …“, dann WLAN an › unscharf.
+
+**Version 1.9: Anwesenheit über UniFi und Geofence.** Neue WLAN-Quelle UniFi-Controller (Abschnitt 3a). Nach dem Update bleibt die Anwesenheit auf FRITZ!Box, bis du als Quelle „UniFi“ wählst. Die Variable „FRITZ!Box erreichbar“ heißt jetzt „WLAN-Quelle erreichbar“ (gleiche ID), neu ist „WLAN-Quelle“ (zeigt UniFi bzw. FRITZ!Box (Reserve)). Neue Einstellungen: UniFi abfragen alle, FRITZ!Box als Reserve, Geofence nutzen, Geofence-Überbrückung. Im Anwesenheitsprotokoll neu: **Geofence** (lila).
+
+Probelauf Geofence: Handy-WLAN aus, im Haus bleiben › nach 10 min weiter zuhause, Protokoll „Geofence meldet zuhause … längstens bis …“. Zum Nachbarn gehen › nach 20 min „gegangen (… Geofence-Überbrückung 20 min abgelaufen)“. Wegfahren › „Geofence „zuhause“ verlassen“, gegangen nach der Karenzzeit.
 
 **Update auf Version 1.8.1:** Der Ordner „Einstellungen“ war eine Kategorie, und die zeigt die Kachel-Visualisierung unter einer Instanz nicht an. Er wird beim Update automatisch zu einem Dummy-Ordner wie Status und Protokoll. Unterordner, Variablen, IDs, Werte und ein eigener Name bleiben. Falls er danach noch fehlt: Instanz öffnen und „Änderungen übernehmen“.
 

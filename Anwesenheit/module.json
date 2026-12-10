@@ -3,7 +3,7 @@
     "name": "Anwesenheit",
     "type": 3,
     "vendor": "Alarmanlage",
-    "aliases": ["Anwesenheit (FRITZ!Box)"],
+    "aliases": ["Anwesenheit (FRITZ!Box)", "Anwesenheit (UniFi)"],
     "parentRequirements": [],
     "childRequirements": [],
     "implemented": [],

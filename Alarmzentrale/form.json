@@ -779,6 +779,40 @@
                     "width": "600px"
                 }
             ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Alexa-Sprachsteuerung (Symcon-Alexa-Skill)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Die Variable „Alarmanlage (Alexa)“ ist ein Schloss: in der Symcon-Instanz „Alexa“ als Gerät vom Typ „Schloss“ eintragen. „Alexa, schließe die Alarmanlage ab“ = scharf. „Alexa, schließe die Alarmanlage auf“ = unscharf, Alexa fragt dafür den Sprachcode ab. Den Sprachcode richtest du in der Alexa-App beim Gerät ein (Per Sprache entriegeln, 4 Ziffern). Siehe INSTALLATION.md."
+                },
+                {
+                    "type": "Select",
+                    "name": "AlexaArmMode",
+                    "caption": "Alexa schaltet scharf als",
+                    "options": [
+                        {
+                            "caption": "Je nach Nachtzeit (in der Nachtzeit Nacht, sonst Abwesend)",
+                            "value": 0
+                        },
+                        {
+                            "caption": "Immer Abwesend",
+                            "value": 1
+                        },
+                        {
+                            "caption": "Immer Nacht",
+                            "value": 2
+                        }
+                    ]
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AlexaDisarm",
+                    "caption": "Ausschalten per Alexa erlauben (nur mit Sprachcode)"
+                }
+            ]
         }
     ],
     "actions": [

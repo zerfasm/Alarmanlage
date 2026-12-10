@@ -134,6 +134,8 @@ class Alarmzentrale extends IPSModule
         $this->RegisterPropertyString('PushoverUser', '');
         $this->RegisterPropertyBoolean('NotifyInfo', true);
         $this->RegisterPropertyBoolean('EntryPush', true);
+        $this->RegisterPropertyBoolean('AlexaDisarm', true);
+        $this->RegisterPropertyInteger('AlexaArmMode', 0);
 
         // Alexa-Ansagen (Echo Remote 2)
         $this->RegisterPropertyString('AnnounceDevices', '[]');
@@ -268,6 +270,9 @@ class Alarmzentrale extends IPSModule
         $this->RegisterVar('bool', 'Gastmodus', 'Gastmodus (keine Automatik)', '~Switch', 100, true);
         $this->RegisterVar('int', 'TrotzdemScharf', 'Trotzdem scharf schalten', 'ALARM.TrotzdemScharf', 110, true);
         $this->RegisterVar('int', 'Quittieren', 'Quittieren', 'ALARM.Quittieren', 120, true);
+        // Ab v1.9.2: Schloss für den Symcon-Alexa-Skill. Abschließen = scharf, Aufschließen = unscharf
+        // (Alexa fragt dafür den Sprach-PIN ab, der in der Alexa-App beim Gerät eingerichtet wird).
+        $this->RegisterVar('bool', 'AlexaSchloss', 'Alarmanlage (Alexa)', '~Lock', 130, true);
         // v1.8.4 hatte einen zusätzlichen Knopf "Alarmanlage entschärfen": doppelt zu Quittieren, wieder entfernt.
         if (@IPS_GetObjectIDByIdent('Entschaerfen', $this->InstanceID) !== false) {
             $this->UnregisterVariable('Entschaerfen');
@@ -354,6 +359,9 @@ class Alarmzentrale extends IPSModule
                 break;
             case 'Quittieren':
                 $this->Acknowledge();
+                break;
+            case 'AlexaSchloss':
+                $this->OnAlexaLock((bool) $Value);
                 break;
 
             case 'T_ExitDone':
@@ -770,11 +778,20 @@ class Alarmzentrale extends IPSModule
         $this->WriteAttributeString('EntrySensor', json_encode(['name' => $s['name'], 'vid' => $s['vid']]));
         $this->SetState(self::S_ENTRY);
         $delay = max(1, $this->Cfg('EntryDelay'));
+        // Ab v1.9.1: Eine berechtigte Person ist gerade ins Umfeld gekommen (Geofence), ihr Handy aber noch
+        // nicht im WLAN. Dann gilt die Wartezeit der Anwesenheit statt der kurzen Eingangsverzögerung.
+        // Entschärft wird trotzdem nur, wenn das WLAN kommt (oder per Quittieren).
+        $zone = $from === self::S_VACATION ? ['', 0] : $this->ExpectedArrival();
+        $extra = '';
+        if ($zone[1] > $delay) {
+            $extra = ', ' . $zone[0] . ' im Umfeld: Wartezeit bis ' . date('H:i:s', time() + $zone[1]) . ' statt ' . $delay . ' s';
+            $delay = $zone[1];
+        }
         $this->StartCountdown($delay);
         $this->SetTimerInterval('EntryDone', $delay * 1000);
         $this->SetTimerInterval('EntryPoll', 3 * 1000);
         $this->StartBlink();
-        $this->AddLog($s['name'] . ' geöffnet, Eingangsverzögerung ' . $delay . ' s', 'alarm');
+        $this->AddLog($s['name'] . ' geöffnet, Eingangsverzögerung ' . $delay . ' s' . $extra, 'alarm');
         if ($this->Cfg('EntryPush')) {
             // Tippen auf die Mitteilung öffnet direkt "Quittieren".
             $this->Notify('warn', $s['name'] . ' geöffnet', 'Alarm in ' . $delay . ' s. Zum Entschärfen „Quittieren“ antippen.', $this->FindVar('Quittieren'));
@@ -966,7 +983,7 @@ class Alarmzentrale extends IPSModule
             return;
         }
         if ($this->PresenceValue('Verbindung') === false) {
-            $this->AddLog('Automatik ausgesetzt: FRITZ!Box nicht erreichbar');
+            $this->AddLog('Automatik ausgesetzt: ' . $this->PresenceSourceText());
             return;
         }
         if ($this->Cfg('BlockByOperator') && $this->PresenceValue('BerechtigtImWLAN') === true) {
@@ -1099,7 +1116,7 @@ class Alarmzentrale extends IPSModule
             $faults[] = 'RaspberryMatic nicht erreichbar';
         }
         if ($this->PresenceValue('Verbindung') === false) {
-            $faults[] = 'FRITZ!Box nicht erreichbar';
+            $faults[] = $this->PresenceSourceText();
         }
         // Zwei Alarmzentralen reagieren beide auf dieselben Melder: Quittieren an der einen lässt die andere weiterlaufen.
         $all = IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
@@ -1209,6 +1226,48 @@ class Alarmzentrale extends IPSModule
     {
         $this->SetVar('Zustand', $state);
         $this->SendDebug('Zustand', self::STATE_NAMES[$state], 0);
+        $this->SyncAlexaLock();
+    }
+
+    // ---------------------------------------------------------------- Alexa (v1.9.2)
+
+    /**
+     * Sprachbefehl über den Symcon-Alexa-Skill (Gerätetyp "Schloss").
+     * Abschließen: scharf (Modus nach Einstellung). Aufschließen: wie Quittieren / Unscharf.
+     * Den Sprach-PIN fürs Aufschließen verlangt Alexa selbst, er wird in der Alexa-App eingerichtet.
+     */
+    private function OnAlexaLock(bool $lock): void
+    {
+        if ($lock) {
+            $mode = $this->Cfg('AlexaArmMode');
+            if ($mode !== self::M_AWAY && $mode !== self::M_NIGHT) {
+                $mode = $this->InNight(time()) ? self::M_NIGHT : self::M_AWAY;
+            }
+            $this->AddLog('Alexa: scharf schalten (' . ($mode === self::M_NIGHT ? 'Nacht' : 'Abwesend') . ')', 'arm');
+            $this->Arm($mode, 'Alexa');
+        } elseif (!$this->Cfg('AlexaDisarm')) {
+            $this->AddLog('Alexa: Ausschalten abgelehnt (Ausschalten per Alexa ist abgeschaltet)', 'disarm');
+            $this->Notify('info', 'Alexa', 'Ausschalten per Alexa ist abgeschaltet. Bitte in der App oder am Taster entschärfen.');
+        } else {
+            $this->AddLog('Alexa: ausschalten (mit Sprach-PIN), Zustand: ' . self::STATE_NAMES[$this->GetVar('Zustand')], 'disarm');
+            if ($this->GetVar('Zustand') !== self::S_DISARMED) {
+                $this->CommandOff('Alexa');
+            }
+        }
+        $this->SyncAlexaLock();
+    }
+
+    /** Das Schloss zeigt immer den echten Zustand: abgeschlossen, solange nicht unscharf. */
+    private function SyncAlexaLock(): void
+    {
+        $vid = $this->FindVar('AlexaSchloss');
+        if ($vid === 0) {
+            return;
+        }
+        $locked = $this->GetVar('Zustand') !== self::S_DISARMED;
+        if (GetValue($vid) !== $locked) {
+            $this->SetVar('AlexaSchloss', $locked);
+        }
     }
 
     private function GetSensors(): array
@@ -1429,6 +1488,19 @@ class Alarmzentrale extends IPSModule
         return '';
     }
 
+    /** Berechtigte Person im Umfeld, deren WLAN-Ankunft erwartet wird: [Name, Restsekunden] (Restsekunden 0 = keine). */
+    private function ExpectedArrival(): array
+    {
+        $best = ['', 0];
+        foreach ($this->GetPersons() as $p) {
+            $left = (int) ($p['zoneUntil'] ?? 0) - time();
+            if (!empty($p['mayOperate']) && empty($p['forgotten']) && $left > $best[1]) {
+                $best = [(string) $p['name'], $left];
+            }
+        }
+        return $best;
+    }
+
     private function GetPersons(): array
     {
         $pid = $this->ReadPropertyInteger('PresenceInstance');
@@ -1450,6 +1522,14 @@ class Alarmzentrale extends IPSModule
     }
 
     /** Wert einer Variable der Anwesenheit, oder null wenn nicht vorhanden. */
+    /** Text für die Störung der WLAN-Quelle der Anwesenheit (FRITZ!Box oder UniFi). */
+    private function PresenceSourceText(): string
+    {
+        $vid = $this->PresenceVar('Quelle');
+        $text = $vid > 0 ? trim((string) GetValue($vid)) : '';
+        return $text !== '' && str_contains($text, 'nicht erreichbar') ? $text : 'FRITZ!Box nicht erreichbar';
+    }
+
     private function PresenceValue(string $ident): ?bool
     {
         $vid = $this->PresenceVar($ident);
@@ -1811,6 +1891,11 @@ class Alarmzentrale extends IPSModule
         }
         $this->IntegerProfile('ALARM.TrotzdemScharf', '', [[1, 'Trotzdem scharf schalten', 'Lock', 0xFF2E7E]]);
         $this->IntegerProfile('ALARM.ProtokollLeeren', '', [[1, 'Protokoll leeren', 'Close', -1]]);
+        $this->IntegerProfile('ALARM.AlexaModus', '', [
+            [0, 'Je nach Nachtzeit', 'Clock', -1],
+            [1, 'Abwesend', 'Lock', -1],
+            [2, 'Nacht', 'Moon', -1]
+        ]);
         foreach (['ALARM.Minuten' => ' min', 'ALARM.Prozent' => ' %', 'ALARM.Anzahl' => ''] as $name => $suffix) {
             if (!IPS_VariableProfileExists($name)) {
                 IPS_CreateVariableProfile($name, VARIABLETYPE_INTEGER);
@@ -1853,7 +1938,8 @@ class Alarmzentrale extends IPSModule
             'Benachrichtigung' => ['Benachrichtigung', 'Einstellungen', 40, 'dummy'],
             'Alarmanruf'       => ['Alarmanruf', 'Einstellungen', 50, 'dummy'],
             'Ansagen'          => ['Alexa-Ansagen', 'Einstellungen', 60, 'dummy'],
-            'Ansagetexte'      => ['Ansagetexte', 'Einstellungen', 70, 'dummy']
+            'Ansagetexte'      => ['Ansagetexte', 'Einstellungen', 70, 'dummy'],
+            'Alexa'            => ['Alexa-Sprachsteuerung', 'Einstellungen', 80, 'dummy']
         ];
     }
 
@@ -1938,7 +2024,9 @@ class Alarmzentrale extends IPSModule
             'CfgTextDisarmed' => 'Ansagetexte',
             'CfgTextOpen' => 'Ansagetexte',
             'CfgTextEntry' => 'Ansagetexte',
-            'CfgTextAlarm' => 'Ansagetexte'
+            'CfgTextAlarm' => 'Ansagetexte',
+            'CfgAlexaArmMode' => 'Alexa',
+            'CfgAlexaDisarm' => 'Alexa'
         ];
     }
 
@@ -2064,6 +2152,8 @@ class Alarmzentrale extends IPSModule
             'LogSimulation'     => ['bool', 'Anwesenheitssimulation an/aus', '~Switch'],
             'NotifyInfo'        => ['bool', 'Hinweise senden', '~Switch'],
             'EntryPush'         => ['bool', 'Mitteilung bei Eingangsverzögerung', '~Switch'],
+            'AlexaArmMode'      => ['int', 'Alexa schaltet scharf als', 'ALARM.AlexaModus'],
+            'AlexaDisarm'       => ['bool', 'Ausschalten per Alexa (mit Sprach-PIN) erlaubt', '~Switch'],
             'UsePush'           => ['bool', 'Push an die App', '~Switch'],
             'UseTelegram'       => ['bool', 'Telegram', '~Switch'],
             'UsePushover'       => ['bool', 'Pushover', '~Switch'],

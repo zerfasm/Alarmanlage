@@ -371,6 +371,11 @@ function curl_exec($ch)
     foreach (Kernel::$httpReplies as $prefix => $reply) {
         if (strpos($ch->url, $prefix) === 0) {
             $ch->code = $reply[0];
+            if (isset($reply[2]) && isset($ch->options[CURLOPT_HEADERFUNCTION])) {
+                foreach ($reply[2] as $line) {
+                    ($ch->options[CURLOPT_HEADERFUNCTION])($ch, $line . "\r\n");
+                }
+            }
             return $reply[1];
         }
     }

@@ -720,7 +720,7 @@ foreach (['Alarmzentrale' => $w->alarmId, 'Anwesenheit' => $w->presId, 'Simulati
     }
 }
 check($bad === [], 'alle Einstell-Variablen haben Aktion und bedienbare Darstellung' . ($bad ? ': ' . implode('; ', $bad) : ''));
-check($sliders === 35 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
+check($sliders === 38 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
 $w->alarm->RequestAction('CfgExitDelay', 5000);
 check($w->a('CfgExitDelay') === 600, 'zu großer Wert wird auf das Maximum begrenzt');
 $w->sim->RequestAction('CfgSunsetOffset', -30);
@@ -1346,7 +1346,7 @@ $before = [];
 foreach ($direct() as $id) {
     $before[Kernel::$objects[$id]['ident']] = $id;
 }
-check(count($before) === 82 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 82 Variablen direkt unter der Alarmzentrale');
+check(count($before) === 85 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 85 Variablen direkt unter der Alarmzentrale');
 Kernel::$objects[$before['CfgNightStart']]['name'] = 'Einstellung: Nacht ab';
 Kernel::$objects[$before['CfgExitDelay']]['name'] = 'Meine Ausgangszeit';
 Kernel::$objects[$before['CfgUsePushover']]['customAction'] = 77777;
@@ -1357,20 +1357,20 @@ $after = [];
 foreach (array_keys($before) as $ident) {
     $after[$ident] = $w->alarm->_vid($ident);
 }
-check($after === $before, 'alle 82 Variablen haben dieselbe ID wie vorher');
+check($after === $before, 'alle 85 Variablen haben dieselbe ID wie vorher');
 $names = array_map(fn ($id) => Kernel::$objects[$id]['name'], $direct());
 sort($names);
-check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 4 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
+check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Alarmanlage (Alexa)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 5 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
 $folderOf = fn (string $ident) => IPS_GetName(IPS_GetParent($after[$ident]));
 check($folderOf('Zustand') === 'Status' && $folderOf('Alarmanruf') === 'Ausgänge' && $folderOf('ProtokollLeeren') === 'Protokoll' && $folderOf('CfgLogSize') === 'Protokoll', 'Status, Ausgänge, Protokoll richtig einsortiert');
 check($folderOf('CfgNightStart') === 'Nacht' && $folderOf('CfgCallNumbers') === 'Alarmanruf' && $folderOf('CfgTextAlarm') === 'Ansagetexte' && $folderOf('CfgMonitorSabotage') === 'Überwachung & Licht', 'Einstellungen in Unterordnern');
 $settings = IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid);
-check(Kernel::$objects[$settings]['type'] === OBJECTTYPE_INSTANCE && count(IPS_GetChildrenIDs($settings)) === 7, 'Einstellungen ist ein Dummy-Ordner mit 7 Unterordnern (Kachel-Visu zeigt keine Kategorie unter einer Instanz)');
+check(Kernel::$objects[$settings]['type'] === OBJECTTYPE_INSTANCE && count(IPS_GetChildrenIDs($settings)) === 8, 'Einstellungen ist ein Dummy-Ordner mit 8 Unterordnern (Kachel-Visu zeigt keine Kategorie unter einer Instanz)');
 $cfgCount = 0;
 foreach ($after as $ident => $id) {
     $cfgCount += strpos($ident, 'Cfg') === 0 ? 1 : 0;
 }
-check($cfgCount === 65, '65 Einstellungen');
+check($cfgCount === 67, '67 Einstellungen');
 check(Kernel::$objects[$after['CfgNightStart']]['name'] === 'Nacht ab' && Kernel::$objects[$after['CfgExitDelay']]['name'] === 'Meine Ausgangszeit', 'Präfix "Einstellung:" entfällt, eigener Name bleibt');
 check(Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777, 'eigene Aktion auf einer Variable bleibt');
 
@@ -1414,7 +1414,7 @@ check($w->a('CfgAlarmDuration') === 300, 'ausgeblendet trotzdem änderbar');
 $restart->_setProperty('UseFolders', false);
 $restart->ApplyChanges();
 $back = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $direct());
-check(count($back) === 82 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
+check(count($back) === 85 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
 check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777 && $restart->_vid('CfgExitDelay') === $before['CfgExitDelay'], 'IDs gleich, eigene Aktion bleibt');
 visuAction($after['CfgExitDelay'], 40);
 check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
@@ -1481,7 +1481,7 @@ check(Kernel::$objects[$new]['type'] === OBJECTTYPE_INSTANCE && !isset(Kernel::$
 $kids = IPS_GetChildrenIDs($new);
 sort($kids);
 sort($subs);
-check($kids === $subs && count($kids) === 7 && Kernel::$objects[$new]['name'] === 'Meine Einstellungen', 'Unterordner (gleiche IDs) und eigener Name übernommen');
+check($kids === $subs && count($kids) === 8 && Kernel::$objects[$new]['name'] === 'Meine Einstellungen', 'Unterordner (gleiche IDs) und eigener Name übernommen');
 check($w->alarm->_vid('CfgExitDelay') === $exit && IPS_GetName(IPS_GetParent($exit)) === 'Scharfschalten', 'Einstellungs-Variablen unverändert');
 visuAction($exit, 25);
 check($w->a('CfgExitDelay') === 25, 'weiter in der App änderbar');
@@ -1715,6 +1715,319 @@ $w->alarm->RequestAction('CfgLogMessages', false);
 $w->alarm->RequestAction('CfgLogCamera', false);
 check(str_contains($log(), 'Telegram fehlgeschlagen') && str_contains($log(), 'Kamera konnte Preset 1 nicht'), 'Fehler stehen immer drin');
 check(!str_contains($w->a('LetztesEreignis'), 'Klingel') && !str_contains($w->a('LetztesEreignis'), 'Simulation'), 'Letztes Ereignis bleibt bei den wichtigen Ereignissen');
+
+
+// ---------------------------------------------------------------- v1.9: UniFi und Geofence
+const UNI = 'https://192.168.2.10:11443/proxy/network/integration/v1';
+
+/** UniFi-Antworten aus der Liste der verbundenen Personen bauen (plus ein paar fremde Geräte). */
+function unifiOnline(array $names, int $extra = 3, int $code = 200): void
+{
+    $clients = [];
+    foreach ($names as $n) {
+        $clients[] = ['type' => 'WIRELESS', 'id' => 'c-' . $n, 'name' => $n, 'macAddress' => strtolower(implode(':', str_split(MAC[$n], 2)))];
+    }
+    for ($i = 0; $i < $extra; $i++) {
+        $clients[] = ['type' => 'WIRED', 'id' => 'x' . $i, 'name' => 'Gerät ' . $i, 'macAddress' => sprintf('02:00:00:00:00:%02x', $i)];
+    }
+    Kernel::$httpReplies = [
+        UNI . '/sites?' => [$code, json_encode(['offset' => 0, 'limit' => 100, 'count' => 2, 'totalCount' => 2, 'data' => [
+            ['id' => 'site-other', 'internalReference' => 'gast', 'name' => 'Gast'],
+            ['id' => 'site-1', 'internalReference' => 'default', 'name' => 'Default']
+        ]])],
+        UNI . '/sites/site-1/clients' => [$code, json_encode(['offset' => 0, 'limit' => 100, 'count' => count($clients), 'totalCount' => count($clients), 'data' => $clients])]
+    ];
+}
+
+function unifiWorld(string $start, array $home = ['Mike', 'Frau', 'Sohn'], array $props = []): World
+{
+    $w = new World($start, [], $home);
+    unifiOnline($home);
+    foreach (array_merge(['Source' => 1, 'UniFiHost' => '192.168.2.10', 'UniFiApiKey' => 'geheim123'], $props) as $k => $v) {
+        $w->pres->_setProperty($k, $v);
+    }
+    $w->pres->ApplyChanges();
+    Kernel::flush();
+    return $w;
+}
+
+function geofence(World $w, array $names): array
+{
+    $ids = [];
+    $persons = [];
+    foreach (MAC as $name => $mac) {
+        $row = ['Name' => $name, 'MAC' => implode(':', str_split($mac, 2)), 'CountsPresence' => in_array($name, ['Mike', 'Frau', 'Sohn'], true), 'MayOperate' => true];
+        if (in_array($name, $names, true)) {
+            $dev = Kernel::createInstance(0, $name, '{EGIGEOZONE-DEVICE}');
+            $ids[$name] = $row['GeofenceID'] = Kernel::createVariable($dev, 'Zuhause', 'Zuhause', VARIABLETYPE_BOOLEAN, true);
+        }
+        $persons[] = $row;
+    }
+    $w->pres->_setProperty('Persons', json_encode($persons));
+    $w->pres->ApplyChanges();
+    Kernel::flush();
+    return $ids;
+}
+
+scenario('61. UniFi als Quelle (API-Schlüssel): FRITZ!Box-Aussetzer zählen nicht mehr (v1.9)');
+$w = unifiWorld('2026-12-10 10:00:00');
+$pl = fn () => $w->p('Protokoll');
+$req = array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/clients')));
+check(count($req) > 0 && in_array('X-API-KEY: geheim123', $req[0]['options'][CURLOPT_HTTPHEADER], true), 'Abfrage mit X-API-KEY');
+check(str_contains($req[0]['url'], '/sites/site-1/clients'), 'Site "default" über internalReference gefunden');
+check($req[0]['options'][CURLOPT_SSL_VERIFYPEER] === false, 'eigenes Zertifikat des Controllers wird akzeptiert');
+check($w->p('Quelle') === 'UniFi' && $w->p('Verbindung') === true, 'Quelle UniFi, erreichbar');
+check($w->p('Anwesend') === true && $w->p('AnzahlZuhause') === 3, 'drei Personen zuhause laut UniFi');
+// FRITZ!Box meldet Mike kurz weg: egal
+$w->phone('Mike', false);
+Kernel::advance(11 * 60);
+check($w->p('P' . MAC['Mike']) === true && !str_contains($pl(), 'Mike: Handy nicht mehr'), 'FRITZ!Box-Aussetzer werden ignoriert, Mike bleibt zuhause');
+// Mike geht wirklich (UniFi)
+unifiOnline(['Frau', 'Sohn']);
+Kernel::advance(20);
+check(str_contains($pl(), 'Mike: Handy nicht mehr im WLAN'), 'UniFi: Mike nicht mehr verbunden');
+Kernel::advance(10 * 60);
+check($w->p('P' . MAC['Mike']) === false && str_contains($pl(), 'Mike gegangen'), 'nach Karenzzeit gegangen');
+unifiOnline(['Mike', 'Frau', 'Sohn']);
+Kernel::advance(20);
+check(str_contains($pl(), 'Mike angekommen (Handy im WLAN'), 'Ankunft über UniFi');
+// Seiten: mehr als 100 Geräte
+$big = [];
+for ($i = 0; $i < 100; $i++) {
+    $big[] = ['macAddress' => sprintf('02:00:00:00:01:%02x', $i)];
+}
+Kernel::$httpReplies = [
+    UNI . '/sites/site-1/clients?offset=0' => [200, json_encode(['offset' => 0, 'limit' => 100, 'count' => 100, 'totalCount' => 101, 'data' => $big])],
+    UNI . '/sites/site-1/clients?offset=100' => [200, json_encode(['offset' => 100, 'limit' => 100, 'count' => 1, 'totalCount' => 101, 'data' => [['macAddress' => implode(':', str_split(MAC['Mike'], 2))]]])]
+];
+$out = APRES_TestUniFi($w->presId);
+check(str_contains($out, 'UniFi OK: 101 Geräte') && str_contains($out, 'Mike (A4:83:E7:12:9C:01): im WLAN') && str_contains($out, 'Frau (F0:99:B6:44:2A:7D): nicht verbunden'), 'Test-Knopf: zweite Seite gelesen, je Person sichtbar');
+// Status ohne Zugangsdaten
+$w->pres->_setProperty('UniFiApiKey', '');
+$w->pres->ApplyChanges();
+check($w->pres->_status() === 202, 'ohne API-Schlüssel: Hinweis im Status');
+
+scenario('62. UniFi fällt aus: FRITZ!Box springt als Reserve ein, ohne Mischung (v1.9)');
+$w = unifiWorld('2026-12-10 10:00:00', ['Mike']);
+$pl = fn () => $w->p('Protokoll');
+unifiOnline(['Mike'], 0, 0);
+Kernel::advance(30);
+check($w->p('Quelle') === 'UniFi', 'ein, zwei Fehlversuche: noch UniFi (kein Hin und Her)');
+Kernel::advance(60);
+check($w->p('Quelle') === 'FRITZ!Box (Reserve)' && $w->p('Verbindung') === true, 'nach über 60 s: FRITZ!Box als Reserve');
+check(str_contains($pl(), 'UniFi nicht erreichbar (keine Verbindung zu https://192.168.2.10:11443') && str_contains($pl(), 'FRITZ!Box springt als Reserve ein'), 'Wechsel mit Grund im Protokoll');
+check($w->p('P' . MAC['Mike']) === true, 'Mike laut FRITZ!Box weiter zuhause');
+unifiOnline(['Mike']);
+Kernel::advance(20);
+check($w->p('Quelle') === 'UniFi' && str_contains($pl(), 'UniFi wieder erreichbar'), 'UniFi zurück: wieder UniFi');
+// Ohne Reserve: Störung, keine Automatik
+$w->pres->RequestAction('CfgFritzReserve', false);
+unifiOnline([], 0, 401);
+Kernel::advance(90);
+check($w->p('Verbindung') === false && str_contains($pl(), 'Störung: UniFi nicht erreichbar') && str_contains($pl(), 'API-Schlüssel prüfen'), 'Reserve aus: Störung mit Grund (Schlüssel)');
+Kernel::advance(15 * 60);
+check($w->state() === 'Unscharf' && str_contains($w->a('StoerungText'), 'UniFi nicht erreichbar'), 'keine Automatik, Störung bei der Alarmzentrale: ' . $w->a('StoerungText'));
+
+scenario('63. Geofence überbrückt WLAN-Aussetzer, aber nur begrenzt (v1.9)');
+$w = unifiWorld('2026-12-10 10:00:00', ['Mike']);
+$geo = geofence($w, ['Mike']);
+$pl = fn () => $w->p('Protokoll');
+// a) WLAN weg, Geofence zuhause: nach Karenzzeit (10) noch zuhause, nach 20 min gegangen (Nachbar)
+unifiOnline([]);
+Kernel::advance(11 * 60);
+check($w->p('P' . MAC['Mike']) === true && str_contains($pl(), 'Geofence meldet zuhause. Zählt weiter als zuhause, längstens bis 10:20'), 'nach Karenzzeit: Geofence hält Mike zuhause, mit Uhrzeit');
+check($w->state() === 'Unscharf', 'Anlage bleibt unscharf');
+Kernel::advance(10 * 60);
+check($w->p('P' . MAC['Mike']) === false && str_contains($pl(), 'Mike gegangen (Handy seit 10:00 nicht im WLAN, Geofence-Überbrückung 20 min abgelaufen)'), 'nach 20 min entscheidet das WLAN allein');
+check($w->state() !== 'Unscharf', 'danach automatisch scharf: ' . $w->state());
+// b) Ankunft nur über das WLAN
+$w->alarm->RequestAction('Modus', 0);
+SetValue($geo['Mike'], false);
+Kernel::flush();
+SetValue($geo['Mike'], true);
+Kernel::flush();
+Kernel::advance(30);
+check($w->p('P' . MAC['Mike']) === false && str_contains($pl(), 'Mike im Umfeld (Geofence betreten), Ankunft erwartet bis'), 'Geofence allein meldet keine Ankunft, nur „im Umfeld“');
+unifiOnline(['Mike']);
+Kernel::advance(20);
+check($w->p('P' . MAC['Mike']) === true && str_contains($pl(), 'Mike angekommen'), 'Ankunft über das WLAN');
+// c) Aussetzer 15 min mit Geofence: kein Gehen, als überbrückt protokolliert
+unifiOnline([]);
+Kernel::advance(15 * 60);
+unifiOnline(['Mike']);
+Kernel::advance(20);
+check($w->p('P' . MAC['Mike']) === true && str_contains($pl(), 'Geofence hat überbrückt') && !str_contains($pl(), 'Mike angekommen (Handy im WLAN, war 15'), 'nach 15 min zurück: überbrückt, keine neue Ankunft');
+// d) Geofence verlassen während der Überbrückung: sofort gegangen
+unifiOnline([]);
+Kernel::advance(12 * 60);
+SetValue($geo['Mike'], false);
+Kernel::flush();
+check($w->p('P' . MAC['Mike']) === false && str_contains($pl(), 'Geofence meldet weg)'), 'Geofence verlassen nach Karenzzeit: sofort gegangen');
+// e) Geofence weg beim Gehen: normale Karenzzeit
+unifiOnline(['Mike']);
+Kernel::advance(20);
+unifiOnline([]);
+Kernel::advance(11 * 60);
+check($w->p('P' . MAC['Mike']) === false && str_contains($pl(), 'Karenzzeit 10 min)'), 'Geofence sagt weg: wie bisher nach der Karenzzeit');
+// f) Einstellungen: Überbrückungszeit und Geofence aus
+unifiOnline(['Mike']);
+Kernel::advance(20);
+SetValue($geo['Mike'], true);
+Kernel::flush();
+$w->pres->RequestAction('CfgGeofenceBridge', 45);
+unifiOnline([]);
+Kernel::advance(40 * 60);
+check($w->p('P' . MAC['Mike']) === true, 'Überbrückung 45 min einstellbar: nach 40 min noch zuhause');
+Kernel::advance(6 * 60);
+check($w->p('P' . MAC['Mike']) === false, 'nach 45 min gegangen');
+unifiOnline(['Mike']);
+Kernel::advance(20);
+$w->pres->RequestAction('CfgUseGeofence', false);
+unifiOnline([]);
+Kernel::advance(11 * 60);
+check($w->p('P' . MAC['Mike']) === false, 'Geofence aus: nur WLAN');
+$persons = json_decode(APRES_GetPersons($w->presId), true);
+check(count($persons) === 5, 'GetPersons liefert alle Personen');
+
+scenario('64. UniFi mit lokalem Benutzer statt API-Schlüssel (ältere Versionen) (v1.9)');
+$base = 'https://192.168.2.10:11443';
+$sta = fn (array $names) => [200, json_encode(['meta' => ['rc' => 'ok'], 'data' => array_map(fn ($n) => ['mac' => strtolower(implode(':', str_split(MAC[$n], 2)))], $names)])];
+$w = new World('2026-12-10 10:00:00', [], ['Mike']);
+Kernel::$httpReplies = [
+    $base . '/api/auth/login' => [200, '{}', ['HTTP/1.1 200 OK', 'Set-Cookie: TOKEN=abc123; path=/; HttpOnly', 'X-CSRF-Token: csrf9']],
+    $base . '/proxy/network/api/s/default/stat/sta' => $sta(['Mike'])
+];
+foreach (['Source' => 1, 'UniFiHost' => 'https://192.168.2.10/', 'UniFiAuth' => 1, 'UniFiUser' => 'symcon', 'UniFiPassword' => 'pw'] as $k => $v) {
+    $w->pres->_setProperty($k, $v);
+}
+$w->pres->ApplyChanges();
+$sta1 = array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], 'stat/sta')));
+check(count($sta1) === 1 && in_array('Cookie: TOKEN=abc123', $sta1[0]['options'][CURLOPT_HTTPHEADER], true), 'Anmeldung, dann Abfrage mit Sitzungs-Cookie');
+check($w->p('Quelle') === 'UniFi' && $w->p('P' . MAC['Mike']) === true, 'Mike über stat/sta zuhause');
+Kernel::$httpReplies[$base . '/proxy/network/api/s/default/stat/sta'] = [401, '{}'];
+$logins = count(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], 'auth/login')));
+Kernel::advance(15);
+check(count(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], 'auth/login'))) === $logins + 1, 'Sitzung abgelaufen (401): meldet sich neu an');
+
+scenario('65. Im Umfeld: eigene Variable, Ankunft erwartet verlängert die Eingangsverzögerung, Überbrückung 0 = unbegrenzt (v1.9.1)');
+$w = unifiWorld('2026-12-10 18:00:00', ['Mike']);
+$geo = geofence($w, ['Mike']);
+$pl = fn () => $w->p('Protokoll');
+$umfeld = fn () => $w->p('U' . MAC['Mike']);
+check($umfeld() === true, 'Variable „Mike im Umfeld“ folgt dem Geofence');
+check(@IPS_GetObjectIDByIdent('U' . MAC['Frau'], $w->presId) === false, 'ohne Geofence keine Umfeld-Variable');
+// Mike geht, Anlage wird scharf
+unifiOnline([]);
+SetValue($geo['Mike'], false);
+Kernel::flush();
+check($umfeld() === false, 'Geofence verlassen: nicht mehr im Umfeld');
+Kernel::advance(12 * 60);
+check($w->state() === 'Abwesend scharf', 'Abwesend scharf');
+// a) Mike kommt ins Umfeld, Tür nach 1 min, WLAN nach 2 min: entschärft, kein Alarm
+Kernel::advance(3600);
+SetValue($geo['Mike'], true);
+Kernel::flush();
+check($w->p('AnkunftErwartet') === true && $umfeld() === true && str_contains($pl(), 'Mike im Umfeld (Geofence betreten), Ankunft erwartet bis 19:17'), 'im Umfeld: Ankunft erwartet bis (Wartezeit 5 min)');
+check($w->state() === 'Abwesend scharf' && $w->p('P' . MAC['Mike']) === false, 'Geofence entschärft nichts und macht nicht anwesend');
+check(str_contains($w->a('Protokoll'), 'Mike im Umfeld, Ankunft erwartet'), 'auch im Protokoll der Alarmzentrale');
+Kernel::advance(60);
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung' && str_contains($w->a('Protokoll'), 'Mike im Umfeld: Wartezeit bis 19:17:00 statt 30 s'), 'Haustür: Wartezeit statt 30 s');
+$w->close('Haustür');
+Kernel::advance(60);
+check($w->state() === 'Eingangsverzögerung', 'nach 60 s (länger als 30 s): noch kein Alarm');
+unifiOnline(['Mike']);
+Kernel::advance(10);
+check($w->state() === 'Unscharf' && $w->a('Alarm') === false, 'WLAN kommt: entschärft wie bisher');
+check(str_contains($pl(), 'Mike angekommen (Handy im WLAN, war 1 h') && str_contains($pl(), 'nach Betreten des Umfelds'), 'Ankunft mit Zeit seit Betreten des Umfelds');
+check($w->p('AnkunftErwartet') === false, 'Ankunft erwartet wieder aus');
+// b) Im Umfeld, aber kein WLAN: nach Ablauf Alarm, Protokoll "nicht angekommen"
+unifiOnline([]);
+SetValue($geo['Mike'], false);
+Kernel::flush();
+Kernel::advance(12 * 60);
+check($w->state() === 'Abwesend scharf', 'wieder scharf');
+SetValue($geo['Mike'], true);
+Kernel::flush();
+Kernel::advance(30);
+$w->open('Haustür');
+$w->close('Haustür');
+Kernel::advance(4 * 60);
+check($w->state() === 'Eingangsverzögerung', 'Wartezeit läuft noch');
+Kernel::advance(60);
+check($w->state() === 'Alarm', 'kein WLAN bis Ablauf: Alarm wie bisher');
+check(str_contains($pl(), 'Mike war im Umfeld, aber nicht angekommen (kein WLAN bis'), 'Protokoll: war im Umfeld, nicht angekommen');
+$w->alarm->RequestAction('Quittieren', 1);
+// c) Urlaub: keine Verlängerung (dort entschärft das WLAN ohnehin nicht)
+unifiOnline([]);
+SetValue($geo['Mike'], false);
+Kernel::flush();
+$w->alarm->RequestAction('Modus', 3);
+Kernel::advance(12 * 60);
+SetValue($geo['Mike'], true);
+Kernel::flush();
+$before = substr_count($w->a('Protokoll'), 'Wartezeit bis');
+check($w->state() === 'Urlaub scharf', 'Urlaub scharf');
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung' && substr_count($w->a('Protokoll'), 'Wartezeit bis') === $before && str_contains($w->a('Protokoll'), 'Eingangsverzögerung 30 s'), 'Urlaub: normale Eingangsverzögerung 30 s');
+$w->alarm->RequestAction('Quittieren', 1);
+// d) Wartezeit 0 = aus
+$w->pres->RequestAction('CfgZoneArrivalWait', 0);
+SetValue($geo['Mike'], false);
+Kernel::flush();
+SetValue($geo['Mike'], true);
+Kernel::flush();
+check($w->p('AnkunftErwartet') === false && str_contains($pl(), 'Mike im Umfeld (Geofence betreten)'), 'Wartezeit 0: nur Umfeld, keine erwartete Ankunft');
+// e) Überbrückung 0 = unbegrenzt
+unifiOnline(['Mike']);
+Kernel::advance(20);
+$w->pres->RequestAction('CfgGeofenceBridge', 0);
+unifiOnline([]);
+Kernel::advance(3 * 3600);
+check($w->p('P' . MAC['Mike']) === true && str_contains($pl(), 'Zählt weiter als zuhause, bis der Geofence „weg“ meldet'), 'Überbrückung 0: nach 3 h noch zuhause');
+SetValue($geo['Mike'], false);
+Kernel::flush();
+check($w->p('P' . MAC['Mike']) === false && str_contains($pl(), 'Geofence meldet weg)'), 'Geofence weg: sofort gegangen');
+
+scenario('66. Alexa: abschließen = scharf, aufschließen (Sprach-PIN in Alexa) = unscharf (v1.9.2)');
+$w = new World('2026-12-10 14:00:00', [], ['Mike']);
+$lock = fn () => GetValue($w->alarm->_vid('AlexaSchloss'));
+check($lock() === false && IPS_GetVariable($w->alarm->_vid('AlexaSchloss'))['VariableProfile'] === '~Lock', 'Schloss-Variable mit ~Lock (für die Alexa-Gerätesuche), unscharf = offen');
+// tagsüber: Abwesend
+$w->alarm->RequestAction('AlexaSchloss', true);
+check($w->state() === 'Ausgangsverzögerung' && $lock() === true && str_contains($w->a('Protokoll'), 'Alexa: scharf schalten (Abwesend)'), 'tagsüber abschließen: Abwesend mit Ausgangsverzögerung');
+Kernel::advance(120);
+check($w->state() === 'Abwesend scharf' && $lock() === true, 'Abwesend scharf, Schloss zu');
+$w->alarm->RequestAction('AlexaSchloss', false);
+check($w->state() === 'Unscharf' && $lock() === false && str_contains($w->a('Protokoll'), 'Alexa: ausschalten (mit Sprach-PIN)'), 'aufschließen: unscharf');
+// Ausschalten per Alexa verboten
+$w->alarm->RequestAction('AlexaSchloss', true);
+Kernel::advance(120);
+$w->alarm->RequestAction('CfgAlexaDisarm', false);
+$w->alarm->RequestAction('AlexaSchloss', false);
+check($w->state() === 'Abwesend scharf' && $lock() === true && str_contains($w->a('Protokoll'), 'Ausschalten per Alexa ist abgeschaltet'), 'Ausschalten abgeschaltet: bleibt scharf, Schloss bleibt zu');
+$w->alarm->RequestAction('CfgAlexaDisarm', true);
+// App schaltet unscharf: Schloss folgt
+$w->alarm->RequestAction('Modus', 0);
+check($lock() === false, 'Schloss folgt dem Zustand (App unscharf)');
+// Alarm: aufschließen quittiert
+$w->alarm->RequestAction('AlexaSchloss', true);
+Kernel::advance(120);
+$w->open('Wohnzimmer');
+check($w->state() === 'Alarm' && $lock() === true, 'Alarm, Schloss zu');
+$w->alarm->RequestAction('AlexaSchloss', false);
+check($w->state() === 'Unscharf' && $w->a('Alarm') === false, 'Alarm per Alexa (mit PIN) beendet');
+$w->close('Wohnzimmer');
+// nachts: Nacht (Mike zuhause)
+$w = new World('2026-12-10 23:30:00', [], ['Mike']);
+$w->alarm->RequestAction('AlexaSchloss', true);
+Kernel::advance(5);
+check($w->state() === 'Nacht scharf' && str_contains($w->a('Protokoll'), 'Alexa: scharf schalten (Nacht)'), 'in der Nachtzeit abschließen: Nacht scharf');
+// fester Modus
+$w->alarm->RequestAction('Modus', 0);
+$w->alarm->RequestAction('CfgAlexaArmMode', 1);
+$w->alarm->RequestAction('AlexaSchloss', true);
+check($w->state() === 'Ausgangsverzögerung', 'Modus fest auf Abwesend: auch nachts Abwesend');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

@@ -5,12 +5,22 @@ declare(strict_types=1);
 require_once __DIR__ . '/../libs/SettingsTrait.php';
 
 /**
- * Anwesenheit über die FRITZ!Box (Modul "FritzBox" von Nall-chan).
+ * Anwesenheit über das WLAN: UniFi-Controller (ab v1.9) oder FRITZ!Box (Modul "FritzBox" von Nall-chan).
  *
- * Liest je Person die Online-Variable des Hosts (Ident "MAC" + MAC ohne Trennzeichen)
- * aus einer Instanz "FritzBox Hosts" oder "FritzBox WLAN". Eine Person gilt erst nach
- * der Karenzzeit als abwesend, damit ein schlafendes Handy keinen Fehlstart auslöst.
- * Eine "Ankunft" wird nur gemeldet, wenn die Person vorher wirklich abwesend war.
+ * Quelle "UniFi": Das Modul fragt den UniFi-Controller regelmäßig nach den verbundenen Geräten
+ * (offizielle Network-API mit API-Schlüssel, ersatzweise Anmeldung mit lokalem Benutzer).
+ * Die FRITZ!Box kann als Reserve eingetragen bleiben: Sie zählt nur, solange UniFi nicht antwortet.
+ *
+ * Quelle "FRITZ!Box": Liest je Person die Online-Variable des Hosts (Ident "MAC" + MAC ohne Trennzeichen)
+ * aus einer Instanz "FritzBox Hosts" oder "FritzBox WLAN".
+ *
+ * Eine Person gilt erst nach der Karenzzeit als abwesend, damit ein schlafendes Handy keinen Fehlstart auslöst.
+ * Eine "Ankunft" wird nur gemeldet, wenn die Person vorher wirklich abwesend war (nur über das WLAN).
+ *
+ * Geofence (ab v1.9): Pro Person optional eine Ja/Nein-Variable "zuhause" (z. B. aus dem Modul EgiGeoZone
+ * oder OwnTracks). Meldet sie "zuhause", gilt die Person trotz fehlendem WLAN weiter als zuhause,
+ * aber längstens die eingestellte Überbrückungszeit ab dem Verschwinden aus dem WLAN. Danach entscheidet
+ * das WLAN allein (z. B. beim Nachbarn innerhalb des Radius).
  *
  * Protokoll (ab v1.8.7): eigenes Protokoll mit allen Ereignissen sekundengenau, auch kurze
  * WLAN-Aussetzer innerhalb der Karenzzeit. Wer kommt/geht, "alle weg" und "erste Person zurück"
@@ -20,17 +30,35 @@ class Anwesenheit extends IPSModule
 {
     use SettingsTrait;
 
+    private const SOURCE_FRITZ = 0;
+    private const SOURCE_UNIFI = 1;
+    private const UNIFI_API = '/proxy/network/integration/v1';
+
     public function Create()
     {
         parent::Create();
 
         $this->RegisterAttributeString('SettingsSeed', '{}');
 
+        $this->RegisterPropertyInteger('Source', self::SOURCE_FRITZ);
+        $this->RegisterPropertyString('UniFiHost', '');
+        $this->RegisterPropertyInteger('UniFiPort', 11443);
+        $this->RegisterPropertyInteger('UniFiAuth', 0);
+        $this->RegisterPropertyString('UniFiApiKey', '');
+        $this->RegisterPropertyString('UniFiUser', '');
+        $this->RegisterPropertyString('UniFiPassword', '');
+        $this->RegisterPropertyString('UniFiSite', 'default');
+        $this->RegisterPropertyInteger('UniFiInterval', 15);
+        $this->RegisterPropertyBoolean('FritzReserve', true);
+
         $this->RegisterPropertyInteger('HostInstance', 0);
         $this->RegisterPropertyInteger('HostInstance2', 0);
         $this->RegisterPropertyString('Persons', '[]');
         $this->RegisterPropertyInteger('AwayDelay', 10);
         $this->RegisterPropertyInteger('MaxDataAge', 10);
+        $this->RegisterPropertyBoolean('UseGeofence', true);
+        $this->RegisterPropertyInteger('GeofenceBridge', 20);
+        $this->RegisterPropertyInteger('ZoneArrivalWait', 5);
 
         $this->RegisterPropertyInteger('LogSize', 100);
         $this->RegisterPropertyBoolean('LogWlan', true);
@@ -39,6 +67,13 @@ class Anwesenheit extends IPSModule
         $this->RegisterAttributeString('PersonState', '{}');
         $this->RegisterAttributeString('Log', '[]');
         $this->RegisterAttributeInteger('LastConnection', -1);
+        $this->RegisterAttributeString('LastSource', '');
+        $this->RegisterAttributeString('UniFiOnline', '[]');
+        $this->RegisterAttributeInteger('UniFiLastOK', 0);
+        $this->RegisterAttributeString('UniFiError', '');
+        $this->RegisterAttributeString('UniFiSiteId', '');
+        $this->RegisterAttributeString('UniFiCookie', '');
+        $this->RegisterAttributeString('UniFiCsrf', '');
 
         $this->RegisterProfileOK('APRES.Verbindung');
         if (!IPS_VariableProfileExists('APRES.Minuten')) {
@@ -51,7 +86,9 @@ class Anwesenheit extends IPSModule
         $this->RegisterVariableBoolean('BerechtigtImWLAN', 'Berechtigtes Handy im WLAN', '~Switch', 30);
         $this->RegisterVariableString('LetzteAnkunft', 'Letzte Ankunft', '', 40);
         $this->RegisterVariableInteger('LetzteAnkunftZeit', 'Letzte Ankunft Zeit', '~UnixTimestamp', 41);
-        $this->RegisterVariableBoolean('Verbindung', 'FRITZ!Box erreichbar', 'APRES.Verbindung', 50);
+        $this->RegisterVariableBoolean('Verbindung', 'WLAN-Quelle erreichbar', 'APRES.Verbindung', 50);
+        $this->RegisterVariableString('Quelle', 'WLAN-Quelle', '', 51);
+        $this->RegisterVariableBoolean('AnkunftErwartet', 'Ankunft erwartet (im Umfeld)', '~Switch', 45);
         $this->RegisterVariableString('Protokoll', 'Protokoll', '~HTMLBox', 60);
         if (!IPS_VariableProfileExists('APRES.ProtokollLeeren')) {
             IPS_CreateVariableProfile('APRES.ProtokollLeeren', VARIABLETYPE_INTEGER);
@@ -61,6 +98,7 @@ class Anwesenheit extends IPSModule
         $this->EnableAction('ProtokollLeeren');
 
         $this->RegisterTimer('Evaluate', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Evaluate\', 0);');
+        $this->RegisterTimer('Poll', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Poll\', 0);');
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
     }
 
@@ -70,6 +108,14 @@ class Anwesenheit extends IPSModule
         $this->MaintainSettings(300);
         $this->RenderLog();
 
+        // Update von v1.8.x: Variablen gibt es schon, nur Name anpassen bzw. neu anlegen
+        $vid = @$this->GetIDForIdent('Verbindung');
+        if ($vid > 0 && IPS_GetName($vid) === 'FRITZ!Box erreichbar') {
+            IPS_SetName($vid, 'WLAN-Quelle erreichbar');
+        }
+        $this->RegisterVariableString('Quelle', 'WLAN-Quelle', '', 51);
+        $this->RegisterVariableBoolean('AnkunftErwartet', 'Ankunft erwartet (im Umfeld)', '~Switch', 45);
+
         foreach ($this->GetMessageList() as $sender => $messages) {
             foreach ($messages as $message) {
                 if ($sender !== 0) {
@@ -77,6 +123,10 @@ class Anwesenheit extends IPSModule
                 }
             }
         }
+
+        // Zugangsdaten geändert: neu anmelden bzw. Site neu suchen
+        $this->WriteAttributeString('UniFiSiteId', '');
+        $this->WriteAttributeString('UniFiCookie', '');
 
         if (IPS_GetKernelRunlevel() !== KR_READY) {
             return;
@@ -92,14 +142,35 @@ class Anwesenheit extends IPSModule
             foreach ($this->FindHostVariables($p['mac']) as $vid) {
                 $this->RegisterMessage($vid, VM_UPDATE);
             }
+            if ($p['geofence'] > 0) {
+                $this->RegisterMessage($p['geofence'], VM_UPDATE);
+                // "im Umfeld": für eigene Ereignisse (Hoflicht, Heizung), folgt dem Geofence
+                $keep[] = 'U' . $p['mac'];
+                $this->MaintainVariable('U' . $p['mac'], $p['name'] . ' im Umfeld', VARIABLETYPE_BOOLEAN, '~Presence', 200 + $pos, true);
+            }
         }
         foreach (IPS_GetChildrenIDs($this->InstanceID) as $child) {
             $obj = IPS_GetObject($child);
-            if ($obj['ObjectType'] === OBJECTTYPE_VARIABLE && preg_match('/^P[0-9A-F]{12}$/', $obj['ObjectIdent']) && !in_array($obj['ObjectIdent'], $keep, true)) {
+            if ($obj['ObjectType'] === OBJECTTYPE_VARIABLE && preg_match('/^[PU][0-9A-F]{12}$/', $obj['ObjectIdent']) && !in_array($obj['ObjectIdent'], $keep, true)) {
                 $this->UnregisterVariable($obj['ObjectIdent']);
             }
         }
 
+        if ($this->IsUniFi()) {
+            if (!$this->UniFiConfigured()) {
+                $this->SetStatus(202);
+                $this->SetTimerInterval('Evaluate', 0);
+                $this->SetTimerInterval('Poll', 0);
+                return;
+            }
+            $this->SetStatus(102);
+            $this->SetTimerInterval('Evaluate', 15 * 1000);
+            $this->SetPollTimer();
+            $this->PollUniFi();
+            return;
+        }
+
+        $this->SetTimerInterval('Poll', 0);
         if ($this->ReadPropertyInteger('HostInstance') === 0) {
             $this->SetStatus(201);
             $this->SetTimerInterval('Evaluate', 0);
@@ -128,6 +199,9 @@ class Anwesenheit extends IPSModule
             case 'Evaluate':
                 $this->Evaluate([]);
                 break;
+            case 'Poll':
+                $this->PollUniFi();
+                break;
             case 'ProtokollLeeren':
                 $this->ClearLog();
                 break;
@@ -140,10 +214,18 @@ class Anwesenheit extends IPSModule
     }
 
     /**
-     * Fragt die FRITZ!Box aktiv nach allen Personen ab (für die Eingangsverzögerung).
+     * Fragt sofort nach (für die Eingangsverzögerung): UniFi bzw. die FRITZ!Box aktiv.
      */
     public function Refresh(): bool
     {
+        if ($this->IsUniFi() && $this->UniFiConfigured()) {
+            $this->FetchAndStoreUniFi();
+            [, $label] = $this->ActiveSource();
+            if ($label === 'UniFi') {
+                $this->Evaluate([]);
+                return true;
+            }
+        }
         $override = [];
         $instance = $this->ReadPropertyInteger('HostInstance');
         if (function_exists('FB_GetSpecificHostEntry') && $instance > 0 && IPS_InstanceExists($instance)) {
@@ -170,6 +252,30 @@ class Anwesenheit extends IPSModule
     }
 
     /**
+     * Testet die Verbindung zum UniFi-Controller und zeigt, welche Handys gerade verbunden sind.
+     */
+    public function TestUniFi(): string
+    {
+        if (!$this->UniFiConfigured()) {
+            return 'Bitte Adresse des UniFi-Controllers und API-Schlüssel (bzw. Benutzer und Passwort) eintragen und „Änderungen übernehmen“ drücken.';
+        }
+        [$ok, $macs, $error, $total] = $this->FetchUniFi();
+        if (!$ok) {
+            return 'UniFi-Abfrage fehlgeschlagen: ' . $error;
+        }
+        $this->StoreUniFi($macs);
+        $lines = ['UniFi OK: ' . $total . ' Geräte verbunden.'];
+        foreach ($this->GetPersonList() as $p) {
+            $lines[] = $p['name'] . ' (' . $this->FormatMac($p['mac']) . '): ' . (in_array($p['mac'], $macs, true) ? 'im WLAN' : 'nicht verbunden');
+        }
+        if (count($this->GetPersonList()) > 0 && count(array_intersect(array_column($this->GetPersonList(), 'mac'), $macs)) === 0) {
+            $lines[] = 'Hinweis: Kein Handy gefunden. Prüfe die MAC-Adressen und ob am Handy die „private/zufällige WLAN-Adresse“ für dein WLAN ausgeschaltet ist.';
+        }
+        $this->Evaluate([]);
+        return implode("\n", $lines);
+    }
+
+    /**
      * Liefert alle Personen mit Zustand als JSON.
      */
     public function GetPersons(): string
@@ -186,7 +292,9 @@ class Anwesenheit extends IPSModule
                 'online'      => $s['online'],
                 'away'        => $s['away'],
                 'forgotten'   => $s['forgotten'],
-                'lastArrival' => $s['lastArrival']
+                'lastArrival' => $s['lastArrival'],
+                'geofence'    => $this->ReadGeofence($p),
+                'zoneUntil'   => (int) ($s['zoneUntil'] ?? 0) > time() ? (int) $s['zoneUntil'] : 0
             ];
         }
         return json_encode($result);
@@ -227,7 +335,7 @@ class Anwesenheit extends IPSModule
 
     public function IsConnectionOK(): bool
     {
-        return $this->CheckConnection();
+        return $this->ActiveSource()[0];
     }
 
     private function Evaluate(array $override): void
@@ -235,10 +343,14 @@ class Anwesenheit extends IPSModule
         $persons = $this->GetPersonList();
         $state = $this->GetState();
         $now = time();
-        $ok = $this->CheckConnection();
+        [$ok, $label] = $this->ActiveSource();
         $this->SetValueIfChanged('Verbindung', $ok);
-        $this->LogConnection($ok);
+        $this->SetValueIfChanged('Quelle', $ok ? $label : $this->SourceName() . ' nicht erreichbar');
+        $this->LogConnection($ok, $label);
         $delay = max(0, $this->Cfg('AwayDelay')) * 60;
+        $bridge = max(0, $this->Cfg('GeofenceBridge')) * 60; // 0 = unbegrenzt
+        $wait = max(0, $this->Cfg('ZoneArrivalWait')) * 60;
+        $expected = false;
         $wasPresent = $this->GetValue('Anwesend');
 
         $present = 0;
@@ -250,7 +362,31 @@ class Anwesenheit extends IPSModule
             $initial = !isset($state[$mac]);
             $s = $state[$mac] ?? $this->EmptyState();
             $active = isset($override[$mac]) ? ' (aktive Abfrage)' : '';
-            $online = $override[$mac] ?? $this->ReadOnline($mac);
+            $online = $override[$mac] ?? $this->ReadOnline($mac, $label);
+            $geo = $this->Cfg('UseGeofence') ? $this->ReadGeofence($p) : null;
+
+            // Geofence-Wechsel protokollieren (nur Details)
+            $changed = $geo !== null && array_key_exists('geo', $s) && $s['geo'] !== null && $s['geo'] !== $geo;
+            if ($changed && !($geo && $s['away'] && $ok)) {
+                $this->AddLog($name . ': Geofence ' . ($geo ? '„zuhause“ betreten' : '„zuhause“ verlassen'), 'geo');
+            }
+            // Ins Umfeld gekommen, aber noch nicht im WLAN: Ankunft erwartet (nie entschärfen ohne WLAN)
+            if ($changed && $geo && $s['away'] && $ok) {
+                if ($wait > 0 && !$s['forgotten']) {
+                    $s['zoneUntil'] = $now + $wait;
+                    $this->AddLog($name . ' im Umfeld (Geofence betreten), Ankunft erwartet bis ' . date('H:i', $now + $wait), 'geo');
+                    if ($p['mayOperate']) {
+                        $this->ToAlarm($name . ' im Umfeld, Ankunft erwartet bis ' . date('H:i', $now + $wait));
+                    }
+                } else {
+                    $this->AddLog($name . ' im Umfeld (Geofence betreten)', 'geo');
+                }
+            }
+            if ($geo !== true) {
+                $s['zoneUntil'] = 0;
+            }
+            $s['geo'] = $geo;
+            $this->SetValueIfChanged('U' . $mac, $geo === true);
 
             if ($ok) {
                 if ($initial) {
@@ -268,16 +404,20 @@ class Anwesenheit extends IPSModule
                             $this->SetValue('LetzteAnkunftZeit', $now);
                         }
                         $this->SendDebug('Ankunft', $name, 0);
-                        $this->AddLog($name . ' angekommen (Handy im WLAN' . $active . $gone . ')', 'arrive');
+                        $zone = (int) ($s['zoneUntil'] ?? 0) > 0 ? ', ' . $this->Duration(max(0, $now - ((int) $s['zoneUntil'] - $wait))) . ' nach Betreten des Umfelds' : '';
+                        $this->AddLog($name . ' angekommen (Handy im WLAN' . $active . $gone . $zone . ')', 'arrive');
                         $arrived[] = $p;
                     } elseif (!$s['online']) {
                         // Wieder da, bevor die Karenzzeit abgelaufen war: zählte die ganze Zeit als zuhause.
                         $gap = (int) ($s['offlineSince'] ?? 0) > 0 ? $now - (int) $s['offlineSince'] : 0;
-                        $this->AddLog($name . ': Handy wieder im WLAN' . $active . ' nach ' . $this->Duration($gap) . ' (kurzer Aussetzer, zählte weiter als zuhause)', 'gap');
+                        $how = !empty($s['bridging']) ? 'Geofence hat überbrückt' : 'kurzer Aussetzer';
+                        $this->AddLog($name . ': Handy wieder im WLAN' . $active . ' nach ' . $this->Duration($gap) . ' (' . $how . ', zählte weiter als zuhause)', 'gap');
                     }
                     $s['online'] = true;
                     $s['away'] = false;
                     $s['offlineSince'] = 0;
+                    $s['bridging'] = false;
+                    $s['zoneUntil'] = 0;
                 } else {
                     if ($s['online']) {
                         $s['offlineSince'] = $now;
@@ -286,18 +426,50 @@ class Anwesenheit extends IPSModule
                         }
                     }
                     $s['online'] = false;
-                    if (!$s['away'] && $s['offlineSince'] > 0 && ($now - $s['offlineSince']) >= $delay) {
-                        $s['away'] = true;
-                        $wasForgotten = $s['forgotten'];
-                        $s['forgotten'] = false;
-                        $this->SendDebug('Abwesend', $name, 0);
-                        $text = $name . ' gegangen (Handy seit ' . date('H:i', (int) $s['offlineSince']) . ' nicht im WLAN, Karenzzeit ' . $this->Duration($delay) . ')';
-                        $this->AddLog($text, 'leave');
-                        if (!$wasForgotten) {
-                            $this->ToAlarm($name . ' gegangen (seit ' . date('H:i', (int) $s['offlineSince']) . ' nicht im WLAN)');
+                    $since = (int) ($s['offlineSince'] ?? 0);
+                    $elapsed = $now - $since;
+                    if (!$s['away'] && $since > 0 && $elapsed >= $delay) {
+                        if ($geo === true && ($bridge === 0 || $elapsed < $bridge)) {
+                            // WLAN weg, aber der Geofence sagt "zuhause": weiter zuhause (begrenzt, 0 = bis Geofence "weg")
+                            if (empty($s['bridging'])) {
+                                $s['bridging'] = true;
+                                $until = $bridge === 0 ? 'bis der Geofence „weg“ meldet' : 'längstens bis ' . date('H:i', $since + $bridge);
+                                $this->AddLog($name . ': Handy seit ' . date('H:i', $since) . ' nicht im WLAN, Geofence meldet zuhause. Zählt weiter als zuhause, ' . $until, 'geo');
+                            }
+                        } else {
+                            $s['away'] = true;
+                            $wasForgotten = $s['forgotten'];
+                            $s['forgotten'] = false;
+                            $this->SendDebug('Abwesend', $name, 0);
+                            if ($geo === true) {
+                                $why = ', Geofence-Überbrückung ' . $this->Duration($bridge) . ' abgelaufen';
+                            } elseif (!empty($s['bridging'])) {
+                                $why = ', Geofence meldet weg';
+                            } else {
+                                $why = ', Karenzzeit ' . $this->Duration($delay);
+                            }
+                            $s['bridging'] = false;
+                            $text = $name . ' gegangen (Handy seit ' . date('H:i', $since) . ' nicht im WLAN' . $why . ')';
+                            $this->AddLog($text, 'leave');
+                            if (!$wasForgotten) {
+                                $this->ToAlarm($name . ' gegangen (seit ' . date('H:i', $since) . ' nicht im WLAN)');
+                            }
                         }
                     }
                 }
+            }
+            // Wartezeit im Umfeld abgelaufen, ohne dass das Handy ins WLAN kam
+            $zoneUntil = (int) ($s['zoneUntil'] ?? 0);
+            if ($zoneUntil > 0 && $now >= $zoneUntil) {
+                $s['zoneUntil'] = 0;
+                if ($s['away']) {
+                    $this->AddLog($name . ' war im Umfeld, aber nicht angekommen (kein WLAN bis ' . date('H:i', $zoneUntil) . ')', 'geo');
+                    if ($p['mayOperate']) {
+                        $this->ToAlarm($name . ' war im Umfeld, aber nicht angekommen (kein WLAN bis ' . date('H:i', $zoneUntil) . ')');
+                    }
+                }
+            } elseif ($zoneUntil > $now && $p['mayOperate']) {
+                $expected = true;
             }
             $state[$mac] = $s;
 
@@ -326,24 +498,44 @@ class Anwesenheit extends IPSModule
             $this->SetValueIfChanged('Anwesend', $present > 0);
             $this->SetValueIfChanged('BerechtigtImWLAN', $operatorOnline);
         }
+        $this->SetValueIfChanged('AnkunftErwartet', $expected);
     }
 
-    /** Störung der FRITZ!Box-Daten (Anwesenheit eingefroren) und Ende der Störung protokollieren. */
-    private function LogConnection(bool $ok): void
+    /**
+     * Störung der WLAN-Quelle (Anwesenheit eingefroren), Ende der Störung und Wechsel
+     * zwischen UniFi und FRITZ!Box-Reserve protokollieren.
+     */
+    private function LogConnection(bool $ok, string $label): void
     {
         $last = $this->ReadAttributeInteger('LastConnection');
+        $lastLabel = $this->ReadAttributeString('LastSource');
         $now = $ok ? 1 : 0;
-        if ($last === $now) {
+        if ($last === $now && ($lastLabel === $label || $lastLabel === '' || !$ok)) {
+            if ($ok && $lastLabel !== $label) {
+                $this->WriteAttributeString('LastSource', $label);
+            }
             return;
         }
         $this->WriteAttributeInteger('LastConnection', $now);
+        $this->WriteAttributeString('LastSource', $label);
+        $error = $this->ReadAttributeString('UniFiError');
+        $unifiError = ($this->IsUniFi() && $error !== '') ? ' (' . $error . ')' : '';
         if ($last < 0 && $ok) {
+            if ($label === 'FRITZ!Box (Reserve)') {
+                $this->AddLog('UniFi nicht erreichbar' . $unifiError . ', FRITZ!Box springt als Reserve ein', 'fault');
+            }
             return;
         }
-        if ($ok) {
-            $this->AddLog('FRITZ!Box-Daten wieder in Ordnung, Anwesenheit wird wieder ausgewertet', 'info');
+        if (!$ok) {
+            $this->AddLog('Störung: ' . $this->SourceName() . ' nicht erreichbar oder Daten zu alt' . $unifiError . '. Anwesenheit bleibt auf dem letzten Stand', 'fault');
+            return;
+        }
+        if ($label === 'FRITZ!Box (Reserve)') {
+            $this->AddLog('UniFi nicht erreichbar' . $unifiError . ', FRITZ!Box springt als Reserve ein', 'fault');
+        } elseif ($last === 0) {
+            $this->AddLog($label . '-Daten wieder in Ordnung, Anwesenheit wird wieder ausgewertet', 'info');
         } else {
-            $this->AddLog('Störung: FRITZ!Box nicht erreichbar oder Daten zu alt. Anwesenheit bleibt auf dem letzten Stand', 'fault');
+            $this->AddLog('UniFi wieder erreichbar, Anwesenheit wieder über UniFi', 'info');
         }
     }
 
@@ -351,7 +543,7 @@ class Anwesenheit extends IPSModule
 
     /**
      * Kategorien: arrive (angekommen), leave (gegangen / niemand zuhause), wlan (Handy aus dem WLAN, Karenzzeit läuft),
-     * gap (kurzer Aussetzer: Handy kam innerhalb der Karenzzeit zurück), fault (FRITZ!Box-Störung), info.
+     * gap (kurzer Aussetzer: Handy kam innerhalb der Karenzzeit zurück), geo (Geofence), fault (Störung der WLAN-Quelle), info.
      */
     private function AddLog(string $text, string $category): void
     {
@@ -370,6 +562,7 @@ class Anwesenheit extends IPSModule
             'leave'  => ['Geht', '#1D2BD8'],
             'wlan'   => ['WLAN weg', '#8A8A8A'],
             'gap'    => ['Aussetzer', '#E08A00'],
+            'geo'    => ['Geofence', '#7A4FD8'],
             'fault'  => ['Störung', '#FF2E7E'],
             'info'   => ['Info', '#8A8A8A']
         ];
@@ -379,7 +572,7 @@ class Anwesenheit extends IPSModule
         $shown = 0;
         foreach (json_decode($this->ReadAttributeString('Log'), true) ?: [] as $row) {
             $category = (string) ($row[2] ?? 'info');
-            if (!$wlan && in_array($category, ['wlan', 'gap'], true)) {
+            if (!$wlan && in_array($category, ['wlan', 'gap', 'geo'], true)) {
                 continue;
             }
             if ($shown++ >= $max) {
@@ -430,7 +623,55 @@ class Anwesenheit extends IPSModule
         return $h . ' h' . ($m > 0 ? ' ' . $m . ' min' : '');
     }
 
-    private function CheckConnection(): bool
+    // ---------------------------------------------------------------- Quelle
+
+    private function IsUniFi(): bool
+    {
+        return $this->ReadPropertyInteger('Source') === self::SOURCE_UNIFI;
+    }
+
+    private function SourceName(): string
+    {
+        if (!$this->IsUniFi()) {
+            return 'FRITZ!Box';
+        }
+        return $this->FritzReserveUsable() ? 'UniFi und FRITZ!Box-Reserve' : 'UniFi';
+    }
+
+    private function FritzReserveUsable(): bool
+    {
+        return $this->Cfg('FritzReserve') && $this->ReadPropertyInteger('HostInstance') > 0;
+    }
+
+    /**
+     * Welche Quelle gerade zählt: [ok, Bezeichnung]. Bei UniFi springt die FRITZ!Box nur ein,
+     * wenn UniFi länger nicht geantwortet hat (3 Abfragen, mindestens 60 s). Gemischt wird nie.
+     */
+    private function ActiveSource(): array
+    {
+        if (!$this->IsUniFi()) {
+            return [$this->CheckFritz(), 'FRITZ!Box'];
+        }
+        if ($this->UniFiFresh()) {
+            return [true, 'UniFi'];
+        }
+        if ($this->FritzReserveUsable() && $this->CheckFritz()) {
+            return [true, 'FRITZ!Box (Reserve)'];
+        }
+        return [false, 'UniFi'];
+    }
+
+    private function UniFiFresh(): bool
+    {
+        if (!$this->UniFiConfigured()) {
+            return false;
+        }
+        $last = $this->ReadAttributeInteger('UniFiLastOK');
+        $maxAge = max(60, 3 * max(5, $this->Cfg('UniFiInterval')));
+        return $last > 0 && (time() - $last) <= $maxAge;
+    }
+
+    private function CheckFritz(): bool
     {
         $instance = $this->ReadPropertyInteger('HostInstance');
         if ($instance === 0 || !IPS_InstanceExists($instance)) {
@@ -454,8 +695,12 @@ class Anwesenheit extends IPSModule
         return true;
     }
 
-    private function ReadOnline(string $mac): bool
+    private function ReadOnline(string $mac, string $label): bool
     {
+        if ($label === 'UniFi') {
+            $online = json_decode($this->ReadAttributeString('UniFiOnline'), true);
+            return is_array($online) && in_array($mac, $online, true);
+        }
         foreach ($this->FindHostVariables($mac) as $vid) {
             if ((bool) GetValue($vid)) {
                 return true;
@@ -463,6 +708,252 @@ class Anwesenheit extends IPSModule
         }
         return false;
     }
+
+    /** Geofence der Person: true = zuhause, false = weg, null = keine Variable eingetragen. */
+    private function ReadGeofence(array $p): ?bool
+    {
+        $vid = (int) ($p['geofence'] ?? 0);
+        if ($vid <= 0 || !IPS_VariableExists($vid)) {
+            return null;
+        }
+        return (bool) GetValue($vid);
+    }
+
+    // ---------------------------------------------------------------- UniFi
+
+    private function UniFiConfigured(): bool
+    {
+        if (trim($this->ReadPropertyString('UniFiHost')) === '') {
+            return false;
+        }
+        if ($this->ReadPropertyInteger('UniFiAuth') === 0) {
+            return trim($this->ReadPropertyString('UniFiApiKey')) !== '';
+        }
+        return trim($this->ReadPropertyString('UniFiUser')) !== '' && $this->ReadPropertyString('UniFiPassword') !== '';
+    }
+
+    private function SetPollTimer(): void
+    {
+        $this->SetTimerInterval('Poll', $this->IsUniFi() && $this->UniFiConfigured() ? max(5, $this->Cfg('UniFiInterval')) * 1000 : 0);
+    }
+
+    /** Basisadresse, z. B. https://192.168.2.10:11443 (UniFi OS Server) oder https://192.168.2.1 (Konsole, Port 443). */
+    private function UniFiBase(): string
+    {
+        $host = trim($this->ReadPropertyString('UniFiHost'));
+        $host = preg_replace('#^https?://#i', '', $host);
+        $host = rtrim((string) $host, '/');
+        if (!preg_match('/:\d+$/', $host)) {
+            $port = $this->ReadPropertyInteger('UniFiPort');
+            if ($port > 0 && $port !== 443) {
+                $host .= ':' . $port;
+            }
+        }
+        return 'https://' . $host;
+    }
+
+    private function PollUniFi(): void
+    {
+        if (!$this->IsUniFi() || !$this->UniFiConfigured()) {
+            return;
+        }
+        $this->FetchAndStoreUniFi();
+        $this->Evaluate([]);
+    }
+
+    private function FetchAndStoreUniFi(): bool
+    {
+        [$ok, $macs, $error] = $this->FetchUniFi();
+        if ($ok) {
+            $this->StoreUniFi($macs);
+            return true;
+        }
+        $this->WriteAttributeString('UniFiError', $error);
+        $this->SendDebug('UniFi', 'Fehler: ' . $error, 0);
+        return false;
+    }
+
+    private function StoreUniFi(array $macs): void
+    {
+        $this->WriteAttributeString('UniFiOnline', json_encode(array_values($macs)));
+        $this->WriteAttributeInteger('UniFiLastOK', time());
+        $this->WriteAttributeString('UniFiError', '');
+    }
+
+    /** Verbundene Geräte abfragen. Ergebnis: [ok, MAC-Liste (ohne Trenner, groß), Fehlertext, Anzahl]. */
+    private function FetchUniFi(): array
+    {
+        try {
+            if ($this->ReadPropertyInteger('UniFiAuth') === 0) {
+                $macs = $this->FetchUniFiApiKey();
+            } else {
+                $macs = $this->FetchUniFiLogin();
+            }
+        } catch (Throwable $e) {
+            return [false, [], $e->getMessage(), 0];
+        }
+        $this->SendDebug('UniFi', count($macs) . ' Geräte verbunden', 0);
+        return [true, $macs, '', count($macs)];
+    }
+
+    /** Offizielle Network-API (ab UniFi Network 10.1) mit API-Schlüssel. */
+    private function FetchUniFiApiKey(): array
+    {
+        $headers = ['X-API-KEY: ' . trim($this->ReadPropertyString('UniFiApiKey')), 'Accept: application/json'];
+        $base = $this->UniFiBase() . self::UNIFI_API;
+        $siteId = $this->ReadAttributeString('UniFiSiteId');
+        if ($siteId === '') {
+            [$code, $body] = $this->Http('GET', $base . '/sites?limit=100', $headers);
+            $this->CheckHttp($code, 'Sites');
+            $data = json_decode($body, true)['data'] ?? null;
+            if (!is_array($data) || count($data) === 0) {
+                throw new Exception('Controller liefert keine Site');
+            }
+            $wanted = strtolower(trim($this->ReadPropertyString('UniFiSite')));
+            $siteId = (string) ($data[0]['id'] ?? '');
+            foreach ($data as $site) {
+                if (in_array($wanted, [strtolower((string) ($site['internalReference'] ?? '')), strtolower((string) ($site['name'] ?? '')), strtolower((string) ($site['id'] ?? ''))], true)) {
+                    $siteId = (string) $site['id'];
+                    break;
+                }
+            }
+            $this->WriteAttributeString('UniFiSiteId', $siteId);
+        }
+        $macs = [];
+        $offset = 0;
+        for ($page = 0; $page < 20; $page++) {
+            [$code, $body] = $this->Http('GET', $base . '/sites/' . rawurlencode($siteId) . '/clients?offset=' . $offset . '&limit=100', $headers);
+            if ($code === 404) {
+                $this->WriteAttributeString('UniFiSiteId', '');
+            }
+            $this->CheckHttp($code, 'Clients');
+            $json = json_decode($body, true);
+            if (!is_array($json) || !isset($json['data']) || !is_array($json['data'])) {
+                throw new Exception('unerwartete Antwort des Controllers');
+            }
+            foreach ($json['data'] as $client) {
+                $mac = $this->NormalizeMac((string) ($client['macAddress'] ?? ''));
+                if ($mac !== '') {
+                    $macs[] = $mac;
+                }
+            }
+            $count = count($json['data']);
+            $offset += $count;
+            if ($count === 0 || $offset >= (int) ($json['totalCount'] ?? 0)) {
+                break;
+            }
+        }
+        return array_values(array_unique($macs));
+    }
+
+    /** Ersatz für ältere Versionen: Anmeldung mit lokalem UniFi-Benutzer, Liste stat/sta. */
+    private function FetchUniFiLogin(): array
+    {
+        $site = trim($this->ReadPropertyString('UniFiSite'));
+        $url = $this->UniFiBase() . '/proxy/network/api/s/' . rawurlencode($site !== '' ? $site : 'default') . '/stat/sta';
+        for ($try = 0; $try < 2; $try++) {
+            if ($this->ReadAttributeString('UniFiCookie') === '') {
+                $this->UniFiLogin();
+            }
+            $headers = ['Accept: application/json', 'Cookie: ' . $this->ReadAttributeString('UniFiCookie')];
+            if ($this->ReadAttributeString('UniFiCsrf') !== '') {
+                $headers[] = 'X-CSRF-Token: ' . $this->ReadAttributeString('UniFiCsrf');
+            }
+            [$code, $body] = $this->Http('GET', $url, $headers);
+            if ($code === 401 && $try === 0) {
+                $this->WriteAttributeString('UniFiCookie', '');
+                continue;
+            }
+            $this->CheckHttp($code, 'Clients');
+            $json = json_decode($body, true);
+            if (!is_array($json) || !isset($json['data']) || !is_array($json['data'])) {
+                throw new Exception('unerwartete Antwort des Controllers');
+            }
+            $macs = [];
+            foreach ($json['data'] as $client) {
+                $mac = $this->NormalizeMac((string) ($client['mac'] ?? ''));
+                if ($mac !== '') {
+                    $macs[] = $mac;
+                }
+            }
+            return array_values(array_unique($macs));
+        }
+        throw new Exception('Anmeldung abgelehnt (Benutzer/Passwort prüfen)');
+    }
+
+    private function UniFiLogin(): void
+    {
+        $body = json_encode(['username' => $this->ReadPropertyString('UniFiUser'), 'password' => $this->ReadPropertyString('UniFiPassword'), 'remember' => true]);
+        [$code, , $responseHeaders] = $this->Http('POST', $this->UniFiBase() . '/api/auth/login', ['Content-Type: application/json', 'Accept: application/json'], $body);
+        $this->CheckHttp($code, 'Anmeldung');
+        $cookies = [];
+        $csrf = '';
+        foreach ($responseHeaders as $line) {
+            if (preg_match('/^set-cookie:\s*([^=;\s]+=[^;]*)/i', $line, $m)) {
+                $cookies[] = trim($m[1]);
+            } elseif (preg_match('/^x-csrf-token:\s*(\S+)/i', $line, $m)) {
+                $csrf = $m[1];
+            }
+        }
+        if (count($cookies) === 0) {
+            throw new Exception('Anmeldung ohne Sitzung (Benutzer/Passwort prüfen)');
+        }
+        $this->WriteAttributeString('UniFiCookie', implode('; ', $cookies));
+        $this->WriteAttributeString('UniFiCsrf', $csrf);
+    }
+
+    private function CheckHttp(int $code, string $what): void
+    {
+        if ($code >= 200 && $code < 300) {
+            return;
+        }
+        if ($code === 0) {
+            throw new Exception('keine Verbindung zu ' . $this->UniFiBase() . ' (Adresse und Port prüfen)');
+        }
+        if ($code === 401 || $code === 403) {
+            throw new Exception('Zugang abgelehnt, HTTP ' . $code . ' (' . ($this->ReadPropertyInteger('UniFiAuth') === 0 ? 'API-Schlüssel' : 'Benutzer/Passwort') . ' prüfen)');
+        }
+        if ($code === 404) {
+            throw new Exception($what . ': Schnittstelle nicht gefunden, HTTP 404 (Port prüfen; API-Schlüssel braucht UniFi Network ab 10.1, sonst Anmeldung mit Benutzer wählen)');
+        }
+        throw new Exception($what . ': HTTP ' . $code);
+    }
+
+    /** HTTP-Aufruf. Ergebnis: [Code, Inhalt, Antwort-Kopfzeilen]. Eigene Zertifikate im Heimnetz werden akzeptiert. */
+    private function Http(string $method, string $url, array $headers, string $body = ''): array
+    {
+        $responseHeaders = [];
+        $options = [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 5,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$responseHeaders) {
+                $responseHeaders[] = trim($line);
+                return strlen($line);
+            }
+        ];
+        if ($method === 'POST') {
+            $options[CURLOPT_POST] = true;
+            $options[CURLOPT_POSTFIELDS] = $body;
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, $options);
+        $result = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        return [$code, is_string($result) ? $result : '', $responseHeaders];
+    }
+
+    private function NormalizeMac(string $mac): string
+    {
+        $mac = strtoupper((string) preg_replace('/[^0-9A-Fa-f]/', '', $mac));
+        return strlen($mac) === 12 ? $mac : '';
+    }
+
+    // ---------------------------------------------------------------- Hilfen
 
     private function FindHostVariables(string $mac): array
     {
@@ -484,15 +975,16 @@ class Anwesenheit extends IPSModule
         $list = json_decode($this->ReadPropertyString('Persons'), true);
         $result = [];
         foreach (is_array($list) ? $list : [] as $row) {
-            $mac = strtoupper(preg_replace('/[^0-9A-Fa-f]/', '', (string) ($row['MAC'] ?? '')));
-            if (strlen($mac) !== 12) {
+            $mac = $this->NormalizeMac((string) ($row['MAC'] ?? ''));
+            if ($mac === '') {
                 continue;
             }
             $result[] = [
                 'name'       => trim((string) ($row['Name'] ?? '')) !== '' ? trim((string) $row['Name']) : $mac,
                 'mac'        => $mac,
                 'counts'     => (bool) ($row['CountsPresence'] ?? true),
-                'mayOperate' => (bool) ($row['MayOperate'] ?? true)
+                'mayOperate' => (bool) ($row['MayOperate'] ?? true),
+                'geofence'   => (int) ($row['GeofenceID'] ?? 0)
             ];
         }
         return $result;
@@ -506,7 +998,7 @@ class Anwesenheit extends IPSModule
 
     private function EmptyState(): array
     {
-        return ['online' => false, 'away' => true, 'forgotten' => false, 'offlineSince' => 0, 'lastArrival' => 0];
+        return ['online' => false, 'away' => true, 'forgotten' => false, 'offlineSince' => 0, 'lastArrival' => 0, 'bridging' => false, 'zoneUntil' => 0];
     }
 
     private function FormatMac(string $mac): string
@@ -537,8 +1029,13 @@ class Anwesenheit extends IPSModule
     protected function SettingDefinitions(): array
     {
         return [
-            'AwayDelay'  => ['int', 'Einstellung: Karenzzeit (abwesend nach)', $this->SettingSlider(1, 120, 1, ' min', 'clock')],
-            'MaxDataAge' => ['int', 'Einstellung: Störung, wenn FRITZ!Box-Daten älter als', $this->SettingSlider(0, 120, 1, ' min', 'clock')],
+            'AwayDelay'      => ['int', 'Einstellung: Karenzzeit (abwesend nach)', $this->SettingSlider(1, 120, 1, ' min', 'clock')],
+            'UniFiInterval'  => ['int', 'Einstellung: UniFi abfragen alle', $this->SettingSlider(5, 300, 5, ' s', 'clock')],
+            'FritzReserve'   => ['bool', 'Einstellung: FRITZ!Box als Reserve, wenn UniFi ausfällt', '~Switch'],
+            'UseGeofence'    => ['bool', 'Einstellung: Geofence nutzen', '~Switch'],
+            'GeofenceBridge' => ['int', 'Einstellung: Geofence überbrückt WLAN-Ausfall längstens (0 = unbegrenzt)', $this->SettingSlider(0, 240, 5, ' min', 'clock')],
+            'ZoneArrivalWait' => ['int', 'Einstellung: Wartezeit nach Ankunft im Umfeld (0 = aus)', $this->SettingSlider(0, 30, 1, ' min', 'clock')],
+            'MaxDataAge'     => ['int', 'Einstellung: Störung, wenn FRITZ!Box-Daten älter als', $this->SettingSlider(0, 120, 1, ' min', 'clock')],
             'LogSize'    => ['int', 'Einstellung: Protokoll Einträge', $this->SettingSlider(10, 500, 10, '')],
             'LogWlan'    => ['bool', 'Einstellung: Protokoll mit WLAN-Aussetzern', '~Switch'],
             'LogToAlarm' => ['bool', 'Einstellung: Kommen/Gehen ins Protokoll der Alarmzentrale', '~Switch']
@@ -550,6 +1047,9 @@ class Anwesenheit extends IPSModule
         if (strpos($ident, 'CfgLog') === 0) {
             $this->RenderLog();
             return;
+        }
+        if ($ident === 'CfgUniFiInterval') {
+            $this->SetPollTimer();
         }
         $this->Evaluate([]);
     }

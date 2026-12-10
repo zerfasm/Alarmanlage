@@ -5,7 +5,7 @@ Bibliothek für IP-Symcon 9 mit fünf Modulen:
 | Modul | Präfix | Aufgabe |
 | --- | --- | --- |
 | **Alarmzentrale** | `ALARM` | Zustandsautomat, Melder, Ein- und Ausgangsverzögerung, Nachtzeiten, Rollladen-Ausnahme, Sperre, Störungen, Push |
-| **Anwesenheit** | `APRES` | Personen mit Handy-MAC über das FRITZ!Box-Modul von Nall-chan, Karenzzeit, Ankunft, „Handy vergessen“ |
+| **Anwesenheit** | `APRES` | Personen mit Handy-MAC über den UniFi-Controller (ab v1.9) oder das FRITZ!Box-Modul von Nall-chan, Geofence als zweite Quelle, Karenzzeit, Ankunft, „Handy vergessen“ |
 | **Anwesenheitssimulation** | `ASIM` | Lichter zufällig schalten, Urlaubsmodus, bei Alarm alle Lichter an |
 | **Kamera** (ab v1.4, optional) | `ACAM` | Kamerabilder per Telegram bei Alarm und Haustür, Hikvision-PTZ fährt vorher das Preset des Melders an, mit eigenem Ein/Aus-Schalter |
 | **Klingel** (ab v1.5, optional) | `AKLG` | erkennt das Klingeln über den FRITZ!Box-Anrufmonitor (ausgehende Rufnummer der Türsprechanlage, auch an einer zweiten Box als IP-Client) und lässt die Kamera Bilder schicken |
@@ -212,9 +212,29 @@ Jede Gruppe hat einen eigenen Schalter (Einstellungen › Protokoll bzw. Formula
 
 Immer drin, ohne Schalter: Störungen, **Behoben** (grün, „Störung behoben: …“) und alles, was fehlgeschlagen ist: Push, Telegram (mit Hinweis „Token prüfen“ bzw. „Chat-ID prüfen“), Pushover, Ansage, Kameraschwenk, Telegram-Bild (einmal je Serie), Ablage im Ordner.
 
+### Anwesenheit über UniFi und Geofence (ab v1.9)
+
+**Quelle UniFi:** Die Anwesenheit fragt den UniFi-Controller alle 15 s (einstellbar) nach den verbundenen Geräten, über die offizielle Network-API mit API-Schlüssel (`X-API-KEY`, `/proxy/network/integration/v1/sites/{site}/clients`, ab UniFi Network 10.1) oder ersatzweise mit einem lokalen Benutzer (`/api/auth/login`, `stat/sta`). Eigene Zertifikate im Heimnetz werden akzeptiert. Antwortet UniFi länger als 3 Abfragen (mindestens 60 s) nicht, springt die FRITZ!Box als **Reserve** ein, wenn eingetragen und eingeschaltet. Es zählt immer nur eine Quelle, nie beide gemischt. Ohne Reserve friert die Anwesenheit wie bisher ein und die Alarmzentrale meldet „UniFi nicht erreichbar“ und schaltet nicht automatisch.
+
+**Geofence:** Pro Person optional eine Ja/Nein-Variable „zuhause“ (z. B. aus EgiGeoZone oder OwnTracks). Regeln:
+- Handy aus dem WLAN, Geofence „weg“ (oder keine Variable): gegangen nach der Karenzzeit, wie bisher.
+- Handy aus dem WLAN, Geofence „zuhause“: zählt weiter als zuhause, längstens die **Überbrückungszeit** (Standard 20 min) ab dem Verschwinden aus dem WLAN. Danach entscheidet das WLAN allein. So gilt man beim Nachbarn im Radius nicht ewig als zuhause.
+- Verlässt man während der Überbrückung den Geofence, ist man sofort gegangen (wenn die Karenzzeit schon um ist).
+- **Ankommen** geht nur über das WLAN. Ein ungenaues GPS öffnet nie die Haustür-Freigabe und entschärft nichts.
+- Der Radius wird in der App eingestellt, nicht im Modul.
+- **Überbrückung 0 = unbegrenzt** (ab v1.9.1): Dann gilt man erst als weg, wenn das WLAN weg ist **und** der Geofence „weg“ meldet. Achtung: Bleibt die Geofence-App bei „zuhause“ hängen (z. B. Handy zuhause ausgegangen), schaltet die Anlage nie automatisch scharf.
+
+**Im Umfeld und erwartete Ankunft (ab v1.9.1):**
+- Pro Person mit Geofence gibt es die Variable **„… im Umfeld“** (Ident `U` + MAC). Sie folgt dem Geofence und ist für eigene Ereignisse gedacht, z. B. Hoflicht oder Heizung.
+- Kommt eine Person, die bedienen darf, ins Umfeld, während sie als abwesend gilt, steht „**Ankunft erwartet**“ für die **Wartezeit nach Ankunft im Umfeld** (Standard 5 min, 0 = aus). Wird in dieser Zeit die Haustür geöffnet, läuft die restliche Wartezeit statt der normalen Eingangsverzögerung (nur Abwesend und Nacht, nie Urlaub).
+- Entschärft wird **nie** über den Geofence: Erst wenn das Handy ins WLAN kommt, wird wie bisher entschärft. Kommt es nicht, löst die Tür nach Ablauf aus, und im Protokoll steht „war im Umfeld, aber nicht angekommen“.
+- Handy leer: weder WLAN noch Geofence, also wie bisher: normale Eingangsverzögerung, mit „Quittieren“ in der App oder am Taster entschärfen.
+
+Einstellungen (auch als Variablen an der Instanz, in der App änderbar): UniFi abfragen alle, FRITZ!Box als Reserve, Geofence nutzen, Geofence überbrückt längstens (0 = unbegrenzt), Wartezeit nach Ankunft im Umfeld (0 = aus).
+
 ### Anwesenheitsprotokoll (ab v1.8.7)
 
-Die Anwesenheit-Instanz hat eine eigene Variable **Protokoll**, sekundengenau und mit allen Einzelheiten: **Kommt** (grün, Handy nach echter Abwesenheit im WLAN, mit Dauer der Abwesenheit), **Geht** (blau, Karenzzeit abgelaufen, mit Uhrzeit, seit wann das Handy weg ist, und „Niemand mehr zuhause“), **WLAN weg** (grau, Handy hat das WLAN verlassen, Karenzzeit läuft), **Aussetzer** (orange, Handy kam vor Ablauf der Karenzzeit zurück, mit Dauer) und **Störung** (rot, FRITZ!Box nicht erreichbar oder Daten zu alt). Viele Aussetzer bei einer Person deuten auf ein WLAN-Problem oder Energiesparen am Handy hin; Aussetzer knapp unter der Karenzzeit zeigen, dass die Karenzzeit zu knapp ist. Einstellungen: Anzahl Einträge (bis 500), „mit WLAN-Aussetzern“, Protokoll leeren.
+Die Anwesenheit-Instanz hat eine eigene Variable **Protokoll**, sekundengenau und mit allen Einzelheiten: **Kommt** (grün, Handy nach echter Abwesenheit im WLAN, mit Dauer der Abwesenheit), **Geht** (blau, Karenzzeit abgelaufen, mit Uhrzeit, seit wann das Handy weg ist, und „Niemand mehr zuhause“), **WLAN weg** (grau, Handy hat das WLAN verlassen, Karenzzeit läuft), **Aussetzer** (orange, Handy kam vor Ablauf der Karenzzeit zurück, mit Dauer, ab v1.9 auch „Geofence hat überbrückt“), **Geofence** (lila, ab v1.9: Zone betreten/verlassen, WLAN weg aber Geofence zuhause mit Uhrzeit „längstens bis“) und **Störung** (rot, WLAN-Quelle nicht erreichbar oder Daten zu alt, Wechsel auf die FRITZ!Box-Reserve mit Grund). Viele Aussetzer bei einer Person deuten auf ein WLAN-Problem oder Energiesparen am Handy hin; Aussetzer knapp unter der Karenzzeit zeigen, dass die Karenzzeit zu knapp ist. Einstellungen: Anzahl Einträge (bis 500), „mit WLAN-Aussetzern“, Protokoll leeren.
 
 Ins Protokoll der Alarmzentrale kommt nur das Wichtige, in Türkis als **Anwesenheit**: „Mike gegangen (seit 10:03 nicht im WLAN)“, „Niemand mehr zuhause“, „Frau angekommen (erste Person zurück)“. So steht es direkt neben „Abwesend wird scharf“ oder „Unscharf (Mike (WLAN))“. Abschaltbar in der Alarmzentrale (Protokoll › „Anwesenheit (kommt/geht)“) oder in der Anwesenheit („Kommen/Gehen ins Protokoll der Alarmzentrale“). „Letztes Ereignis“ bleibt bei Alarm, scharf/unscharf und Störungen.
 
@@ -250,6 +270,10 @@ Beide Teile brauchen das Modul **Echo Remote 2** aus dem Module Store. Statt Ale
 - Eigenes Skript bekommt `$_IPS['TEXT']`, `$_IPS['VOLUME']` und `$_IPS['EVENT']` (Exit, Armed, Disarmed, Entry, Alarm, test).
 - Tipp: Echo im Schlafzimmer nicht für „Bitte entschärfen“ eintragen, sonst weckt die Heimkehr deiner Frau nachts das Haus.
 
+## Alexa-Sprachsteuerung (ab v1.9.2)
+
+Die Variable **Alarmanlage (Alexa)** (`AlexaSchloss`, Profil `~Lock`) wird in der Symcon-Alexa-Instanz als **Schloss** eingetragen. Abschließen schaltet scharf (Einstellung „Alexa schaltet scharf als“: je nach Nachtzeit, immer Abwesend oder immer Nacht). Aufschließen schaltet unscharf bzw. quittiert einen Alarm. Den 4-stelligen **Sprachcode** dafür verlangt Alexa selbst („Per Sprache entriegeln“ in der Alexa-App). Ausschalten per Alexa lässt sich ganz abschalten. Das Schloss zeigt immer den echten Zustand: abgeschlossen, solange die Anlage nicht unscharf ist. Einrichtung: INSTALLATION.md, Abschnitt 4a.
+
 ## Öffentliche Funktionen
 
 ```php
@@ -262,7 +286,8 @@ ALARM_Say(int $InstanzID, string $Text);      // Text über die Ansage-Echos sag
 ALARM_GetVariableID(int $InstanzID, string $Ident); // ID einer Variable, auch im Ordner (ab v1.7)
 
 APRES_GetPersons(int $InstanzID);             // JSON aller Personen mit Zustand
-APRES_Refresh(int $InstanzID);                // FRITZ!Box aktiv abfragen
+APRES_Refresh(int $InstanzID);                // UniFi bzw. FRITZ!Box sofort abfragen
+APRES_TestUniFi(int $InstanzID);              // UniFi testen: Anzahl Geräte, welches Handy verbunden ist (ab v1.9)
 APRES_MarkForgotten(int $InstanzID);          // Handys im WLAN als vergessen markieren
 APRES_ClearLog(int $InstanzID);               // Anwesenheitsprotokoll leeren (ab v1.8.7)
 
@@ -289,7 +314,7 @@ ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 60 Szenarien, darunter Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 66 Szenarien, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php

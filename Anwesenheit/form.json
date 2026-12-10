@@ -1,11 +1,127 @@
 {
     "elements": [
         {
-            "type": "Label",
-            "caption": "Quelle: Instanz \"FritzBox Hosts\" (oder \"FritzBox WLAN\") aus dem Modul FritzBox von Nall-chan. Dort \"Erzeuge Variable pro Netzwerkgerät\" aktivieren, die Handys in der Liste \"Statusvariablen\" auf \"Benutzt\" setzen und das Aktualisierungsintervall auf 10 bis 15 Sekunden stellen."
+            "type": "Select",
+            "name": "Source",
+            "caption": "WLAN-Quelle",
+            "options": [
+                {
+                    "caption": "UniFi-Controller (empfohlen, wenn das WLAN über UniFi läuft)",
+                    "value": 1
+                },
+                {
+                    "caption": "FRITZ!Box (Modul FritzBox von Nall-chan)",
+                    "value": 0
+                }
+            ]
         },
-        { "type": "SelectInstance", "name": "HostInstance", "caption": "FRITZ!Box Hosts-Instanz" },
-        { "type": "SelectInstance", "name": "HostInstance2", "caption": "Zweite Instanz (optional, z. B. FritzBox WLAN)" },
+        {
+            "type": "ExpansionPanel",
+            "caption": "UniFi",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "API-Schlüssel anlegen: UniFi Network → Einstellungen → Control Plane → Integrationen → API-Schlüssel erstellen (braucht UniFi Network ab 10.1). UniFi OS Server: Port 11443, UniFi-Konsole (UDM, Cloud Key): Port 443. Bei älteren Versionen „Lokaler Benutzer“ wählen und in UniFi einen lokalen Benutzer mit Nur-Lesen-Rechten anlegen."
+                },
+                {
+                    "type": "Label",
+                    "caption": "Wichtig: Am Handy für dein WLAN die „private/zufällige WLAN-Adresse“ ausschalten, sonst passt die MAC-Adresse nicht."
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "UniFiHost",
+                    "caption": "Adresse des Controllers (IP oder Name)"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "UniFiPort",
+                    "caption": "Port",
+                    "minimum": 1,
+                    "maximum": 65535
+                },
+                {
+                    "type": "Select",
+                    "name": "UniFiAuth",
+                    "caption": "Anmeldung",
+                    "options": [
+                        {
+                            "caption": "API-Schlüssel (UniFi Network ab 10.1)",
+                            "value": 0
+                        },
+                        {
+                            "caption": "Lokaler Benutzer (ältere Versionen)",
+                            "value": 1
+                        }
+                    ]
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "UniFiApiKey",
+                    "caption": "API-Schlüssel"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "UniFiUser",
+                    "caption": "Benutzer (nur bei „Lokaler Benutzer“)"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "UniFiPassword",
+                    "caption": "Passwort (nur bei „Lokaler Benutzer“)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "UniFiSite",
+                    "caption": "Site (normalerweise „default“)"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "UniFiInterval",
+                    "caption": "Abfragen alle",
+                    "suffix": "Sekunden",
+                    "minimum": 5,
+                    "maximum": 300
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "FritzReserve",
+                    "caption": "FRITZ!Box als Reserve nutzen, wenn UniFi länger als 1 Minute nicht antwortet (FRITZ!Box-Instanz unten eintragen)"
+                },
+                {
+                    "type": "Button",
+                    "caption": "UniFi jetzt testen",
+                    "onClick": "echo APRES_TestUniFi($id);"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "FRITZ!Box (als Quelle oder Reserve)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Quelle: Instanz \"FritzBox Hosts\" (oder \"FritzBox WLAN\") aus dem Modul FritzBox von Nall-chan. Dort \"Erzeuge Variable pro Netzwerkgerät\" aktivieren, die Handys in der Liste \"Statusvariablen\" auf \"Benutzt\" setzen und das Aktualisierungsintervall auf 10 bis 15 Sekunden stellen."
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "HostInstance",
+                    "caption": "FRITZ!Box Hosts-Instanz"
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "HostInstance2",
+                    "caption": "Zweite Instanz (optional, z. B. FritzBox WLAN)"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "MaxDataAge",
+                    "caption": "Störung, wenn FRITZ!Box-Daten älter als (0 = aus)",
+                    "suffix": "Minuten",
+                    "minimum": 0,
+                    "maximum": 120
+                }
+            ]
+        },
         {
             "type": "List",
             "name": "Persons",
@@ -14,31 +130,160 @@
             "add": true,
             "delete": true,
             "columns": [
-                { "caption": "Person", "name": "Name", "width": "160px", "add": "", "edit": { "type": "ValidationTextBox" } },
-                { "caption": "MAC-Adresse (AA:BB:CC:DD:EE:FF)", "name": "MAC", "width": "auto", "add": "", "edit": { "type": "ValidationTextBox" } },
-                { "caption": "Zählt zur Anwesenheit", "name": "CountsPresence", "width": "170px", "add": true, "edit": { "type": "CheckBox" } },
-                { "caption": "Darf bedienen", "name": "MayOperate", "width": "130px", "add": true, "edit": { "type": "CheckBox" } }
+                {
+                    "caption": "Person",
+                    "name": "Name",
+                    "width": "160px",
+                    "add": "",
+                    "edit": {
+                        "type": "ValidationTextBox"
+                    }
+                },
+                {
+                    "caption": "MAC-Adresse (AA:BB:CC:DD:EE:FF)",
+                    "name": "MAC",
+                    "width": "auto",
+                    "add": "",
+                    "edit": {
+                        "type": "ValidationTextBox"
+                    }
+                },
+                {
+                    "caption": "Geofence „zuhause“ (optional)",
+                    "name": "GeofenceID",
+                    "width": "220px",
+                    "add": 0,
+                    "edit": {
+                        "type": "SelectVariable"
+                    }
+                },
+                {
+                    "caption": "Zählt zur Anwesenheit",
+                    "name": "CountsPresence",
+                    "width": "170px",
+                    "add": true,
+                    "edit": {
+                        "type": "CheckBox"
+                    }
+                },
+                {
+                    "caption": "Darf bedienen",
+                    "name": "MayOperate",
+                    "width": "130px",
+                    "add": true,
+                    "edit": {
+                        "type": "CheckBox"
+                    }
+                }
             ]
         },
-        { "type": "NumberSpinner", "name": "AwayDelay", "caption": "Abwesend nach (Karenzzeit)", "suffix": "Minuten", "minimum": 1, "maximum": 120 },
-        { "type": "NumberSpinner", "name": "MaxDataAge", "caption": "Störung, wenn FRITZ!Box-Daten älter als (0 = aus)", "suffix": "Minuten", "minimum": 0, "maximum": 120 },
+        {
+            "type": "NumberSpinner",
+            "name": "AwayDelay",
+            "caption": "Abwesend nach (Karenzzeit)",
+            "suffix": "Minuten",
+            "minimum": 1,
+            "maximum": 120
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Geofence",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Pro Person in der Liste oben eine Ja/Nein-Variable „zuhause“ eintragen, z. B. aus dem Modul EgiGeoZone (Android) oder OwnTracks. Den Radius (Entfernung) stellst du in der App bei der Zone „Zuhause“ ein, etwa 100 m. Die App meldet Symcon nur „drin“ oder „draußen“."
+                },
+                {
+                    "type": "Label",
+                    "caption": "So wirkt es: Ist das Handy nicht mehr im WLAN, der Geofence meldet aber „zuhause“, zählt die Person weiter als zuhause, längstens die Überbrückungszeit ab dem Verschwinden aus dem WLAN. Danach entscheidet das WLAN allein (z. B. beim Nachbarn). Ankommen geht immer nur über das WLAN."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "UseGeofence",
+                    "caption": "Geofence nutzen"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "GeofenceBridge",
+                    "caption": "Geofence überbrückt WLAN-Ausfall längstens (0 = unbegrenzt, bis der Geofence „weg“ meldet)",
+                    "suffix": "Minuten",
+                    "minimum": 0,
+                    "maximum": 240
+                },
+                {
+                    "type": "Label",
+                    "caption": "Im Umfeld: Pro Person mit Geofence gibt es die Variable „… im Umfeld“ (für eigene Ereignisse, z. B. Hoflicht). Kommt eine Person ins Umfeld, die bedienen darf, und ihr Handy ist noch nicht im WLAN, gilt an der Haustür die Wartezeit statt der normalen Eingangsverzögerung. Entschärft wird nur, wenn das WLAN kommt (oder per Quittieren). Kommt es nicht, löst die Tür nach Ablauf aus wie bisher. Im Urlaubsmodus gilt immer die normale Eingangsverzögerung."
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "ZoneArrivalWait",
+                    "caption": "Wartezeit nach Ankunft im Umfeld (0 = aus)",
+                    "suffix": "Minuten",
+                    "minimum": 0,
+                    "maximum": 30
+                }
+            ]
+        },
         {
             "type": "ExpansionPanel",
             "caption": "Protokoll",
             "items": [
-                { "type": "Label", "caption": "Die Variable \"Protokoll\" zeigt sekundengenau, wann welches Handy ins WLAN kam oder es verlassen hat. \"Aussetzer\" heißt: Handy war kurz weg und kam vor Ablauf der Karenzzeit zurück. Viele Aussetzer deuten auf ein WLAN-Problem oder Energiesparen am Handy hin." },
-                { "type": "NumberSpinner", "name": "LogSize", "caption": "Einträge anzeigen", "minimum": 10, "maximum": 500 },
-                { "type": "CheckBox", "name": "LogWlan", "caption": "Mit WLAN-Details (Handy aus dem WLAN, kurze Aussetzer). Aus: nur Kommen, Gehen, Störungen" },
-                { "type": "CheckBox", "name": "LogToAlarm", "caption": "Kommen, Gehen, \"Niemand mehr zuhause\" und \"erste Person zurück\" auch ins Protokoll der Alarmzentrale schreiben" }
+                {
+                    "type": "Label",
+                    "caption": "Die Variable \"Protokoll\" zeigt sekundengenau, wann welches Handy ins WLAN kam oder es verlassen hat. \"Aussetzer\" heißt: Handy war kurz weg und kam vor Ablauf der Karenzzeit zurück. Viele Aussetzer deuten auf ein WLAN-Problem oder Energiesparen am Handy hin."
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "LogSize",
+                    "caption": "Einträge anzeigen",
+                    "minimum": 10,
+                    "maximum": 500
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogWlan",
+                    "caption": "Mit WLAN-Details (Handy aus dem WLAN, kurze Aussetzer, Geofence). Aus: nur Kommen, Gehen, Störungen"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LogToAlarm",
+                    "caption": "Kommen, Gehen, \"Niemand mehr zuhause\" und \"erste Person zurück\" auch ins Protokoll der Alarmzentrale schreiben"
+                }
             ]
         }
     ],
     "actions": [
-        { "type": "Button", "caption": "Jetzt aktiv abfragen", "onClick": "APRES_Refresh($id); echo APRES_GetPersons($id);" },
-        { "type": "Button", "caption": "Protokoll leeren", "onClick": "APRES_ClearLog($id);" }
+        {
+            "type": "Button",
+            "caption": "UniFi testen",
+            "onClick": "echo APRES_TestUniFi($id);"
+        },
+        {
+            "type": "Button",
+            "caption": "Jetzt aktiv abfragen",
+            "onClick": "APRES_Refresh($id); echo APRES_GetPersons($id);"
+        },
+        {
+            "type": "Button",
+            "caption": "Protokoll leeren",
+            "onClick": "APRES_ClearLog($id);"
+        }
     ],
     "status": [
-        { "code": 102, "icon": "active", "caption": "Aktiv" },
-        { "code": 201, "icon": "inactive", "caption": "Bitte die FRITZ!Box Hosts-Instanz auswählen" }
+        {
+            "code": 102,
+            "icon": "active",
+            "caption": "Aktiv"
+        },
+        {
+            "code": 201,
+            "icon": "inactive",
+            "caption": "Bitte die FRITZ!Box Hosts-Instanz auswählen (oder als Quelle UniFi wählen)"
+        },
+        {
+            "code": 202,
+            "icon": "inactive",
+            "caption": "Bitte Adresse des UniFi-Controllers und API-Schlüssel bzw. Benutzer eintragen"
+        }
     ]
 }

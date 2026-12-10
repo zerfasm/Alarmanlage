@@ -102,3 +102,4 @@ function TTS_GenerateFile($id, $text, $file, $format)
 function IPS_GetKernelDir() { return sys_get_temp_dir() . DIRECTORY_SEPARATOR; }
 function ALARM_TestCall($id) { return \Sim\Kernel::$modules[$id]->TestCall(); }
 function ALARM_VoIPEvent($id, $e, $c, $d) { return \Sim\Kernel::$modules[$id]->VoIPEvent($e, $c, $d); }
+function APRES_TestUniFi($id) { return \Sim\Kernel::$modules[$id]->TestUniFi(); }
