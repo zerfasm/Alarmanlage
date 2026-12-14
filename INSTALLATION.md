@@ -160,7 +160,7 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
   - Haustür: Art „Tür“, Haken „Verzögert“.
   - Alle Kontakte: Haken „Abwesend“ und „Nacht“.
   - Die beiden Schlafzimmer: zusätzlich unter „Rollladen“ die `LEVEL`-Variable des Rollladenaktors.
-- **Taster:** z. B. `PRESS_LONG` des Tasters in der Diele mit „Unscharf / Quittieren“ und einen Taster im Schlafzimmer mit „Nacht scharf“.
+- **Taster:** z. B. `PRESS_LONG` des Tasters in der Diele mit „Unscharf / Quittieren“ und einen Taster im Schlafzimmer mit „Nacht scharf“. Hängt der Unscharf-Taster innen an der Haustür, unter „Taster mit Aktion Unscharf entschärft“ besser „Nur mit berechtigtem Handy im WLAN“ wählen (ab v1.9.5).
 - **Zeiten:** Schwellwert Rollladen einstellen. Fahr den Rollladen auf Schlitz, lies den Wert von `LEVEL` ab und trag etwas mehr ein. Zeigt `LEVEL` zum Beispiel 0,12, also 12 %, nimmst du 15 %.
 - **Automatik:** Nacht ab / bis eintragen, bei Bedarf eigene Wochenendzeiten.
 - **Licht:** Hinweislicht (z. B. Flur EG) und „Bei Alarm alle Lichter an“.
@@ -262,7 +262,7 @@ Leg die Instanz **Alarmzentrale** in deiner Kachel-Visualisierung an. Wichtig si
 - **Modus:** Unscharf, Abwesend, Nacht, Urlaub.
 - **Zustand** und **Countdown**.
 - **Trotzdem scharf schalten** und **Quittieren**.
-- **Gastmodus:** sperrt die Automatik, solange Gäste ohne erfasstes Handy da sind.
+- **Gastmodus:** sperrt die Automatik, solange Gäste ohne erfasstes Handy da sind. Den Nacht-Zeitplan sperrt er nur, wenn „Gastmodus sperrt auch Nacht-Zeitplan“ an ist (ab v1.9.5).
 - Die Ordner **Status** (Offene Melder, Gesperrte Melder, Störung, Letztes Ereignis …), **Ausgänge**, **Protokoll** und **Einstellungen** erscheinen als eigene Kacheln (ab v1.7).
 
 Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kannst du unter „Beim Antippen öffnen“ wählen.
@@ -296,6 +296,11 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
 | 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
 | 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
+| 26 | Abwesend scharf, Haustür öffnen, in der Eingangsverzögerung Symcon-Dienst neu starten | Nach dem Start läuft der Countdown mit Restzeit weiter, danach Alarm (oder vorher quittieren) |
+| 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
+| 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
+
+**Version 1.9.5: Befunde aus der Prüfung.** Nichts einzurichten, alle neuen Schalter stehen so, dass sich das Verhalten nur bei Fehlern ändert. Behoben: Nach einem Alarm oder einer Eingangsverzögerung ums Nachtende bleibt die Anlage nicht mehr den ganzen Tag „Nacht scharf“; Speichern in der Minute des Nachtwechsels verschluckt nichts mehr. Die Anrufkette startet vor den Mitteilungen, Quittieren beendet sie zuverlässig. Alle Module sperren gleichzeitige Abläufe gegeneinander. Nach einem Neustart laufen Verzögerungen, Alarmdauer und Anrufkette mit Restzeit weiter. Warnungen kommen in Telegram mit Ton. Eine laufende Alarm-Bilderserie wird vom Klingeln nicht mehr abgebrochen. Geofence-WebHook nach 5 Fehlversuchen 15 min gesperrt, Wartezeit im Umfeld höchstens 10 min. Neu einstellbar: „Taster entschärft“ (Formular › Melder und Taster), „Gastmodus sperrt auch Nacht-Zeitplan“ (Nacht), „Internet überwachen“ (Überwachung). „Musik testen“ blockiert die Konsole nicht mehr. Haustür-Bilder einer Serie bleiben im Tagesordner ihres Beginns. Speichern ohne Änderung schiebt keine Variablen mehr hin und her.
 
 **Version 1.9.4: Meldewege je Art.** Je Weg (App, Telegram, Pushover) eigener Schalter „bei Alarm“ und „bei Hinweisen“ (Formular › Benachrichtigung und App › Einstellungen › Benachrichtigung). „Bei Alarm“ umfasst auch Warnungen (Eingangsverzögerung, Quittiert, Scharf trotz Störung). Standard: alles an, es ändert sich also nichts. Geht ein Alarm an keinen Weg, steht eine Störung im Protokoll.
 

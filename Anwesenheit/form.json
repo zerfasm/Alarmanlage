@@ -259,10 +259,10 @@
                 {
                     "type": "NumberSpinner",
                     "name": "ZoneArrivalWait",
-                    "caption": "Wartezeit nach Ankunft im Umfeld (0 = aus)",
+                    "caption": "Wartezeit nach Ankunft im Umfeld (0 = aus, höchstens 10)",
                     "suffix": "Minuten",
                     "minimum": 0,
-                    "maximum": 30
+                    "maximum": 10
                 }
             ]
         },

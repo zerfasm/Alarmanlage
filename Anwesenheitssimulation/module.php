@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../libs/SettingsTrait.php';
 require_once __DIR__ . '/../libs/FolderTrait.php';
 require_once __DIR__ . '/../libs/EchoTrait.php';
+require_once __DIR__ . '/../libs/LockTrait.php';
 
 /**
  * Anwesenheitssimulation nur mit Lichtern.
@@ -22,6 +23,7 @@ class Anwesenheitssimulation extends IPSModule
     use SettingsTrait;
     use FolderTrait;
     use EchoTrait;
+    use LockTrait;
 
     private const MUSIC_TUNEIN = 0;
     private const MUSIC_PRESET = 1;
@@ -82,6 +84,8 @@ class Anwesenheitssimulation extends IPSModule
         $this->RegisterAttributeBoolean('AlarmLights', false);
         $this->RegisterAttributeString('AudioState', '{}');
         $this->RegisterAttributeString('EchoRestore', '{}');
+        $this->RegisterAttributeString('FolderLayout', '');
+        $this->RegisterAttributeString('TestMusic', '{}');
 
         if (!IPS_VariableProfileExists('ASIM.Minuten')) {
             IPS_CreateVariableProfile('ASIM.Minuten', VARIABLETYPE_INTEGER);
@@ -119,19 +123,25 @@ class Anwesenheitssimulation extends IPSModule
 
         $this->RegisterTimer('Tick', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Tick\', 0);');
         $this->RegisterTimer('EchoRestore', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'EchoRestore\', 0);');
+        $this->RegisterTimer('TestMusicStop', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'TestMusicStop\', 0);');
     }
 
     public function ApplyChanges()
     {
         parent::ApplyChanges();
         // Ab v1.8: Einstellungen liegen in Ordnern; zum Aktualisieren kurz zurückholen (IDs bleiben).
+        // Ab v1.9.5 nur, wenn sich der Aufbau geändert hat.
         $ready = IPS_GetKernelRunlevel() === KR_READY;
-        if ($ready) {
+        $lib = json_decode((string) @file_get_contents(__DIR__ . '/../library.json'), true);
+        $layout = [$this->ReadPropertyBoolean('UseFolders'), $this->ReadPropertyBoolean('ShowSettings'), (string) ($lib['version'] ?? '') . '.' . (string) ($lib['build'] ?? '')];
+        $rearrange = $ready && $this->FolderLayoutNeedsUpdate($layout);
+        if ($rearrange) {
             $this->GatherFromFolders();
         }
         $this->MaintainSettings(300);
-        if ($ready) {
+        if ($rearrange) {
             $this->ArrangeFolders($this->ReadPropertyBoolean('UseFolders'), $this->ReadPropertyBoolean('ShowSettings'));
+            $this->FolderLayoutDone($layout);
         }
         $this->WriteAttributeString('Plan', '{}');
         if (count($this->GetLights()) === 0) {
@@ -144,7 +154,20 @@ class Anwesenheitssimulation extends IPSModule
 
     public function RequestAction($Ident, $Value)
     {
+        // Ab v1.9.5 gesperrt: Minutentakt, Start/Stop von der Alarmzentrale und Bedienung laufen sonst gleichzeitig.
+        $this->WithLock('Simulation', function () use ($Ident, $Value) {
+            $this->HandleRequest((string) $Ident, $Value);
+        });
+    }
+
+    private function HandleRequest(string $Ident, $Value): void
+    {
         switch ($Ident) {
+            case 'TestMusicStop':
+                $this->SetTimerInterval('TestMusicStop', 0);
+                $this->StopMusic(json_decode($this->ReadAttributeString('TestMusic'), true) ?: []);
+                $this->WriteAttributeString('TestMusic', '{}');
+                break;
             case 'Aktiv':
                 if ($Value) {
                     $this->Start($this->GetVar('Urlaub'));
@@ -172,6 +195,11 @@ class Anwesenheitssimulation extends IPSModule
 
     public function Start(bool $Vacation): bool
     {
+        return $this->WithLock('Simulation', fn () => $this->DoStart($Vacation));
+    }
+
+    private function DoStart(bool $Vacation): bool
+    {
         if (!$this->GetVar('Aktiv') || $this->GetVar('Urlaub') !== $Vacation) {
             $this->ToAlarm('Anwesenheitssimulation an' . ($Vacation ? ' (Urlaub)' : ''));
         }
@@ -184,6 +212,11 @@ class Anwesenheitssimulation extends IPSModule
     }
 
     public function Stop(): bool
+    {
+        return $this->WithLock('Simulation', fn () => $this->DoStop());
+    }
+
+    private function DoStop(): bool
     {
         if ($this->GetVar('Aktiv')) {
             $this->ToAlarm('Anwesenheitssimulation aus');
@@ -218,6 +251,11 @@ class Anwesenheitssimulation extends IPSModule
     /** Bei Alarm: alle Lichter der Liste einschalten. */
     public function AllLightsOn(): bool
     {
+        return $this->WithLock('Simulation', fn () => $this->DoAllLightsOn());
+    }
+
+    private function DoAllLightsOn(): bool
+    {
         $this->WriteAttributeBoolean('AlarmLights', true);
         $this->StopAudio();
         foreach ($this->GetLights() as $vid) {
@@ -229,6 +267,11 @@ class Anwesenheitssimulation extends IPSModule
 
     /** Nach dem Alarm: Lichter wieder ausschalten, die Simulation läuft danach normal weiter. */
     public function RestoreLights(): bool
+    {
+        return $this->WithLock('Simulation', fn () => $this->DoRestoreLights());
+    }
+
+    private function DoRestoreLights(): bool
     {
         if (!$this->ReadAttributeBoolean('AlarmLights')) {
             return true;
@@ -245,7 +288,10 @@ class Anwesenheitssimulation extends IPSModule
         return true;
     }
 
-    /** Formular-Knopf: Musik 30 Sekunden lang testen (mit der eingestellten Lautstärke). */
+    /**
+     * Formular-Knopf: Musik 30 Sekunden lang testen (mit der eingestellten Lautstärke).
+     * Ab v1.9.5 stoppt ein Timer die Musik, die Konsole wartet nicht mehr 30 Sekunden.
+     */
     public function TestMusic(): bool
     {
         $device = $this->RandomDevice('Music');
@@ -255,8 +301,9 @@ class Anwesenheitssimulation extends IPSModule
         }
         $audio = ['device' => $device, 'type' => $this->Cfg('MusicType'), 'previousVolume' => $this->EchoCurrentVolume($device)];
         $ok = $this->StartMusic($device);
-        IPS_Sleep(30000);
-        $this->StopMusic($audio);
+        $this->WriteAttributeString('TestMusic', json_encode($audio));
+        $this->SetTimerInterval('TestMusicStop', 30 * 1000);
+        echo $ok ? 'Musik läuft, stoppt in 30 Sekunden.' : 'Musik konnte nicht gestartet werden (Meldungen-Log prüfen).';
         return $ok;
     }
 
@@ -583,15 +630,6 @@ class Anwesenheitssimulation extends IPSModule
         } catch (Throwable $e) {
             $this->LogMessage('Licht ' . $vid . ' konnte nicht geschaltet werden: ' . $e->getMessage(), KL_WARNING);
         }
-    }
-
-    private function TimeOfDay(string $json): int
-    {
-        $t = json_decode($json, true);
-        if (!is_array($t)) {
-            return 0;
-        }
-        return ((int) ($t['hour'] ?? 0)) * 3600 + ((int) ($t['minute'] ?? 0)) * 60 + ((int) ($t['second'] ?? 0));
     }
 
     // ---------------------------------------------------------------- Ordner (v1.8)

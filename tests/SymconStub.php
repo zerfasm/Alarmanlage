@@ -48,6 +48,7 @@ final class Kernel
     public static array $httpReplies = [];
     public static array $media = [];
     public static int $moves = 0;
+    public static array $semaphores = [];
     public static int $runlevel = KR_READY;
 
     public static function reset(int $now): void
@@ -68,6 +69,7 @@ final class Kernel
         self::$httpReplies = [];
         self::$media = [];
         self::$moves = 0;
+        self::$semaphores = [];
         self::$runlevel = KR_READY;
     }
 
@@ -153,6 +155,8 @@ class IPSModule
     }
 
     public function _getProperty(string $name) { return $this->properties[$name]; }
+    public function _setAttribute(string $name, $value): void { $this->attributes[$name] = $value; }
+    public function _getAttribute(string $name) { return $this->attributes[$name]; }
     protected function RequireParent($moduleID) {}
     public function _id(): int { return $this->InstanceID; }
     public function _status() { return $this->status; }
@@ -188,17 +192,18 @@ class IPSModule
         }
     }
 
-    protected function RegisterPropertyInteger($name, $default) { $this->properties[$name] = $default; }
-    protected function RegisterPropertyString($name, $default) { $this->properties[$name] = $default; }
-    protected function RegisterPropertyBoolean($name, $default) { $this->properties[$name] = $default; }
-    protected function RegisterPropertyFloat($name, $default) { $this->properties[$name] = $default; }
+    // Wie Symcon: Beim erneuten Create (Neustart) bleiben gespeicherte Eigenschaften und Attribute erhalten.
+    protected function RegisterPropertyInteger($name, $default) { $this->properties[$name] ??= $default; }
+    protected function RegisterPropertyString($name, $default) { $this->properties[$name] ??= $default; }
+    protected function RegisterPropertyBoolean($name, $default) { $this->properties[$name] ??= $default; }
+    protected function RegisterPropertyFloat($name, $default) { $this->properties[$name] ??= $default; }
     protected function ReadPropertyInteger($name) { return (int) $this->properties[$name]; }
     protected function ReadPropertyString($name) { return (string) $this->properties[$name]; }
     protected function ReadPropertyBoolean($name) { return (bool) $this->properties[$name]; }
 
-    protected function RegisterAttributeInteger($name, $default) { $this->attributes[$name] = $default; }
-    protected function RegisterAttributeString($name, $default) { $this->attributes[$name] = $default; }
-    protected function RegisterAttributeBoolean($name, $default) { $this->attributes[$name] = $default; }
+    protected function RegisterAttributeInteger($name, $default) { $this->attributes[$name] ??= $default; }
+    protected function RegisterAttributeString($name, $default) { $this->attributes[$name] ??= $default; }
+    protected function RegisterAttributeBoolean($name, $default) { $this->attributes[$name] ??= $default; }
     protected function ReadAttributeInteger($name) { return (int) $this->attributes[$name]; }
     protected function ReadAttributeString($name) { return (string) $this->attributes[$name]; }
     protected function ReadAttributeBoolean($name) { return (bool) $this->attributes[$name]; }
@@ -430,6 +435,17 @@ function IPS_ScriptExists($id) { return isset(Kernel::$objects[$id]) && (Kernel:
 function IPS_GetConfiguration($id) { return json_encode(Kernel::$objects[$id]['props'] ?? []); }
 function IPS_GetScriptContent($id) { return Kernel::$objects[$id]['content'] ?? ''; }
 function IPS_RunScriptEx($id, $values) { Kernel::$scripts[] = [$id, $values]; return true; }
+// Sperren (ab v1.9.5). In der Nachbildung läuft alles nacheinander: Ein zweites Betreten wäre ein Fehler im Modul.
+function IPS_SemaphoreEnter($name, $ms)
+{
+    if (isset(Kernel::$semaphores[$name])) {
+        Kernel::$log[] = 'SEMAPHORE doppelt betreten: ' . $name;
+        return false;
+    }
+    Kernel::$semaphores[$name] = true;
+    return true;
+}
+function IPS_SemaphoreLeave($name) { unset(Kernel::$semaphores[$name]); return true; }
 function IPS_Sleep($ms) { Kernel::advance(intdiv($ms, 1000)); }
 
 require_once __DIR__ . '/SymconGlobal.php';

@@ -743,6 +743,7 @@ Kernel::$objects[$exit]['profile'] = 'ALARM.Sekunden';
 Kernel::$objects[$exit]['presentation'] = null;
 $w->alarm->RequestAction('CfgNightStart', \mktime(21, 30, 0));
 $w->alarm->RequestAction('CfgExitDelay', 90);
+$w->alarm->_setAttribute('FolderLayout', ''); // wie nach einem Update (neue Version in library.json)
 $w->alarm->ApplyChanges();
 check(\date('H:i', $w->a('CfgNightStart')) === '21:30' && $w->a('CfgExitDelay') === 90, 'eigene Werte bleiben nach dem Update erhalten');
 check((Kernel::$objects[$night]['presentation']['PRESENTATION'] ?? '') === VARIABLE_PRESENTATION_DATE_TIME && (Kernel::$objects[$exit]['presentation']['PRESENTATION'] ?? '') === VARIABLE_PRESENTATION_SLIDER, 'vorhandene Variablen bekommen die neue Darstellung');
@@ -1346,7 +1347,7 @@ $before = [];
 foreach ($direct() as $id) {
     $before[Kernel::$objects[$id]['ident']] = $id;
 }
-check(count($before) === 91 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 91 Variablen direkt unter der Alarmzentrale');
+check(count($before) === 94 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 94 Variablen direkt unter der Alarmzentrale');
 Kernel::$objects[$before['CfgNightStart']]['name'] = 'Einstellung: Nacht ab';
 Kernel::$objects[$before['CfgExitDelay']]['name'] = 'Meine Ausgangszeit';
 Kernel::$objects[$before['CfgUsePushover']]['customAction'] = 77777;
@@ -1357,7 +1358,7 @@ $after = [];
 foreach (array_keys($before) as $ident) {
     $after[$ident] = $w->alarm->_vid($ident);
 }
-check($after === $before, 'alle 91 Variablen haben dieselbe ID wie vorher');
+check($after === $before, 'alle 94 Variablen haben dieselbe ID wie vorher');
 $names = array_map(fn ($id) => Kernel::$objects[$id]['name'], $direct());
 sort($names);
 check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Alarmanlage (Alexa)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 5 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
@@ -1370,7 +1371,7 @@ $cfgCount = 0;
 foreach ($after as $ident => $id) {
     $cfgCount += strpos($ident, 'Cfg') === 0 ? 1 : 0;
 }
-check($cfgCount === 73, '73 Einstellungen');
+check($cfgCount === 76, '76 Einstellungen');
 check(Kernel::$objects[$after['CfgNightStart']]['name'] === 'Nacht ab' && Kernel::$objects[$after['CfgExitDelay']]['name'] === 'Meine Ausgangszeit', 'Präfix "Einstellung:" entfällt, eigener Name bleibt');
 check(Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777, 'eigene Aktion auf einer Variable bleibt');
 
@@ -1414,7 +1415,7 @@ check($w->a('CfgAlarmDuration') === 300, 'ausgeblendet trotzdem änderbar');
 $restart->_setProperty('UseFolders', false);
 $restart->ApplyChanges();
 $back = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $direct());
-check(count($back) === 91 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
+check(count($back) === 94 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
 check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777 && $restart->_vid('CfgExitDelay') === $before['CfgExitDelay'], 'IDs gleich, eigene Aktion bleibt');
 visuAction($after['CfgExitDelay'], 40);
 check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
@@ -2172,6 +2173,256 @@ $w->alarm->RequestAction('Modus', 2);
 $w->open('Küche');
 check(!$w->notified('ALARM') && str_contains($w->a('Protokoll'), 'ging an keinen Meldeweg'), 'kein Weg bei Alarm: Störung im Protokoll');
 check(count(array_filter(Kernel::$objects, fn ($o) => ($o['ident'] ?? '') === 'CfgPushoverInfo')) >= 1, 'Schalter gibt es als Variablen (App)');
+
+// ================================================================ v1.9.5: Befunde aus der Prüfung vom 13.12.
+
+scenario('69. Nacht-Zeitplan nach Zustand: Alarm ums Nachtende, Speichern um 23:00, Nachtende verstellt (v1.9.5, K1)');
+$w = new World('2026-12-07 22:59:30');
+Kernel::advance(60);
+check($w->state() === 'Nacht scharf', 'Nacht scharf per Zeitplan');
+Kernel::advance(7 * 3600 - 60 - 90); // 05:59
+$w->open('Küche');
+check($w->state() === 'Alarm', 'Alarm um 05:59');
+Kernel::advance(200); // Alarmdauer endet nach 06:00
+Kernel::advance(70);
+check($w->state() === 'Unscharf' && str_contains($w->a('Protokoll'), 'Zeitplan: Nacht vorbei'), 'nach dem Alarm wird die Nacht nachträglich beendet: unscharf');
+$w->press();
+$w = new World('2026-12-07 22:59:50');
+Kernel::advance(15);
+$w->alarm->ApplyChanges(); // "Änderungen übernehmen" um 23:00:05
+Kernel::flush();
+Kernel::advance(120);
+check($w->state() === 'Nacht scharf', 'Speichern in der Minute des Nachtbeginns verschluckt das Scharfschalten nicht mehr');
+$w->alarm->RequestAction('CfgNightEnd', '23:01');
+Kernel::flush();
+Kernel::advance(70);
+check($w->state() === 'Unscharf', 'Nachtende nachts vorverlegt: Zeitplan-Nacht wird beendet');
+$w = new World('2026-12-08 10:00:00');
+$w->alarm->RequestAction('Modus', 2);
+Kernel::flush();
+Kernel::advance(600);
+check($w->state() === 'Nacht scharf', 'tagsüber von Hand Nacht: bleibt (wie bisher)');
+$w = new World('2026-12-07 22:30:00');
+$w->alarm->RequestAction('Modus', 2);
+Kernel::flush();
+Kernel::advance(8 * 3600);
+check($w->state() === 'Unscharf', 'abends von Hand Nacht vor 23:00: morgens trotzdem unscharf (wie bisher)');
+
+scenario('70. Alarmanruf startet vor den Mitteilungen, kurze Timeouts (v1.9.5, K2)');
+\VoipSim::reset();
+$w = callWorld();
+$w->alarm->_setProperty('UseTelegram', true);
+$w->alarm->_setProperty('TelegramToken', '123:ABC');
+$w->alarm->_setProperty('TelegramChatIDs', '111');
+$w->alarm->ApplyChanges();
+Kernel::advance(3 * 3600);
+Kernel::$http = [];
+$w->open('Wohnzimmer');
+$log = $w->a('Protokoll');
+// Protokoll: neueste zuerst
+check(strpos($log, '„ALARM“ an') !== false && strpos($log, '„ALARM“ an') < strpos($log, 'Alarmanruf gestartet'), 'erst Anruf gestartet, dann Mitteilungen verschickt');
+$t = telegramTexts();
+check(count($t) >= 1 && ($t[0]['options'][CURLOPT_CONNECTTIMEOUT] ?? 0) === 3 && ($t[0]['options'][CURLOPT_TIMEOUT] ?? 0) === 8, 'Mitteilungen mit 3 s Verbindungs- und 8 s Gesamt-Timeout');
+$w->press();
+check(!($w->alarm->_getAttribute('CallJob') !== '{}'), 'Quittieren beendet die Anrufkette');
+
+scenario('71. Sperre gegen gleichzeitige Abläufe (v1.9.5, K3)');
+$w = new World('2026-12-07 12:00:00');
+$key = 'Alarmanlage.Zustand.' . $w->alarmId;
+Kernel::$semaphores[$key] = true; // ein anderer Ablauf hält die Sperre und hängt
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Küche');
+check($w->state() === 'Alarm' && in_array('LOG Sperre Zustand nach 20 s nicht frei, Ablauf läuft trotzdem weiter', Kernel::$log, true), 'Sperre belegt: Alarm kommt trotzdem, Warnung im Meldungen-Log');
+unset(Kernel::$semaphores[$key]);
+$w->press();
+check(count(Kernel::$semaphores) === 0, 'alle Sperren wieder frei');
+// Taste 1 und Anruftakt: Bestätigung bleibt bestätigt
+\VoipSim::reset();
+$w = callWorld();
+Kernel::advance(3 * 3600);
+\VoipSim::$answer['01711234567'] = true;
+$w->open('Wohnzimmer');
+Kernel::advance(3);
+$w->alarm->VoIPEvent('DTMF', 1, '1');
+Kernel::advance(5);
+check($w->alarm->_getAttribute('CallJob') === '{}' && count(\VoipSim::$dialed) === 1, 'nach Taste 1 bleibt die Kette beendet');
+
+scenario('72. Neustart während Ausgangsverzögerung, Eingangsverzögerung und Alarm (v1.9.5, K4)');
+$w = new World('2026-12-07 12:00:00', [], []);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::flush();
+Kernel::advance(20);
+$restart = function (World $w) {
+    $w->alarm->Create(); // Symcon-Start: Timer stehen wieder auf 0
+    $w->alarm->ApplyChanges();
+    Kernel::flush();
+};
+$restart($w);
+check($w->state() === 'Ausgangsverzögerung' && $w->alarm->_timer('ExitDone')['interval'] === 40000, 'nach Neustart läuft die Ausgangsverzögerung mit Restzeit 40 s weiter');
+Kernel::advance(41);
+check($w->state() === 'Abwesend scharf', 'danach Abwesend scharf');
+$w->open('Haustür');
+Kernel::advance(10);
+$restart($w);
+check($w->state() === 'Eingangsverzögerung' && $w->alarm->_timer('EntryDone')['interval'] === 20000, 'Eingangsverzögerung läuft mit Restzeit weiter');
+Kernel::advance(21);
+check($w->state() === 'Alarm', 'Alarm nach Ablauf');
+Kernel::advance(60);
+$w->alarm->Create();
+Kernel::advance(300); // Symcon war 5 min aus
+$w->alarm->ApplyChanges();
+Kernel::flush();
+check($w->state() === 'Abwesend scharf' && $w->a('Alarm') === false, 'Alarmdauer während des Neustarts abgelaufen: Alarm aus, wieder Abwesend scharf');
+
+scenario('73. Warnungen in Telegram mit Ton, Hinweise lautlos (v1.9.5, M1)');
+$w = new World('2026-12-07 12:00:00', ['UseTelegram' => true, 'TelegramToken' => '123:ABC', 'TelegramChatIDs' => '111'], []);
+Kernel::$http = [];
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+$w->open('Haustür');
+$silent = fn (string $needle) => array_values(array_map(fn ($h) => str_contains($h['options'][CURLOPT_POSTFIELDS], 'disable_notification=true'), array_filter(telegramTexts(), fn ($h) => str_contains(urldecode($h['options'][CURLOPT_POSTFIELDS]), $needle))));
+check($silent('Haustür geöffnet') === [false], 'Eingangsverzögerung mit Ton');
+check($silent('Alarmanlage scharf') === [true], 'Hinweis „scharf“ lautlos');
+$w->press();
+
+scenario('74. Taster entschärft nur mit Handy im WLAN bzw. nur nachts (v1.9.5, M2)');
+$w = new World('2026-12-07 12:00:00', ['ButtonDisarmMode' => 1], []);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+$w->open('Haustür');
+$w->press();
+check($w->state() === 'Eingangsverzögerung' && $w->notified('Taster abgelehnt'), 'Modus 1, kein Handy im WLAN: Taster entschärft nicht');
+$w->set($w->button, false);
+Kernel::$fritzActive[MAC['Mike']] = true; // Handy verbindet sich gerade, aktive Abfrage findet es
+$w->press();
+check($w->state() === 'Unscharf', 'mit Handy im WLAN: entschärft');
+$w = new World('2026-12-07 22:59:30', ['ButtonDisarmMode' => 2], ['Mike']);
+Kernel::advance(60);
+$w->press();
+check($w->state() === 'Nacht scharf', 'Modus 2: Nacht scharf bleibt beim Tastendruck');
+$w->set($w->button, false);
+Kernel::$fritzActive[MAC['Mike']] = false;
+$w->phone('Mike', false);
+$w->open('Haustür');
+$w->press();
+check($w->state() === 'Nacht scharf' && str_contains($w->a('Protokoll'), 'Eingang quittiert'), 'Modus 2: nachts Haustür freigeben geht');
+$w = new World('2026-12-07 12:00:00', [], []);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+$w->open('Haustür');
+$w->press();
+check($w->state() === 'Unscharf', 'Standard (0): Taster entschärft wie bisher');
+
+scenario('75. Gastmodus sperrt auf Wunsch auch den Nacht-Zeitplan (v1.9.5, M3)');
+$w = new World('2026-12-07 22:58:00');
+$w->alarm->RequestAction('Gastmodus', true);
+Kernel::advance(180);
+check($w->state() === 'Nacht scharf', 'Standard: Nacht wird trotz Gastmodus scharf (wie bisher)');
+$w = new World('2026-12-07 22:58:00', ['GuestBlocksNight' => true]);
+$w->alarm->RequestAction('Gastmodus', true);
+Kernel::advance(180);
+check($w->state() === 'Unscharf' && str_contains($w->a('Protokoll'), 'Gastmodus an, nicht scharf'), 'mit Schalter: Gastmodus sperrt den Nacht-Zeitplan');
+
+scenario('76. Klingel überschreibt die Alarm-Bilderserie nicht mehr (v1.9.5, M4)');
+$w = cameraWorld('2026-12-07 12:00:00', ['Count' => 4, 'Interval' => 5, 'BellCount' => 2, 'BellInterval' => 2]);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+$w->alarm->RequestAction('Modus', 2);
+Kernel::$http = [];
+$w->open('Küche');
+Kernel::advance(2);
+$w->cam->DoorbellText('Klingel Mike');
+Kernel::advance(40);
+$captions = array_map(fn ($h) => $h['options'][CURLOPT_POSTFIELDS]['caption'], array_values(array_filter(telegramPhotos(), fn ($h) => $h['options'][CURLOPT_POSTFIELDS]['chat_id'] === '111')));
+check(count($captions) === 6 && str_contains($captions[3], '(4/4)') && str_starts_with($captions[4], 'Klingel Mike (1/2)'), 'erst alle 4 Alarmbilder, dann die 2 Klingelbilder');
+$w->press();
+
+scenario('77. Geofence-WebHook: Sperre nach Fehlversuchen, Wartezeit begrenzt (v1.9.5, M5)');
+$w = unifiWorld('2026-12-10 13:00:00', ['Mike']);
+Kernel::createInstance(0, 'WebHook Control', '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}', ['Hooks' => '[]']);
+$w->pres->_setProperty('GeoUser', 'geo');
+$w->pres->_setProperty('GeoPassword', 'geheim');
+$w->pres->ApplyChanges();
+for ($i = 0; $i < 5; $i++) {
+    hook($w, ['entry' => '1'], ['person' => 'Mike'], 'geo', 'falsch' . $i);
+}
+$pl = $w->p('Protokoll');
+check(substr_count($pl, 'Geofence-Aufruf abgelehnt') === 2 && str_contains($pl, 'WebHook 15 min gesperrt'), 'nur die ersten 2 Fehlversuche einzeln, nach 5 gesperrt');
+$out = hook($w, ['entry' => '0'], ['person' => 'Mike']);
+check(str_contains($out, 'Zu viele Fehlversuche'), 'gesperrt: auch richtige Anmeldung wird 15 min abgewiesen');
+Kernel::advance(901);
+$out = hook($w, ['entry' => '0'], ['person' => 'Mike']);
+check(str_starts_with($out, 'OK'), 'nach 15 min geht es wieder');
+$w->pres->RequestAction('CfgZoneArrivalWait', 30);
+check($w->pres->_value('CfgZoneArrivalWait') === 10, 'Wartezeit im Umfeld höchstens 10 min');
+
+scenario('78. Wartungskanäle gemerkt, Internet überwacht, Funkstörung nur einmal pro Stunde gemeldet (v1.9.5, M6/M7)');
+$w = new World('2026-12-07 12:00:00');
+$map = json_decode($w->alarm->_getAttribute('MaintMap'), true);
+check(count($map) === 5 && count($map[(string) $w->sensor['Küche']]) === 3, 'Wartungsvariablen je Melder einmal gesucht und gemerkt');
+Kernel::$httpReplies = ['https://api.telegram.org' => [0, '']];
+Kernel::advance(5 * 60);
+check(str_contains($w->a('StoerungText'), 'Internet nicht erreichbar') && $w->notified('Internet nicht erreichbar'), 'Internet weg: Störung nach zwei Fehlversuchen');
+Kernel::$httpReplies = [];
+Kernel::advance(3 * 60);
+check(!str_contains($w->a('StoerungText'), 'Internet'), 'Internet wieder da: Störung behoben');
+Kernel::$notifications = [];
+for ($i = 0; $i < 3; $i++) {
+    $w->set($w->maint['Wohnzimmer']['UNREACH'], true);
+    $w->set($w->maint['Wohnzimmer']['UNREACH'], false);
+}
+check(count(array_filter(Kernel::$notifications, fn ($n) => str_contains($n, 'Nicht erreichbar'))) === 1, 'flatternde Funkverbindung: nur eine Mitteilung');
+
+scenario('79. Kleinigkeiten: Sabotage gesperrt angezeigt, Zielnummern, Bilddateien, Kamera aus, Musiktest (v1.9.5, C2-C6)');
+$w = new World('2026-12-07 12:00:00', ['MaxFalseTriggers' => 1]);
+$w->alarm->RequestAction('Modus', 2);
+Kernel::flush();
+$w->set($w->maint['Küche']['SABOTAGE'], true);
+Kernel::advance(181); // Alarmdauer vorbei, wieder Nacht scharf
+$w->set($w->maint['Küche']['SABOTAGE'], false);
+$w->set($w->maint['Küche']['SABOTAGE'], true);
+check(str_contains($w->a('GesperrteMelder'), 'Sabotage Küche'), 'gesperrter Sabotage-Melder steht in „Gesperrte Melder“: ' . $w->a('GesperrteMelder'));
+$w->alarm->RequestAction('CfgCallNumbers', 'Mike2 0171 1234567, 0160 7654321, Oma: 02602 12345');
+$numbers = (fn () => $this->CallNumbers())->call($w->alarm);
+check($numbers === [['name' => 'Mike2', 'number' => '01711234567'], ['name' => '01607654321', 'number' => '01607654321'], ['name' => 'Oma', 'number' => '0260212345']], 'Name mit Ziffer und Nummer mit Leerzeichen richtig getrennt');
+$dir = sys_get_temp_dir() . '/alarm-archiv-c4-' . getmypid();
+$w = cameraWorld('2026-12-08 23:59:58', ['ArchiveEnabled' => true, 'ArchiveDir' => $dir, 'ArchiveCount' => 2, 'ArchiveInterval' => 3]);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+$w->open('Haustür');
+Kernel::advance(6);
+check(count(glob($dir . '/2026-12-08/*.jpg')) === 2 && !is_dir($dir . '/2026-12-09'), 'Serie über Mitternacht bleibt im Tagesordner ihres Beginns');
+(fn () => $this->SaveImage('door', JPEG, \strtotime('2026-12-08 23:59:58'), 1))->call($w->cam);
+check(count(glob($dir . '/2026-12-08/*.jpg')) === 3, 'gleicher Dateiname: kein Überschreiben (Haustuer_…_1-2.jpg)');
+$w->close('Haustür');
+Kernel::advance(40);
+$w->open('Haustür');
+$w->cam->RequestAction('Aktiv', false);
+$before = count(glob($dir . '/2026-12-09/*.jpg'));
+Kernel::advance(10);
+check(count(glob($dir . '/2026-12-09/*.jpg')) === $before, 'Kamera aus stoppt auch die laufende Ablage');
+$w = new World('2026-12-07 12:00:00');
+$wz = echoDevice('Echo Wohnzimmer', 30);
+$w->sim->_setProperty('EchoDevices', json_encode([['Name' => '', 'InstanceID' => $wz, 'Music' => true, 'Bark' => false]]));
+$w->sim->_setProperty('MusicValue', 'SWR3');
+$w->sim->ApplyChanges();
+$t0 = Kernel::$now;
+ob_start();
+$w->sim->TestMusic();
+ob_end_clean();
+check(Kernel::$now === $t0 && count(echoCalls('Pause')) === 0, 'Musiktest kehrt sofort zurück');
+Kernel::advance(31);
+check(count(echoCalls('Pause')) === 1, 'nach 30 s stoppt die Musik per Timer');
+
+scenario('80. Speichern ohne Änderung verschiebt keine Variablen (v1.9.5, C7)');
+$w = new World('2026-12-07 12:00:00');
+$moves = Kernel::$moves;
+$w->alarm->ApplyChanges();
+$w->alarm->_setProperty('EntryDelay', 40);
+$w->alarm->ApplyChanges();
+check(Kernel::$moves === $moves && $w->a('CfgEntryDelay') === 40, 'kein Hin- und Herschieben, Formularwert trotzdem übernommen');
+$w->alarm->_setProperty('ShowSettings', false);
+$w->alarm->ApplyChanges();
+check(Kernel::$objects[IPS_GetObjectIDByIdent('OrdnerEinstellungen', $w->alarmId)]['hidden'] === true, 'Darstellung geändert: Ordner werden neu eingerichtet');
+check(count(array_filter(Kernel::$log, fn ($l) => str_starts_with($l, 'SEMAPHORE'))) === 0, 'in allen Szenarien wurde keine Sperre doppelt betreten');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

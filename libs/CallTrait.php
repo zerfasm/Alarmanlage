@@ -19,6 +19,12 @@ trait CallTrait
     /** Vom Verarbeitungsskript der VoIP-Instanz: Ereignisse weiterreichen (DTMF, PlayFinish, Connect, Disconnect). */
     public function VoIPEvent(string $Event, int $Connection, string $Data): bool
     {
+        // Ab v1.9.5 gesperrt: Taste 1 und der Anruftakt dürfen sich nicht gegenseitig den Auftrag überschreiben.
+        return $this->WithLock('Zustand', fn () => $this->HandleVoIPEvent($Event, $Connection, $Data));
+    }
+
+    private function HandleVoIPEvent(string $Event, int $Connection, string $Data): bool
+    {
         $job = $this->CallJob();
         if (($job['conn'] ?? -1) !== $Connection) {
             return false;
@@ -39,6 +45,11 @@ trait CallTrait
 
     /** Formular-Knopf: Testanruf bei der ersten Zielnummer (mit Ansage "Test"). */
     public function TestCall(): string
+    {
+        return $this->WithLock('Zustand', fn () => $this->DoTestCall());
+    }
+
+    private function DoTestCall(): string
     {
         $problem = $this->CallProblem();
         if ($problem !== '') {
@@ -121,13 +132,17 @@ trait CallTrait
         return '';
     }
 
-    /** "Mike 0171 1234567, 0160 7654321" -> [['name' => 'Mike', 'number' => '01711234567'], ...] */
+    /**
+     * "Mike 0171 1234567, 0160 7654321" -> [['name' => 'Mike', 'number' => '01711234567'], ...]
+     * Ab v1.9.5 braucht der Name einen Buchstaben und ein Leerzeichen bzw. ":" vor der Nummer,
+     * damit "Mike2 0171 …" die 2 nicht in die Nummer zieht.
+     */
     private function CallNumbers(): array
     {
         $result = [];
         foreach (preg_split('/[,;\n]+/', $this->Cfg('CallNumbers')) ?: [] as $entry) {
             $entry = trim($entry);
-            if (!preg_match('/^(.*?)(\+?[\d*#][\d\s\/\-*#]{1,})$/u', $entry, $m)) {
+            if (!preg_match('/^(?:(.*\pL.*?)[\s:=]+)?(\+?[\d*#][\d\s\/\-*#]{1,})$/u', $entry, $m)) {
                 continue;
             }
             $number = preg_replace('/[^\d+*#]/', '', $m[2]);

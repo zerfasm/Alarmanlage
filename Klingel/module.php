@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/SettingsTrait.php';
+require_once __DIR__ . '/../libs/LockTrait.php';
 
 /**
  * Klingel über den FRITZ!Box-Anrufmonitor (Callmonitor, TCP-Port 1012).
@@ -19,6 +20,7 @@ require_once __DIR__ . '/../libs/SettingsTrait.php';
 class Klingel extends IPSModule
 {
     use SettingsTrait;
+    use LockTrait;
 
     private const CLIENT_SOCKET = '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}';
 
@@ -192,11 +194,18 @@ class Klingel extends IPSModule
             $text = 'Es klingelt an der Haustür, ' . date('H:i');
         }
         $now = time();
-        if ($now - $this->ReadAttributeInteger('LastRing') < max(0, $this->Cfg('Lockout'))) {
+        // Ab v1.9.5 gesperrt: Anrufmonitor und VoIP melden dasselbe Klingeln oft fast gleichzeitig.
+        $first = $this->WithLock('Klingel', function () use ($now) {
+            if ($now - $this->ReadAttributeInteger('LastRing') < max(0, $this->Cfg('Lockout'))) {
+                return false;
+            }
+            $this->WriteAttributeInteger('LastRing', $now);
+            return true;
+        }, 5000);
+        if (!$first) {
             $this->SendDebug('Klingel', 'innerhalb der Sperrzeit, ignoriert', 0);
             return false;
         }
-        $this->WriteAttributeInteger('LastRing', $now);
         $this->SetValue('Klingel', true);
         $this->SetValue('LetzteKlingel', $now);
         $this->SetValue('LetzteMeldung', $text);

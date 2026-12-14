@@ -165,6 +165,16 @@
                 },
                 {
                     "type": "CheckBox",
+                    "name": "MonitorInternet",
+                    "caption": "Internet überwachen (Störung, wenn Telegram, Pushover, Alexa und Anruf nicht gehen)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "InternetHost",
+                    "caption": "Prüfadresse fürs Internet (Standard api.telegram.org)"
+                },
+                {
+                    "type": "CheckBox",
                     "name": "MonitorUnreach",
                     "caption": "Funkverbindung überwachen (Melder nicht erreichbar: Störungsmeldung)"
                 },
@@ -234,6 +244,25 @@
                                     }
                                 ]
                             }
+                        }
+                    ]
+                },
+                {
+                    "type": "Select",
+                    "name": "ButtonDisarmMode",
+                    "caption": "Taster mit Aktion „Unscharf“ entschärft",
+                    "options": [
+                        {
+                            "caption": "Immer (wie bisher)",
+                            "value": 0
+                        },
+                        {
+                            "caption": "Nur mit berechtigtem Handy im WLAN (empfohlen, wenn der Taster innen an der Haustür hängt)",
+                            "value": 1
+                        },
+                        {
+                            "caption": "Nur nachts die Haustür freigeben",
+                            "value": 2
                         }
                     ]
                 }
@@ -363,6 +392,11 @@
                     "type": "CheckBox",
                     "name": "NightPrewarn",
                     "caption": "5 Minuten vorher Hinweis, wenn ein Fenster offen ist"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "GuestBlocksNight",
+                    "caption": "Gastmodus sperrt auch den Nacht-Zeitplan (aus: nachts wird trotzdem scharf geschaltet)"
                 }
             ]
         },

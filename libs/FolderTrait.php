@@ -35,6 +35,45 @@ trait FolderTrait
         return '';
     }
 
+    /**
+     * Ab v1.9.5: Müssen die Variablen zurückgeholt und neu einsortiert werden? Nur wenn sich der Aufbau
+     * geändert hat ($layout: Ordner an/aus, Einstellungen zeigen, Version) oder eine Variable nicht dort ist,
+     * wo sie hingehört. Sonst spart das bei jedem "Änderungen übernehmen" rund 160 Verschiebungen.
+     * Das Modul braucht dafür das Attribut "FolderLayout" (String).
+     */
+    protected function FolderLayoutNeedsUpdate(array $layout): bool
+    {
+        if ($this->ReadAttributeString('FolderLayout') !== $this->FolderLayoutHash($layout)) {
+            return true;
+        }
+        $use = (bool) ($layout[0] ?? true);
+        if ($use) {
+            foreach ($this->FolderDefinitions() as $folder => $definition) {
+                $id = $this->FolderID($folder);
+                if ($id === 0 || ((IPS_GetObject($id)['ObjectType'] === 0) !== ($definition[3] === 'category'))) {
+                    return true;
+                }
+            }
+        }
+        foreach (array_keys($this->FolderAssignments()) as $ident) {
+            $here = @IPS_GetObjectIDByIdent($ident, $this->InstanceID) !== false;
+            if ($use ? $this->FolderVarID($ident) === 0 : !$here) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    protected function FolderLayoutDone(array $layout): void
+    {
+        $this->WriteAttributeString('FolderLayout', $this->FolderLayoutHash($layout));
+    }
+
+    private function FolderLayoutHash(array $layout): string
+    {
+        return md5(json_encode([$layout, $this->FolderDefinitions(), $this->FolderAssignments(), $this->FolderRenames(), $this->SettingDefinitions()]));
+    }
+
     /** ID einer Variable in ihrem Ordner, 0 = nicht dort. */
     protected function FolderVarID(string $ident): int
     {

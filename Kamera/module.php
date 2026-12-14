@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/SettingsTrait.php';
 require_once __DIR__ . '/../libs/FolderTrait.php';
+require_once __DIR__ . '/../libs/LockTrait.php';
 
 /**
  * Alarmkamera: schickt Kamerabilder per Telegram.
@@ -19,6 +20,7 @@ class Kamera extends IPSModule
 {
     use SettingsTrait;
     use FolderTrait;
+    use LockTrait;
 
     public function Create()
     {
@@ -30,6 +32,8 @@ class Kamera extends IPSModule
 
         $this->RegisterAttributeString('SettingsSeed', '{}');
         $this->RegisterAttributeString('Job', '{}');
+        $this->RegisterAttributeString('QueuedJob', '{}');
+        $this->RegisterAttributeString('FolderLayout', '');
         $this->RegisterAttributeString('ArchiveJob', '{}');
         $this->RegisterAttributeString('BellArchiveJob', '{}');
         $this->RegisterAttributeString('LastCleanup', '');
@@ -85,13 +89,25 @@ class Kamera extends IPSModule
     {
         parent::ApplyChanges();
         // Ab v1.8: Einstellungen liegen in Ordnern; zum Aktualisieren kurz zurückholen (IDs bleiben).
+        // Ab v1.9.5 nur, wenn sich der Aufbau geändert hat.
         $ready = IPS_GetKernelRunlevel() === KR_READY;
-        if ($ready) {
+        $lib = json_decode((string) @file_get_contents(__DIR__ . '/../library.json'), true);
+        $layout = [$this->ReadPropertyBoolean('UseFolders'), $this->ReadPropertyBoolean('ShowSettings'), (string) ($lib['version'] ?? '') . '.' . (string) ($lib['build'] ?? '')];
+        $rearrange = $ready && $this->FolderLayoutNeedsUpdate($layout);
+        if ($rearrange) {
             $this->GatherFromFolders();
         }
         $this->MaintainSettings(300);
-        if ($ready) {
+        if ($rearrange) {
             $this->ArrangeFolders($this->ReadPropertyBoolean('UseFolders'), $this->ReadPropertyBoolean('ShowSettings'));
+            $this->FolderLayoutDone($layout);
+        }
+        // Ab v1.9.5: Nach einem Neustart laufende Bilderserien fortsetzen.
+        foreach (['Job' => 'Snapshot', 'ArchiveJob' => 'Archive', 'BellArchiveJob' => 'BellArchive'] as $attribute => $timer) {
+            $job = json_decode($this->ReadAttributeString($attribute), true) ?: [];
+            if ((int) ($job['left'] ?? 0) > 0 && $this->GetTimerInterval($timer) === 0) {
+                $this->SetTimerInterval($timer, 1000);
+            }
         }
         if (!$this->ReadAttributeBoolean('Initialized')) {
             // Neue Instanz: Kamera ist aktiv, bis du sie ausschaltest.
@@ -107,8 +123,16 @@ class Kamera extends IPSModule
             case 'Aktiv':
                 $this->SetVar('Aktiv', (bool) $Value);
                 if (!$Value) {
-                    $this->SetTimerInterval('Snapshot', 0);
-                    $this->WriteAttributeString('Job', '{"done":true}');
+                    // Ab v1.9.5 stoppen auch wartende Serien und die Ablage im Ordner.
+                    $this->WithLock('Kamera', function () {
+                        foreach (['Snapshot', 'Archive', 'BellArchive'] as $timer) {
+                            $this->SetTimerInterval($timer, 0);
+                        }
+                        $this->WriteAttributeString('Job', '{"done":true}');
+                        $this->WriteAttributeString('QueuedJob', '{}');
+                        $this->WriteAttributeString('ArchiveJob', '{}');
+                        $this->WriteAttributeString('BellArchiveJob', '{}');
+                    });
                 }
                 $this->SetVar('Status', $Value ? 'aktiv' : 'ausgeschaltet');
                 break;
@@ -152,7 +176,7 @@ class Kamera extends IPSModule
         if (($Kind === 'alarm' && !$this->Cfg('OnAlarm')) || ($Kind === 'door' && !$this->Cfg('OnDoor'))) {
             return false;
         }
-        return $this->StartSeries($Caption, $Preset, $Source);
+        return $this->StartSeries($Caption, $Preset, $Source, 0, 0, $Kind === 'alarm' ? 2 : 1);
     }
 
     /** Von der Klingel-Instanz: Bilder schicken, wenn jemand klingelt (unabhängig vom Modus der Alarmanlage). */
@@ -218,7 +242,12 @@ class Kamera extends IPSModule
 
     // ---------------------------------------------------------------- Bilderserie
 
-    private function StartSeries(string $caption, int $preset, int $source, int $count = 0, int $interval = 0): bool
+    /**
+     * Neue Telegram-Bilderserie. Ab v1.9.5 mit Vorrang: Eine laufende Alarm-Serie (Vorrang 2) wird von
+     * Klingel, Haustür oder eigenen Skripten (Vorrang 1) nicht mehr abgebrochen, die neue Serie wartet
+     * und startet danach (es wartet höchstens eine, die neueste).
+     */
+    private function StartSeries(string $caption, int $preset, int $source, int $count = 0, int $interval = 0, int $priority = 1): bool
     {
         if (!$this->CameraConfigured() || $this->TelegramToken($source) === '' || count($this->TelegramChats($source)) === 0) {
             return false;
@@ -226,37 +255,74 @@ class Kamera extends IPSModule
         $source = $this->AlarmInstance($source);
         $count = max(1, $count > 0 ? $count : $this->Cfg('Count'));
         $preset = $this->Base() !== '' ? max(0, $preset) : 0;
-        $this->WriteAttributeString('Job', json_encode([
-            'left' => $count, 'total' => $count, 'caption' => $caption, 'preset' => $preset, 'moved' => false, 'source' => $source, 'interval' => $interval
-        ]));
-        // Erstes Bild gleich danach im Timer-Thread, damit Alarm, Push und Ansage nicht auf die Kamera warten.
-        $this->SetTimerInterval('Snapshot', 100);
+        $job = [
+            'id' => uniqid('', true), 'left' => $count, 'total' => $count, 'caption' => $caption, 'preset' => $preset,
+            'moved' => false, 'source' => $source, 'interval' => $interval, 'priority' => $priority
+        ];
+        $this->WithLock('Kamera', function () use ($job) {
+            $current = json_decode($this->ReadAttributeString('Job'), true) ?: [];
+            if ((int) ($current['left'] ?? 0) > 0 && (int) ($current['priority'] ?? 1) > $job['priority']) {
+                $this->WriteAttributeString('QueuedJob', json_encode($job));
+                $this->SendDebug('Bilderserie', 'wartet, bis die Alarm-Serie fertig ist: ' . $job['caption'], 0);
+                return;
+            }
+            $this->WriteAttributeString('Job', json_encode($job));
+            // Erstes Bild gleich danach im Timer-Thread, damit Alarm, Push und Ansage nicht auf die Kamera warten.
+            $this->SetTimerInterval('Snapshot', 100);
+        });
         return true;
+    }
+
+    /** Ändert einen Auftrag nur, wenn er noch derselbe ist (ein neuer könnte ihn inzwischen ersetzt haben). */
+    private function UpdateJob(string $attribute, string $id, callable $change): ?array
+    {
+        return $this->WithLock('Kamera', function () use ($attribute, $id, $change) {
+            $job = json_decode($this->ReadAttributeString($attribute), true) ?: [];
+            if (($job['id'] ?? '') !== $id) {
+                return null;
+            }
+            $job = $change($job);
+            $this->WriteAttributeString($attribute, json_encode($job));
+            return $job;
+        });
     }
 
     private function OnSnapshot(): void
     {
-        $job = json_decode($this->ReadAttributeString('Job'), true) ?: [];
-        $left = (int) ($job['left'] ?? 0);
-        if ($left <= 0 || !$this->GetVar('Aktiv')) {
-            $this->SetTimerInterval('Snapshot', 0);
+        // Schritt bestimmen (gesperrt), Bild holen und senden (ohne Sperre, dauert)
+        $step = $this->WithLock('Kamera', function () {
+            $job = json_decode($this->ReadAttributeString('Job'), true) ?: [];
+            $left = (int) ($job['left'] ?? 0);
+            if ($left <= 0 || !$this->GetVar('Aktiv')) {
+                $this->SetTimerInterval('Snapshot', 0);
+                $this->PromoteQueuedJob();
+                return null;
+            }
+            $job['id'] = (string) ($job['id'] ?? uniqid('', true));
+            if ((int) ($job['preset'] ?? 0) > 0 && !($job['moved'] ?? false)) {
+                // PTZ-Kamera erst auf den Melder fahren, dann nach der Wartezeit das erste Bild.
+                $job['moved'] = true;
+                $this->WriteAttributeString('Job', json_encode($job));
+                $this->SetTimerInterval('Snapshot', max(1, $this->ReadPropertyInteger('PtzWait')) * 1000);
+                return ['move', $job, 0];
+            }
+            $number = (int) $job['total'] - $left + 1;
+            $job['left'] = $left - 1;
+            $this->WriteAttributeString('Job', json_encode($job));
+            $interval = (int) ($job['interval'] ?? 0) > 0 ? (int) $job['interval'] : $this->Cfg('Interval');
+            $this->SetTimerInterval('Snapshot', $job['left'] > 0 ? max(1, $interval) * 1000 : 0);
+            return ['shot', $job, $number];
+        });
+        if ($step === null) {
             return;
         }
+        [$what, $job, $number] = $step;
         $source = (int) ($job['source'] ?? 0);
         $preset = (int) ($job['preset'] ?? 0);
-        if ($preset > 0 && !($job['moved'] ?? false)) {
-            // PTZ-Kamera erst auf den Melder fahren, dann nach der Wartezeit das erste Bild.
-            $job['moved'] = true;
-            $this->WriteAttributeString('Job', json_encode($job));
+        if ($what === 'move') {
             $this->PtzGoto($preset, (string) $job['caption']);
-            $this->SetTimerInterval('Snapshot', max(1, $this->ReadPropertyInteger('PtzWait')) * 1000);
             return;
         }
-        $number = (int) $job['total'] - $left + 1;
-        $job['left'] = $left - 1;
-        $this->WriteAttributeString('Job', json_encode($job));
-        $interval = (int) ($job['interval'] ?? 0) > 0 ? (int) $job['interval'] : $this->Cfg('Interval');
-        $this->SetTimerInterval('Snapshot', $job['left'] > 0 ? max(1, $interval) * 1000 : 0);
 
         $image = $this->FetchSnapshot();
         $caption = $job['caption'] . ((int) $job['total'] > 1 ? ' (' . $number . '/' . $job['total'] . ')' : '');
@@ -271,17 +337,36 @@ class Kamera extends IPSModule
             $this->SetVar('Status', ($error === '' ? 'Bild gesendet ' : 'Telegram-Fehler ') . date('d.m. H:i'));
             if ($error !== '' && !($job['failed'] ?? false)) {
                 // Nur einmal je Serie, sonst steht bei 10 Bildern 10-mal dasselbe im Protokoll.
-                $job['failed'] = true;
-                $this->WriteAttributeString('Job', json_encode($job));
+                $this->UpdateJob('Job', $job['id'], function ($j) {
+                    $j['failed'] = true;
+                    return $j;
+                });
                 $this->Report($source, 'Telegram-Bild fehlgeschlagen (' . $error . '): ' . $job['caption'], 'fault');
             }
             if ($number === 1 && $error === '') {
                 $this->Report($source, 'Kamerabild per Telegram: ' . $job['caption'] . ($preset > 0 ? ' (Preset ' . $preset . ')' : ''), 'camera');
             }
         }
-        if ($job['left'] === 0 && ($job['moved'] ?? false) && $this->ReadPropertyInteger('HomePreset') > 0) {
-            $this->PtzGoto($this->ReadPropertyInteger('HomePreset'), '', true);
+        if ($job['left'] === 0) {
+            $next = $this->WithLock('Kamera', fn () => $this->PromoteQueuedJob());
+            if (!$next && ($job['moved'] ?? false) && $this->ReadPropertyInteger('HomePreset') > 0) {
+                $this->PtzGoto($this->ReadPropertyInteger('HomePreset'), '', true);
+            }
         }
+    }
+
+    /** Wartende Serie starten (nur unter der Sperre aufrufen). true = es gab eine. */
+    private function PromoteQueuedJob(): bool
+    {
+        $queued = json_decode($this->ReadAttributeString('QueuedJob'), true) ?: [];
+        $current = json_decode($this->ReadAttributeString('Job'), true) ?: [];
+        if ((int) ($queued['left'] ?? 0) <= 0 || (int) ($current['left'] ?? 0) > 0) {
+            return false;
+        }
+        $this->WriteAttributeString('QueuedJob', '{}');
+        $this->WriteAttributeString('Job', json_encode($queued));
+        $this->SetTimerInterval('Snapshot', 1000);
+        return true;
     }
 
     // ---------------------------------------------------------------- Bilder im Ordner ablegen
@@ -308,8 +393,10 @@ class Kamera extends IPSModule
         $this->SendDebug('Ablage ' . $kind, 'starte ' . max(1, $this->Cfg($k['count'])) . ' Bilder nach ' . $this->BaseDir($kind), 0);
         $count = max(1, $this->Cfg($k['count']));
         $preset = $this->Base() !== '' ? max(0, $preset) : 0;
-        $this->WriteAttributeString($k['job'], json_encode(['left' => $count, 'total' => $count, 'preset' => $preset, 'moved' => false, 'start' => time()]));
-        $this->SetTimerInterval($k['timer'], 100);
+        $this->WithLock('Kamera', function () use ($k, $count, $preset) {
+            $this->WriteAttributeString($k['job'], json_encode(['id' => uniqid('', true), 'left' => $count, 'total' => $count, 'preset' => $preset, 'moved' => false, 'start' => time()]));
+            $this->SetTimerInterval($k['timer'], 100);
+        });
         return true;
     }
 
@@ -357,42 +444,52 @@ class Kamera extends IPSModule
     private function OnArchive(string $kind): void
     {
         $k = self::ARCHIVE[$kind];
-        $job = json_decode($this->ReadAttributeString($k['job']), true) ?: [];
-        $left = (int) ($job['left'] ?? 0);
-        if ($left <= 0) {
-            $this->SetTimerInterval($k['timer'], 0);
-            return;
-        }
-        $preset = (int) ($job['preset'] ?? 0);
-        if ($preset > 0 && !($job['moved'] ?? false)) {
-            $job['moved'] = true;
+        $step = $this->WithLock('Kamera', function () use ($k) {
+            $job = json_decode($this->ReadAttributeString($k['job']), true) ?: [];
+            $left = (int) ($job['left'] ?? 0);
+            if ($left <= 0) {
+                $this->SetTimerInterval($k['timer'], 0);
+                return null;
+            }
+            $job['id'] = (string) ($job['id'] ?? uniqid('', true));
+            if ((int) ($job['preset'] ?? 0) > 0 && !($job['moved'] ?? false)) {
+                $job['moved'] = true;
+                $this->WriteAttributeString($k['job'], json_encode($job));
+                $this->SetTimerInterval($k['timer'], max(1, $this->ReadPropertyInteger('PtzWait')) * 1000);
+                return ['move', $job, 0];
+            }
+            $number = (int) $job['total'] - $left + 1;
+            $job['left'] = $left - 1;
             $this->WriteAttributeString($k['job'], json_encode($job));
-            $this->PtzGoto($preset, ($kind === 'door' ? 'Haustür' : 'Klingel') . ', Bilder für den Ordner');
-            $this->SetTimerInterval($k['timer'], max(1, $this->ReadPropertyInteger('PtzWait')) * 1000);
+            $this->SetTimerInterval($k['timer'], $job['left'] > 0 ? max(1, $this->Cfg($k['interval'])) * 1000 : 0);
+            return ['shot', $job, $number];
+        });
+        if ($step === null) {
             return;
         }
-        $number = (int) $job['total'] - $left + 1;
-        $job['left'] = $left - 1;
-        $this->WriteAttributeString($k['job'], json_encode($job));
-        $this->SetTimerInterval($k['timer'], $job['left'] > 0 ? max(1, $this->Cfg($k['interval'])) * 1000 : 0);
+        [$what, $job, $number] = $step;
+        if ($what === 'move') {
+            $this->PtzGoto((int) $job['preset'], ($kind === 'door' ? 'Haustür' : 'Klingel') . ', Bilder für den Ordner');
+            return;
+        }
 
         $image = $this->FetchSnapshot();
-        if ($image !== '' && $this->SaveImage($kind, $image, (int) $job['start'], $number)) {
-            $job['saved'] = (int) ($job['saved'] ?? 0) + 1;
-        } else {
-            if ($image === '') {
-                $this->SendDebug('Ablage ' . $kind, 'Bild ' . $number . ': Kamerabild nicht abrufbar', 0);
-                $this->SetVar('Status', 'Kein Kamerabild für den Ordner, ' . date('d.m. H:i'));
-            }
-            $job['missing'] = (int) ($job['missing'] ?? 0) + 1;
+        $ok = $image !== '' && $this->SaveImage($kind, $image, (int) $job['start'], $number);
+        if ($image === '') {
+            $this->SendDebug('Ablage ' . $kind, 'Bild ' . $number . ': Kamerabild nicht abrufbar', 0);
+            $this->SetVar('Status', 'Kein Kamerabild für den Ordner, ' . date('d.m. H:i'));
         }
-        $this->WriteAttributeString($k['job'], json_encode($job));
-        if ($job['left'] === 0) {
+        $job = $this->UpdateJob($k['job'], $job['id'], function ($j) use ($ok) {
+            $key = $ok ? 'saved' : 'missing';
+            $j[$key] = (int) ($j[$key] ?? 0) + 1;
+            return $j;
+        }) ?? $job;
+        if ((int) $job['left'] === 0) {
             $label = $kind === 'door' ? 'Haustür' : 'Klingel';
             $saved = (int) ($job['saved'] ?? 0);
             $missing = (int) ($job['missing'] ?? 0);
             if ($saved > 0) {
-                $this->Report(0, $label . ': ' . $saved . ' Bild' . ($saved === 1 ? '' : 'er') . ' abgelegt in ' . $this->DayFolder($kind, time())
+                $this->Report(0, $label . ': ' . $saved . ' Bild' . ($saved === 1 ? '' : 'er') . ' abgelegt in ' . $this->DayFolder($kind, (int) $job['start'])
                     . ($missing > 0 ? ', ' . $missing . ' fehlgeschlagen' : ''), $missing > 0 ? 'fault' : 'camera');
             } else {
                 $this->Report(0, $label . ': kein Bild abgelegt (' . $this->GetVar('Status') . ')', 'fault');
@@ -404,17 +501,25 @@ class Kamera extends IPSModule
         }
     }
 
-    /** Legt das Bild ab: <Ordner>\<Datum im Ordnerformat>\Haustuer_<HH-MM-SS>_<Nr>.jpg bzw. Klingel_… */
+    /**
+     * Legt das Bild ab: <Ordner>\<Datum im Ordnerformat>\Haustuer_<HH-MM-SS>_<Nr>.jpg bzw. Klingel_…
+     * Ab v1.9.5 landet eine Serie im Tagesordner ihres Beginns (auch über Mitternacht), und eine Datei
+     * mit gleichem Namen (zwei Öffnungen in derselben Sekunde) wird nicht überschrieben.
+     */
     private function SaveImage(string $kind, string $image, int $start, int $number): bool
     {
-        $folder = $this->DayFolder($kind, time());
+        $folder = $this->DayFolder($kind, $start);
         if ($folder === '' || (!is_dir($folder) && !@mkdir($folder, 0777, true))) {
             $this->LogMessage('Bildordner nicht anlegbar: ' . $folder, KL_WARNING);
             $this->SetVar('Status', 'Ordner nicht anlegbar, ' . date('d.m. H:i'));
             return false;
         }
         $ext = strncmp($image, "\x89PNG", 4) === 0 ? 'png' : 'jpg';
-        $file = $folder . DIRECTORY_SEPARATOR . self::ARCHIVE[$kind]['prefix'] . date('H-i-s', $start) . '_' . $number . '.' . $ext;
+        $base = $folder . DIRECTORY_SEPARATOR . self::ARCHIVE[$kind]['prefix'] . date('H-i-s', $start) . '_' . $number;
+        $file = $base . '.' . $ext;
+        for ($i = 2; is_file($file) && $i < 100; $i++) {
+            $file = $base . '-' . $i . '.' . $ext;
+        }
         if (@file_put_contents($file, $image) === false) {
             $this->LogMessage('Bild nicht speicherbar: ' . $file, KL_WARNING);
             $this->SetVar('Status', 'Bild nicht speicherbar, ' . date('d.m. H:i'));

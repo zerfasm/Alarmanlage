@@ -6,6 +6,7 @@ require_once __DIR__ . '/../libs/SettingsTrait.php';
 require_once __DIR__ . '/../libs/EchoTrait.php';
 require_once __DIR__ . '/../libs/CallTrait.php';
 require_once __DIR__ . '/../libs/FolderTrait.php';
+require_once __DIR__ . '/../libs/LockTrait.php';
 
 /**
  * Alarmzentrale mit Anwesenheitserkennung.
@@ -23,6 +24,7 @@ class Alarmzentrale extends IPSModule
     use EchoTrait;
     use CallTrait;
     use FolderTrait;
+    use LockTrait;
 
     private const S_DISARMED = 0;
     private const S_EXIT = 1;
@@ -46,6 +48,7 @@ class Alarmzentrale extends IPSModule
 
         $this->RegisterAttributeString('SettingsSeed', '{}');
         $this->RegisterAttributeString('CameraHint', '');
+        $this->RegisterAttributeString('FolderLayout', '');
         $this->RegisterPropertyBoolean('HintLightEnabled', true);
         $this->RegisterPropertyInteger('HintBlinkInterval', 3);
 
@@ -70,6 +73,10 @@ class Alarmzentrale extends IPSModule
         $this->RegisterPropertyBoolean('MonitorUnreach', true);
         $this->RegisterPropertyBoolean('WarnOnArm', true);
         $this->RegisterPropertyBoolean('SabotageAlwaysAlarm', true);
+        // Ab v1.9.5: Taster darf entschärfen 0 = immer, 1 = nur mit berechtigtem Handy im WLAN, 2 = nur nachts die Haustür freigeben
+        $this->RegisterPropertyInteger('ButtonDisarmMode', 0);
+        $this->RegisterPropertyBoolean('MonitorInternet', true);
+        $this->RegisterPropertyString('InternetHost', 'api.telegram.org');
 
         // Protokoll
         $this->RegisterPropertyInteger('LogSize', 50);
@@ -116,6 +123,7 @@ class Alarmzentrale extends IPSModule
         $this->RegisterPropertyString('WeekendStart', '{"hour":0,"minute":30,"second":0}');
         $this->RegisterPropertyString('WeekendEnd', '{"hour":8,"minute":0,"second":0}');
         $this->RegisterPropertyBoolean('NightPrewarn', true);
+        $this->RegisterPropertyBoolean('GuestBlocksNight', false);
 
         // Licht
         $this->RegisterPropertyInteger('HintLight', 0);
@@ -182,6 +190,14 @@ class Alarmzentrale extends IPSModule
         $this->RegisterAttributeBoolean('PendingArmActive', false);
         $this->RegisterAttributeString('EchoRestore', '{}');
         $this->RegisterAttributeString('CallJob', '{}');
+        // Ab v1.9.5
+        $this->RegisterAttributeBoolean('NightBySchedule', false);
+        $this->RegisterAttributeInteger('AlarmEnd', 0);
+        $this->RegisterAttributeInteger('PendingArmEnd', 0);
+        $this->RegisterAttributeString('MaintMap', '{}');
+        $this->RegisterAttributeInteger('InternetFails', 0);
+        $this->RegisterAttributeInteger('InternetChecked', 0);
+        $this->RegisterAttributeString('FaultNotified', '{}');
 
         $this->CreateProfiles();
 
@@ -197,14 +213,18 @@ class Alarmzentrale extends IPSModule
 
         // Ab v1.7: Variablen liegen in Ordnern. Zum Anlegen und Aktualisieren kurz zurück unter die
         // Instanz holen (IDs bleiben gleich), danach wieder einsortieren.
+        // Ab v1.9.5 nur, wenn sich der Aufbau geändert hat (neue Version, neue Einstellung, Ordner an/aus).
         $ready = IPS_GetKernelRunlevel() === KR_READY;
-        if ($ready) {
+        $layout = [$this->ReadPropertyBoolean('UseFolders'), $this->ReadPropertyBoolean('ShowSettings'), $this->LibraryVersion()];
+        $rearrange = $ready && $this->FolderLayoutNeedsUpdate($layout);
+        if ($rearrange) {
             $this->GatherFromFolders();
         }
         $this->RegisterMainVariables();
         $this->MaintainSettings(300);
-        if ($ready) {
+        if ($rearrange) {
             $this->ArrangeFolders($this->ReadPropertyBoolean('UseFolders'), $this->ReadPropertyBoolean('ShowSettings'));
+            $this->FolderLayoutDone($layout);
         }
 
         foreach ($this->GetMessageList() as $sender => $messages) {
@@ -218,12 +238,14 @@ class Alarmzentrale extends IPSModule
             return;
         }
 
+        // Wartungskanäle (Sabotage, Batterie, Funk) einmal suchen und merken (ab v1.9.5, spart Zeit bei vielen Geräten).
+        $this->BuildMaintenanceMap();
         foreach ($this->GetSensors() as $s) {
             $this->RegisterMessage($s['vid'], VM_UPDATE);
             if ($s['shutter'] > 0) {
                 $this->RegisterMessage($s['shutter'], VM_UPDATE);
             }
-            foreach ($this->FindMaintenance($s['vid']) as $m) {
+            foreach ($this->Maintenance($s['vid']) as $m) {
                 $this->RegisterMessage($m['vid'], VM_UPDATE);
             }
         }
@@ -251,10 +273,81 @@ class Alarmzentrale extends IPSModule
         } else {
             $this->SetStatus(102);
         }
-        $this->WriteAttributeBoolean('NightActive', $this->InNight(time()));
-        $this->UpdateOpenSensors();
-        $this->EvaluateFaults();
+        // NightActive wird hier bewusst nicht mehr gesetzt (bis v1.9.4): Ein Speichern oder Neustart in der Minute
+        // des Nachtwechsels hat sonst das Scharf- bzw. Unscharfschalten verschluckt. Der Zeitplan holt es nach.
+        $this->WithLock('Zustand', function () {
+            $this->RecoverRunningTimers();
+            $this->UpdateOpenSensors();
+            $this->EvaluateFaults();
+        });
         $this->RenderLog();
+    }
+
+    /**
+     * Ab v1.9.5: Nach einem Neustart von Symcon sind laufende Zeiten weg. Ausgangs- und Eingangsverzögerung,
+     * Alarmdauer, verzögertes Scharfschalten und Anrufkette werden hier aus dem gespeicherten Stand fortgesetzt
+     * (oder, wenn sie inzwischen abgelaufen wären, sofort abgeschlossen).
+     */
+    private function RecoverRunningTimers(): void
+    {
+        $now = time();
+        $state = $this->GetVar('Zustand');
+        $left = $this->ReadAttributeInteger('CountdownEnd') - $now;
+        if ($state === self::S_EXIT && $this->GetTimerInterval('ExitDone') === 0) {
+            if ($left <= 0) {
+                $this->AddLog('Nach Neustart: Ausgangsverzögerung war abgelaufen, schalte scharf', 'arm');
+                $this->OnExitDone();
+            } else {
+                $this->AddLog('Nach Neustart: Ausgangsverzögerung läuft weiter (' . $left . ' s)', 'arm');
+                $this->StartCountdown($left);
+                $this->SetTimerInterval('ExitDone', $left * 1000);
+            }
+        } elseif ($state === self::S_ENTRY && $this->GetTimerInterval('EntryDone') === 0) {
+            if ($left <= 0) {
+                $this->AddLog('Nach Neustart: Eingangsverzögerung war abgelaufen', 'alarm');
+                $this->OnEntryDone();
+            } else {
+                $this->AddLog('Nach Neustart: Eingangsverzögerung läuft weiter (' . $left . ' s)', 'alarm');
+                $this->StartCountdown($left);
+                $this->SetTimerInterval('EntryDone', $left * 1000);
+                $this->SetTimerInterval('EntryPoll', 3 * 1000);
+                $this->StartBlink();
+            }
+        } elseif ($state === self::S_ALARM && $this->GetTimerInterval('AlarmDone') === 0) {
+            $rest = $this->ReadAttributeInteger('AlarmEnd') - $now;
+            if ($rest <= 0) {
+                $this->OnAlarmDone();
+            } else {
+                $this->SetTimerInterval('AlarmDone', $rest * 1000);
+            }
+        }
+        if ($this->ReadAttributeBoolean('PendingArmActive') && $this->GetTimerInterval('PendingArm') === 0) {
+            $rest = $this->ReadAttributeInteger('PendingArmEnd') - $now;
+            if ($rest <= 0) {
+                $this->OnPendingArm();
+            } else {
+                $this->SetTimerInterval('PendingArm', $rest * 1000);
+            }
+        }
+        $job = $this->CallJob();
+        if (($job['active'] ?? false) && $this->GetTimerInterval('Call') === 0) {
+            // Verbindungen überleben keinen Neustart: aktuelle Nummer neu wählen.
+            $job['phase'] = 'dial';
+            $job['conn'] = -1;
+            $this->WriteAttributeString('CallJob', json_encode($job));
+            $this->AddLog('Nach Neustart: Alarmanruf läuft weiter', 'alarm');
+            $this->SetTimerInterval('Call', 1000);
+        }
+        if ($this->ReadAttributeString('EchoRestore') !== '{}' && $this->GetTimerInterval('EchoRestore') === 0) {
+            $this->SetTimerInterval('EchoRestore', 5 * 1000);
+        }
+    }
+
+    /** Version aus library.json; nur bei einem Update werden die Ordner neu sortiert. */
+    private function LibraryVersion(): string
+    {
+        $lib = json_decode((string) @file_get_contents(__DIR__ . '/../library.json'), true);
+        return is_array($lib) ? (string) ($lib['version'] ?? '') . '.' . (string) ($lib['build'] ?? '') : '';
     }
 
     /**
@@ -291,6 +384,13 @@ class Alarmzentrale extends IPSModule
 
     public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
     {
+        $this->WithLock('Zustand', function () use ($TimeStamp, $SenderID, $Message, $Data) {
+            $this->HandleMessage($TimeStamp, $SenderID, $Message, $Data);
+        });
+    }
+
+    private function HandleMessage($TimeStamp, $SenderID, $Message, $Data): void
+    {
         if ($Message === IPS_KERNELSTARTED) {
             $this->ApplyChanges();
             return;
@@ -325,7 +425,8 @@ class Alarmzentrale extends IPSModule
                 return;
             }
         }
-        foreach ($this->GetSensors() as $s) {
+        $sensors = $this->GetSensors();
+        foreach ($sensors as $s) {
             if ($s['vid'] === $SenderID) {
                 if ($changed) {
                     $this->OnSensor($s, $this->IsOpenValue($value));
@@ -333,13 +434,13 @@ class Alarmzentrale extends IPSModule
                 return;
             }
         }
-        foreach ($this->GetSensors() as $s) {
+        foreach ($sensors as $s) {
             if ($s['shutter'] === $SenderID && $changed) {
                 $this->OnShutter($s);
             }
         }
-        foreach ($this->GetSensors() as $s) {
-            foreach ($this->FindMaintenance($s['vid']) as $m) {
+        foreach ($sensors as $s) {
+            foreach ($this->Maintenance($s['vid']) as $m) {
                 if ($m['vid'] === $SenderID && $changed) {
                     if ($m['kind'] === 'sabotage' && $this->IsSabotageValue($m, $value)) {
                         $this->OnSabotage($s);
@@ -352,6 +453,13 @@ class Alarmzentrale extends IPSModule
     }
 
     public function RequestAction($Ident, $Value)
+    {
+        $this->WithLock('Zustand', function () use ($Ident, $Value) {
+            $this->HandleRequest((string) $Ident, $Value);
+        });
+    }
+
+    private function HandleRequest(string $Ident, $Value): void
     {
         switch ($Ident) {
             case 'Modus':
@@ -393,6 +501,7 @@ class Alarmzentrale extends IPSModule
                 $this->OnSchedule();
                 break;
             case 'T_Watchdog':
+                $this->CheckInternet();
                 $this->EvaluateFaults();
                 break;
             case 'T_PendingArm':
@@ -405,7 +514,7 @@ class Alarmzentrale extends IPSModule
                 $this->OnCallTick();
                 break;
             case 'ProtokollLeeren':
-                $this->WriteAttributeString('Log', '[]');
+                $this->WithLock('Protokoll', fn () => $this->WriteAttributeString('Log', '[]'), 5000);
                 $this->AddLog('Protokoll geleert', 'info');
                 break;
             default:
@@ -430,16 +539,18 @@ class Alarmzentrale extends IPSModule
     /** Modus setzen: 0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub. */
     public function SetMode(int $Mode): bool
     {
-        switch ($Mode) {
-            case self::M_OFF:
-                $this->CommandOff('App');
-                return true;
-            case self::M_AWAY:
-            case self::M_NIGHT:
-            case self::M_VACATION:
-                return $this->Arm($Mode, 'App');
-        }
-        return false;
+        return $this->WithLock('Zustand', function () use ($Mode) {
+            switch ($Mode) {
+                case self::M_OFF:
+                    $this->CommandOff('App');
+                    return true;
+                case self::M_AWAY:
+                case self::M_NIGHT:
+                case self::M_VACATION:
+                    return $this->Arm($Mode, 'App');
+            }
+            return false;
+        });
     }
 
     /**
@@ -449,6 +560,11 @@ class Alarmzentrale extends IPSModule
      * Aus der Nacht heraus wird in der Eingangsverzögerung nur die Haustür freigegeben (Nacht bleibt scharf).
      */
     public function Acknowledge(): bool
+    {
+        return $this->WithLock('Zustand', fn () => $this->DoAcknowledge());
+    }
+
+    private function DoAcknowledge(): bool
     {
         $state = $this->GetVar('Zustand');
         $this->AddLog('Quittieren gedrückt (App), Zustand: ' . self::STATE_NAMES[$state], 'disarm');
@@ -472,6 +588,11 @@ class Alarmzentrale extends IPSModule
 
     /** Scharf schalten, obwohl noch ein Handy im WLAN ist (vergessenes Handy). */
     public function ArmAnyway(): bool
+    {
+        return $this->WithLock('Zustand', fn () => $this->DoArmAnyway());
+    }
+
+    private function DoArmAnyway(): bool
     {
         $names = '';
         $pid = $this->ReadPropertyInteger('PresenceInstance');
@@ -559,6 +680,8 @@ class Alarmzentrale extends IPSModule
         }
 
         $this->SetPendingArm(0);
+        // Nur eine vom Zeitplan geschaltete Nacht beendet der Zeitplan am Morgen auch wieder (ab v1.9.5 auch nachträglich).
+        $this->WriteAttributeBoolean('NightBySchedule', $mode === self::M_NIGHT && $this->IsScheduled($source));
         $this->WriteAttributeString('Excluded', json_encode(array_column($open, 'vid')));
         $this->WriteAttributeString('TriggerCounts', '{}');
         $this->WriteAttributeString('Locked', '[]');
@@ -640,6 +763,7 @@ class Alarmzentrale extends IPSModule
             $this->SetTimerInterval($timer, 0);
         }
         $this->SetPendingArm(0);
+        $this->WriteAttributeBoolean('NightBySchedule', false);
         $this->StopCountdown();
         $this->StopBlink();
         $this->SetAlarmOutput(false);
@@ -762,6 +886,12 @@ class Alarmzentrale extends IPSModule
     {
         switch ($b['action']) {
             case 0:
+                $blocked = $this->ButtonDisarmBlocked();
+                if ($blocked !== '') {
+                    $this->AddLog('Taster ' . $b['name'] . ': Entschärfen abgelehnt (' . $blocked . ')', 'disarm');
+                    $this->Notify('warn', 'Taster abgelehnt', 'Taster ' . $b['name'] . ' gedrückt, aber nicht entschärft: ' . $blocked . '.');
+                    break;
+                }
                 $this->CommandOff('Taster ' . $b['name']);
                 break;
             case 1:
@@ -774,6 +904,39 @@ class Alarmzentrale extends IPSModule
                 $this->Arm(self::M_VACATION, 'Taster ' . $b['name']);
                 break;
         }
+    }
+
+    /**
+     * Ab v1.9.5: Darf der Taster gerade entschärfen? Leer = ja, sonst der Grund.
+     * Einstellung "Taster entschärft": 0 immer, 1 nur mit berechtigtem Handy im WLAN, 2 nur nachts die Haustür freigeben.
+     * Unscharf und Ausgangsverzögerung abbrechen geht immer (dabei wird nichts entschärft, was scharf ist).
+     */
+    private function ButtonDisarmBlocked(): string
+    {
+        $state = $this->GetVar('Zustand');
+        if ($state === self::S_DISARMED || $state === self::S_EXIT) {
+            return '';
+        }
+        switch ($this->Cfg('ButtonDisarmMode')) {
+            case 1:
+                if ($this->PresenceValue('BerechtigtImWLAN') === true || $this->AuthorizedArrival() !== '') {
+                    return '';
+                }
+                $pid = $this->ReadPropertyInteger('PresenceInstance');
+                if ($pid > 0 && IPS_InstanceExists($pid) && function_exists('APRES_Refresh') && $this->PresenceValue('Verbindung') !== false) {
+                    @APRES_Refresh($pid);
+                    if ($this->PresenceValue('BerechtigtImWLAN') === true || $this->AuthorizedArrival() !== '') {
+                        return '';
+                    }
+                }
+                return 'kein berechtigtes Handy im WLAN';
+            case 2:
+                if ($state === self::S_ENTRY && $this->ReadAttributeInteger('ArmedFrom') === self::S_NIGHT) {
+                    return '';
+                }
+                return 'der Taster gibt nur nachts die Haustür frei';
+        }
+        return '';
     }
 
     // ---------------------------------------------------------------- Eingangsverzögerung
@@ -789,6 +952,8 @@ class Alarmzentrale extends IPSModule
         // nicht im WLAN. Dann gilt die Wartezeit der Anwesenheit statt der kurzen Eingangsverzögerung.
         // Entschärft wird trotzdem nur, wenn das WLAN kommt (oder per Quittieren).
         $zone = $from === self::S_VACATION ? ['', 0] : $this->ExpectedArrival();
+        // Ab v1.9.5 höchstens 10 Minuten: Die lange Wartezeit gilt für jeden, der in dieser Zeit die Tür öffnet.
+        $zone[1] = min(600, $zone[1]);
         $extra = '';
         if ($zone[1] > $delay) {
             $extra = ', ' . $zone[0] . ' im Umfeld: Wartezeit bis ' . date('H:i:s', time() + $zone[1]) . ' statt ' . $delay . ' s';
@@ -817,7 +982,8 @@ class Alarmzentrale extends IPSModule
             return;
         }
         $pid = $this->ReadPropertyInteger('PresenceInstance');
-        if ($pid > 0 && IPS_InstanceExists($pid) && function_exists('APRES_Refresh')) {
+        // Bei gestörter WLAN-Quelle nicht alle 3 s aktiv nachfragen (jeder Versuch hängt bis zum Timeout).
+        if ($pid > 0 && IPS_InstanceExists($pid) && function_exists('APRES_Refresh') && $this->PresenceValue('Verbindung') !== false) {
             @APRES_Refresh($pid);
         }
         $who = $this->AuthorizedArrival();
@@ -891,7 +1057,15 @@ class Alarmzentrale extends IPSModule
             if (!in_array($key, $locked, true)) {
                 $locked[] = $key;
                 $this->WriteAttributeString('Locked', json_encode($locked));
-                $lockedNames = array_filter(array_map(fn ($s) => in_array($s['vid'], $locked, true) ? $s['name'] : null, $this->GetSensors()));
+                $lockedNames = [];
+                foreach ($this->GetSensors() as $s) {
+                    if (in_array($s['vid'], $locked, true)) {
+                        $lockedNames[] = $s['name'];
+                    }
+                    if (in_array(-$s['vid'], $locked, true)) {
+                        $lockedNames[] = 'Sabotage ' . $s['name'];
+                    }
+                }
                 $this->SetVar('GesperrteMelder', implode(', ', $lockedNames));
                 $this->AddLog($name . ' nach ' . $max . ' Auslösungen gesperrt bis zum Entschärfen', 'fault');
                 $this->Notify('info', 'Melder gesperrt', $name . ' hat ' . $max . '-mal ausgelöst und wird bis zum Entschärfen ignoriert.');
@@ -913,11 +1087,14 @@ class Alarmzentrale extends IPSModule
         if ($this->Cfg('AlarmAllLights')) {
             $this->Simulation('AllLightsOn');
         }
-        $this->SetTimerInterval('AlarmDone', max(10, $this->Cfg('AlarmDuration')) * 1000);
+        $duration = max(10, $this->Cfg('AlarmDuration'));
+        $this->WriteAttributeInteger('AlarmEnd', time() + $duration);
+        $this->SetTimerInterval('AlarmDone', $duration * 1000);
         $this->AddLog('ALARM: ' . $reason, 'alarm');
+        // Ab v1.9.5 zuerst der Anruf: Mitteilungen können bei gestörtem Internet je Weg einige Sekunden hängen.
+        $this->StartCallChain($reason);
         $this->Camera('alarm', 'ALARM: ' . $reason, $this->SensorPreset(abs($key)));
         $this->Notify('alarm', 'ALARM', 'ALARM: ' . $reason);
-        $this->StartCallChain($reason);
         $this->Announce('Alarm', ['melder' => $name]);
     }
 
@@ -1021,6 +1198,7 @@ class Alarmzentrale extends IPSModule
     {
         $this->SetTimerInterval('PendingArm', $seconds * 1000);
         $this->WriteAttributeBoolean('PendingArmActive', $seconds > 0);
+        $this->WriteAttributeInteger('PendingArmEnd', $seconds > 0 ? time() + $seconds : 0);
     }
 
     private function OnPendingArm(): void
@@ -1041,17 +1219,33 @@ class Alarmzentrale extends IPSModule
         $was = $this->ReadAttributeBoolean('NightActive');
         $auto = $this->Cfg('NightAuto');
 
+        $state = $this->GetVar('Zustand');
+        // Alarm oder Eingangsverzögerung aus der Nacht heraus: danach geht es zurück in "Nacht scharf".
+        $night = $state === self::S_NIGHT || (in_array($state, [self::S_ENTRY, self::S_ALARM], true) && $this->ReadAttributeInteger('ArmedFrom') === self::S_NIGHT);
+
         if ($in && !$was) {
             $this->WriteAttributeBoolean('NightActive', true);
             $this->WriteAttributeBoolean('NightWarned', false);
-            if ($auto && $this->GetVar('Zustand') === self::S_DISARMED && $this->PresenceValue('Anwesend') !== false) {
-                $this->Arm(self::M_NIGHT, 'Zeitplan');
+            if ($auto && $state === self::S_DISARMED && $this->PresenceValue('Anwesend') !== false) {
+                if ($this->GetVar('Gastmodus') && $this->Cfg('GuestBlocksNight')) {
+                    $this->AddLog('Nacht-Zeitplan: Gastmodus an, nicht scharf geschaltet', 'arm');
+                } else {
+                    $this->Arm(self::M_NIGHT, 'Zeitplan');
+                }
+            } elseif ($auto && $night) {
+                // Schon von Hand Nacht scharf: Der Zeitplan beendet diese Nacht am Morgen.
+                $this->WriteAttributeBoolean('NightBySchedule', true);
             }
         } elseif (!$in && $was) {
             $this->WriteAttributeBoolean('NightActive', false);
-            if ($auto && $this->GetVar('Zustand') === self::S_NIGHT) {
-                $this->Disarm('Zeitplan: Nacht vorbei');
+            if ($auto && $night) {
+                $this->WriteAttributeBoolean('NightBySchedule', true);
             }
+        }
+        // Ab v1.9.5: Nacht vorbei, aber (wieder) Nacht scharf, z. B. weil um das Nachtende ein Alarm lief oder
+        // das Nachtende verstellt wurde: jetzt nachholen. Eine tagsüber von Hand geschaltete Nacht bleibt.
+        if (!$in && $auto && $this->ReadAttributeBoolean('NightBySchedule') && $this->GetVar('Zustand') === self::S_NIGHT) {
+            $this->Disarm('Zeitplan: Nacht vorbei');
         }
 
         if ($auto && !$in && $this->Cfg('NightPrewarn') && !$this->ReadAttributeBoolean('NightWarned')) {
@@ -1130,8 +1324,11 @@ class Alarmzentrale extends IPSModule
         if (count($all) > 1) {
             $faults[] = 'Mehrere Alarmzentralen (IDs ' . implode(', ', $all) . '), bitte nur eine behalten und in Visus verlinken';
         }
+        if ($this->Cfg('MonitorInternet') && $this->ReadAttributeInteger('InternetFails') >= 2) {
+            $faults[] = 'Internet nicht erreichbar (Telegram, Pushover, Alexa und Alarmanruf betroffen)';
+        }
         foreach ($this->GetSensors() as $s) {
-            foreach ($this->FindMaintenance($s['vid']) as $m) {
+            foreach ($this->Maintenance($s['vid']) as $m) {
                 $value = GetValue($m['vid']);
                 if ($m['kind'] === 'battery' && $this->Cfg('MonitorBattery') && $value) {
                     $faults[] = 'Batterie leer: ' . $s['name'];
@@ -1154,8 +1351,47 @@ class Alarmzentrale extends IPSModule
         }
         if (count($new) > 0) {
             $this->AddLog('Störung: ' . implode(', ', $new), 'fault');
-            $this->Notify('info', 'Störung Alarmanlage', implode(', ', $new));
+            // Ab v1.9.5: Funk- und Internetstörungen höchstens einmal pro Stunde melden (flatternde Verbindung).
+            $notified = json_decode($this->ReadAttributeString('FaultNotified'), true) ?: [];
+            $send = [];
+            foreach ($new as $fault) {
+                $flaps = str_starts_with($fault, 'Nicht erreichbar') || str_starts_with($fault, 'Internet');
+                if (!$flaps || (int) ($notified[$fault] ?? 0) <= time() - 3600) {
+                    $send[] = $fault;
+                    $notified[$fault] = time();
+                }
+            }
+            $notified = array_filter($notified, fn ($t) => $t > time() - 86400);
+            $this->WriteAttributeString('FaultNotified', json_encode($notified));
+            if (count($send) > 0) {
+                $this->Notify('info', 'Störung Alarmanlage', implode(', ', $send));
+            }
         }
+    }
+
+    /**
+     * Ab v1.9.5: Internet prüfen (alle 2 Minuten, Watchdog). Ohne Internet gehen weder Telegram noch Pushover,
+     * Alexa oder der Alarmanruf über die FRITZ!Box. Störung erst nach zwei Fehlversuchen hintereinander.
+     */
+    private function CheckInternet(): void
+    {
+        if (!$this->Cfg('MonitorInternet')) {
+            $this->WriteAttributeInteger('InternetFails', 0);
+            return;
+        }
+        if (time() - $this->ReadAttributeInteger('InternetChecked') < 110) {
+            return;
+        }
+        $this->WriteAttributeInteger('InternetChecked', time());
+        $host = trim($this->ReadPropertyString('InternetHost'));
+        $host = $host !== '' ? $host : 'api.telegram.org';
+        [$code] = $this->Curl(preg_match('#^https?://#i', $host) ? $host : 'https://' . $host, [
+            CURLOPT_NOBODY         => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_TIMEOUT        => 5
+        ]);
+        $this->WriteAttributeInteger('InternetFails', $code > 0 ? 0 : $this->ReadAttributeInteger('InternetFails') + 1);
     }
 
     // ---------------------------------------------------------------- Countdown, Hinweislicht
@@ -1360,7 +1596,6 @@ class Alarmzentrale extends IPSModule
         return false;
     }
 
-    /** Rollladen unten oder in Schlitzstellung: Level kleiner oder gleich Schwellwert. */
     /** Urlaub laut deiner eigenen Urlaubsvariable (optional). */
     private function ExternalVacation(): bool
     {
@@ -1413,6 +1648,7 @@ class Alarmzentrale extends IPSModule
         return count(array_intersect($tokens, $allowed)) > 0;
     }
 
+    /** Rollladen unten oder in Schlitzstellung: Level kleiner oder gleich Schwellwert. */
     private function ShutterClosed(array $s): bool
     {
         if ($s['shutter'] <= 0 || !IPS_VariableExists($s['shutter']) || !$this->SeasonAllowsException()) {
@@ -1431,6 +1667,26 @@ class Alarmzentrale extends IPSModule
             return IPS_GetVariableProfile($profile)['MaxValue'] > 1.0;
         }
         return $var['VariableType'] === VARIABLETYPE_INTEGER;
+    }
+
+    /** Wartungsvariablen aller Melder einmal suchen und im Attribut merken (ab v1.9.5). */
+    private function BuildMaintenanceMap(): void
+    {
+        $map = [];
+        foreach ($this->GetSensors() as $s) {
+            $map[(string) $s['vid']] = $this->FindMaintenance($s['vid']);
+        }
+        $this->WriteAttributeString('MaintMap', json_encode($map));
+    }
+
+    /** Gemerkte Wartungsvariablen eines Melders; fehlt der Eintrag, wird gesucht. */
+    private function Maintenance(int $vid): array
+    {
+        $map = json_decode($this->ReadAttributeString('MaintMap'), true);
+        if (!is_array($map) || !array_key_exists((string) $vid, $map)) {
+            return $this->FindMaintenance($vid);
+        }
+        return array_values(array_filter($map[(string) $vid], fn ($m) => IPS_VariableExists((int) $m['vid'])));
     }
 
     /** Sucht Sabotage-, Batterie- und Erreichbarkeitsvariablen des Geräts (gleicher Kanal und Kanal 0). */
@@ -1528,7 +1784,6 @@ class Alarmzentrale extends IPSModule
         return ($vid === false) ? 0 : (int) $vid;
     }
 
-    /** Wert einer Variable der Anwesenheit, oder null wenn nicht vorhanden. */
     /** Text für die Störung der WLAN-Quelle der Anwesenheit (FRITZ!Box oder UniFi). */
     private function PresenceSourceText(): string
     {
@@ -1537,6 +1792,7 @@ class Alarmzentrale extends IPSModule
         return $text !== '' && str_contains($text, 'nicht erreichbar') ? $text : 'FRITZ!Box nicht erreichbar';
     }
 
+    /** Wert einer Variable der Anwesenheit, oder null wenn nicht vorhanden. */
     private function PresenceValue(string $ident): ?bool
     {
         $vid = $this->PresenceVar($ident);
@@ -1583,15 +1839,6 @@ class Alarmzentrale extends IPSModule
         }
     }
 
-    private function TimeOfDay(string $json): int
-    {
-        $t = json_decode($json, true);
-        if (!is_array($t)) {
-            return 0;
-        }
-        return ((int) ($t['hour'] ?? 0)) * 3600 + ((int) ($t['minute'] ?? 0)) * 60;
-    }
-
     // ---------------------------------------------------------------- Benachrichtigung, Protokoll
 
     private function Notify(string $level, string $title, string $text, int $pushTarget = 0): void
@@ -1603,6 +1850,7 @@ class Alarmzentrale extends IPSModule
             return;
         }
         $alarm = $level === 'alarm';
+        $warn = $level === 'warn';
         // Alarm und Warnungen (Eingangsverzögerung, Quittiert, Scharf trotz Störung) laufen über "bei Alarm",
         // alles andere über "bei Hinweisen". Je Meldeweg einzeln schaltbar.
         $group = ($alarm || $level === 'warn') ? 'Alarm' : 'Info';
@@ -1616,9 +1864,9 @@ class Alarmzentrale extends IPSModule
             if ($visu > 0 && IPS_InstanceExists($visu)) {
                 try {
                     if ($this->ReadPropertyInteger('PushType') === 0) {
-                        VISU_PostNotificationEx($visu, mb_substr($title, 0, 32), mb_substr($text, 0, 256), $alarm ? 'Alert' : 'Information', $alarm ? 'siren' : '', $target);
+                        VISU_PostNotificationEx($visu, mb_substr($title, 0, 32), mb_substr($text, 0, 256), $alarm ? 'Alert' : ($warn ? 'Warning' : 'Information'), $alarm ? 'siren' : ($warn ? 'bell' : ''), $target);
                     } else {
-                        WFC_PushNotification($visu, mb_substr($title, 0, 32), mb_substr($text, 0, 256), $alarm ? 'alarm' : '', $target);
+                        WFC_PushNotification($visu, mb_substr($title, 0, 32), mb_substr($text, 0, 256), $alarm ? 'alarm' : ($warn ? 'bell' : ''), $target);
                     }
                     $sent[] = 'App';
                 } catch (Throwable $e) {
@@ -1632,7 +1880,8 @@ class Alarmzentrale extends IPSModule
 
         if ($this->TelegramReady() && $this->Cfg('Telegram' . $group)) {
             $tried = true;
-            $error = $this->SendTelegramText($title . "\n" . $text, !$alarm);
+            // Ab v1.9.5 nur Hinweise lautlos; Warnungen (z. B. Eingangsverzögerung) mit Ton.
+            $error = $this->SendTelegramText($title . "\n" . $text, $level === 'info');
             if ($error === '') {
                 $sent[] = 'Telegram';
             } else {
@@ -1647,7 +1896,7 @@ class Alarmzentrale extends IPSModule
                 'user'     => $this->ReadPropertyString('PushoverUser'),
                 'title'    => $title,
                 'message'  => $text,
-                'priority' => $alarm ? '2' : '0'
+                'priority' => $alarm ? '2' : ($warn ? '1' : '0')
             ];
             if ($alarm) {
                 $data['retry'] = '60';
@@ -1744,7 +1993,8 @@ class Alarmzentrale extends IPSModule
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => http_build_query($data),
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT        => 10
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_TIMEOUT        => 8
         ]);
         if ($code === 0 || $code >= 400) {
             $this->LogMessage('Benachrichtigung fehlgeschlagen (' . parse_url($url, PHP_URL_HOST) . ', HTTP ' . $code . ')', KL_WARNING);
@@ -1762,15 +2012,18 @@ class Alarmzentrale extends IPSModule
      */
     private function AddLog(string $text, string $category = 'info'): void
     {
-        $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
-        array_unshift($log, [time(), $text, $category]);
-        $log = array_slice($log, 0, 200);
-        $this->WriteAttributeString('Log', json_encode($log));
-        $this->SendDebug('Protokoll', $text, 0);
-        if (!in_array($category, ['info', 'presence', 'sensor', 'message', 'bell', 'simulation', 'camera', 'resolved'], true)) {
-            $this->SetVar('LetztesEreignis', date('d.m. H:i', time()) . ' ' . $text);
-        }
-        $this->RenderLog();
+        // Eigene kurze Sperre: Einträge kommen auch von Anwesenheit, Kamera und Simulation (ab v1.9.5 ohne Verlust).
+        $this->WithLock('Protokoll', function () use ($text, $category) {
+            $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
+            array_unshift($log, [time(), $text, $category]);
+            $log = array_slice($log, 0, 200);
+            $this->WriteAttributeString('Log', json_encode($log));
+            $this->SendDebug('Protokoll', $text, 0);
+            if (!in_array($category, ['info', 'presence', 'sensor', 'message', 'bell', 'simulation', 'camera', 'resolved'], true)) {
+                $this->SetVar('LetztesEreignis', date('d.m. H:i', time()) . ' ' . $text);
+            }
+            $this->RenderLog();
+        }, 5000);
     }
 
     private function RenderLog(): void
@@ -1908,6 +2161,11 @@ class Alarmzentrale extends IPSModule
         }
         $this->IntegerProfile('ALARM.TrotzdemScharf', '', [[1, 'Trotzdem scharf schalten', 'Lock', 0xFF2E7E]]);
         $this->IntegerProfile('ALARM.ProtokollLeeren', '', [[1, 'Protokoll leeren', 'Close', -1]]);
+        $this->IntegerProfile('ALARM.TasterModus', '', [
+            [0, 'Immer entschärfen', 'LockOpen', -1],
+            [1, 'Nur mit Handy im WLAN', 'Network', -1],
+            [2, 'Nur nachts Haustür freigeben', 'Moon', -1]
+        ]);
         $this->IntegerProfile('ALARM.AlexaModus', '', [
             [0, 'Je nach Nachtzeit', 'Clock', -1],
             [1, 'Abwesend', 'Lock', -1],
@@ -1995,6 +2253,7 @@ class Alarmzentrale extends IPSModule
             'CfgOpenWindowWait' => 'Scharfschalten',
             'CfgAlarmDuration' => 'Scharfschalten',
             'CfgMaxFalseTriggers' => 'Scharfschalten',
+            'CfgButtonDisarmMode' => 'Scharfschalten',
             'CfgNightAuto' => 'Nacht',
             'CfgNightStart' => 'Nacht',
             'CfgNightEnd' => 'Nacht',
@@ -2003,11 +2262,13 @@ class Alarmzentrale extends IPSModule
             'CfgWeekendEnd' => 'Nacht',
             'CfgNightPrewarn' => 'Nacht',
             'CfgShutterThreshold' => 'Nacht',
+            'CfgGuestBlocksNight' => 'Nacht',
             'CfgMonitorSabotage' => 'Ueberwachung',
             'CfgMonitorBattery' => 'Ueberwachung',
             'CfgMonitorUnreach' => 'Ueberwachung',
             'CfgWarnOnArm' => 'Ueberwachung',
             'CfgSabotageAlwaysAlarm' => 'Ueberwachung',
+            'CfgMonitorInternet' => 'Ueberwachung',
             'CfgHintLightEnabled' => 'Ueberwachung',
             'CfgHintBlinkInterval' => 'Ueberwachung',
             'CfgAlarmAllLights' => 'Ueberwachung',
@@ -2165,6 +2426,9 @@ class Alarmzentrale extends IPSModule
             'MonitorUnreach'    => ['bool', 'Funkverbindung überwachen', '~Switch'],
             'WarnOnArm'         => ['bool', 'Warnung bei Störung beim Scharfschalten', '~Switch'],
             'SabotageAlwaysAlarm' => ['bool', 'Sabotage löst auch unscharf Alarm aus', '~Switch'],
+            'MonitorInternet'   => ['bool', 'Internet überwachen', '~Switch'],
+            'ButtonDisarmMode'  => ['int', 'Taster entschärft', 'ALARM.TasterModus'],
+            'GuestBlocksNight'  => ['bool', 'Gastmodus sperrt auch Nacht-Zeitplan', '~Switch'],
             'LogSize'           => ['int', 'Einträge', $this->SettingSlider(10, 200, 10, '')],
             'LogDetails'        => ['bool', 'Mit Details', '~Switch'],
             'LogPresence'       => ['bool', 'Anwesenheit (kommt/geht)', '~Switch'],

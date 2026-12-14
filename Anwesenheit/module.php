@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/SettingsTrait.php';
+require_once __DIR__ . '/../libs/LockTrait.php';
 
 /**
  * Anwesenheit über das WLAN: UniFi-Controller (ab v1.9) oder FRITZ!Box (Modul "FritzBox" von Nall-chan).
@@ -29,6 +30,10 @@ require_once __DIR__ . '/../libs/SettingsTrait.php';
 class Anwesenheit extends IPSModule
 {
     use SettingsTrait;
+    use LockTrait;
+
+    /** Meldungen an die Alarmzentrale, die erst nach dem Lösen der Sperre verschickt werden (ab v1.9.5). */
+    private array $alarmQueue = [];
 
     private const SOURCE_FRITZ = 0;
     private const SOURCE_UNIFI = 1;
@@ -68,6 +73,7 @@ class Anwesenheit extends IPSModule
         $this->RegisterPropertyString('GeoZone', '');
         $this->RegisterAttributeString('HookGeo', '{}');
         $this->RegisterAttributeString('HookRegistered', '');
+        $this->RegisterAttributeString('HookFails', '{}');
 
         $this->RegisterPropertyInteger('LogSize', 100);
         $this->RegisterPropertyBoolean('LogWlan', true);
@@ -319,6 +325,13 @@ class Anwesenheit extends IPSModule
      */
     public function MarkForgotten(): string
     {
+        $names = $this->WithLock('Anwesenheit', fn () => $this->DoMarkForgotten());
+        $this->FlushAlarmQueue();
+        return $names;
+    }
+
+    private function DoMarkForgotten(): string
+    {
         $state = $this->GetState();
         $names = [];
         foreach ($this->GetPersonList() as $p) {
@@ -350,7 +363,29 @@ class Anwesenheit extends IPSModule
         return $this->ActiveSource()[0];
     }
 
+    /**
+     * Ab v1.9.5 gesperrt: Timer, Variablen-Ereignisse, aktive Abfrage und WebHook laufen sonst gleichzeitig
+     * und überschreiben sich den Personenstand. Meldungen an die Alarmzentrale gehen erst nach dem Lösen raus.
+     */
     private function Evaluate(array $override): void
+    {
+        $this->WithLock('Anwesenheit', fn () => $this->EvaluateLocked($override));
+        $this->FlushAlarmQueue();
+    }
+
+    private function FlushAlarmQueue(): void
+    {
+        if ($this->InLock('Anwesenheit')) {
+            return;
+        }
+        $queue = $this->alarmQueue;
+        $this->alarmQueue = [];
+        foreach ($queue as $text) {
+            $this->SendToAlarm($text);
+        }
+    }
+
+    private function EvaluateLocked(array $override): void
     {
         $persons = $this->GetPersonList();
         $state = $this->GetState();
@@ -559,12 +594,14 @@ class Anwesenheit extends IPSModule
      */
     private function AddLog(string $text, string $category): void
     {
-        $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
-        array_unshift($log, [time(), $text, $category]);
-        $log = array_slice($log, 0, 500);
-        $this->WriteAttributeString('Log', json_encode($log));
-        $this->SendDebug('Protokoll', $text, 0);
-        $this->RenderLog();
+        $this->WithLock('Protokoll', function () use ($text, $category) {
+            $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
+            array_unshift($log, [time(), $text, $category]);
+            $log = array_slice($log, 0, 500);
+            $this->WriteAttributeString('Log', json_encode($log));
+            $this->SendDebug('Protokoll', $text, 0);
+            $this->RenderLog();
+        }, 5000);
     }
 
     private function RenderLog(): void
@@ -603,6 +640,15 @@ class Anwesenheit extends IPSModule
 
     /** Wichtige Ereignisse zusätzlich ins Protokoll jeder Alarmzentrale, die diese Instanz nutzt. */
     private function ToAlarm(string $text): void
+    {
+        if ($this->InLock('Anwesenheit')) {
+            $this->alarmQueue[] = $text;
+            return;
+        }
+        $this->SendToAlarm($text);
+    }
+
+    private function SendToAlarm(string $text): void
     {
         if (!$this->Cfg('LogToAlarm') || !function_exists('ALARM_LogEvent')) {
             return;
@@ -834,13 +880,36 @@ class Anwesenheit extends IPSModule
             $this->AddLog('Geofence-Aufruf abgelehnt: im Modul sind Benutzer/Passwort nicht eingetragen (' . $detail . ')', 'fault');
             return;
         }
-        if ((string) ($_SERVER['PHP_AUTH_USER'] ?? '') !== $user || (string) ($_SERVER['PHP_AUTH_PW'] ?? '') !== $pass) {
+        // Ab v1.9.5: Nach 5 Fehlversuchen in 10 Minuten ist der WebHook 15 Minuten gesperrt (gegen Passwort-Raten).
+        $fails = json_decode($this->ReadAttributeString('HookFails'), true) ?: [];
+        $now = time();
+        if ((int) ($fails['until'] ?? 0) > $now) {
+            http_response_code(429);
+            echo 'Zu viele Fehlversuche, bitte später erneut.';
+            return;
+        }
+        // Zeitkonstanter Vergleich, damit sich das Passwort nicht über die Antwortzeit erraten lässt.
+        if (!hash_equals($user, (string) ($_SERVER['PHP_AUTH_USER'] ?? '')) || !hash_equals($pass, (string) ($_SERVER['PHP_AUTH_PW'] ?? ''))) {
             header('WWW-Authenticate: Basic Realm="Alarmanlage Geofence"');
             http_response_code(401);
             echo 'Anmeldung erforderlich';
+            if ((int) ($fails['first'] ?? 0) < $now - 600) {
+                $fails = ['n' => 0, 'first' => $now, 'until' => 0];
+            }
+            $fails['n'] = (int) ($fails['n'] ?? 0) + 1;
             $sent = isset($_SERVER['PHP_AUTH_USER']) ? 'Benutzer „' . $_SERVER['PHP_AUTH_USER'] . '“ oder Passwort falsch' : 'ohne Anmeldung';
-            $this->AddLog('Geofence-Aufruf abgelehnt: ' . $sent . ' (' . $detail . ')', 'fault');
+            if ($fails['n'] >= 5) {
+                $fails['until'] = $now + 900;
+                $this->AddLog('Geofence-WebHook 15 min gesperrt: ' . $fails['n'] . ' Fehlversuche in 10 min (zuletzt ' . $sent . ')', 'fault');
+            } elseif ($fails['n'] <= 2) {
+                // Nur die ersten Fehlversuche einzeln, damit Fehlaufrufe das Protokoll nicht fluten.
+                $this->AddLog('Geofence-Aufruf abgelehnt: ' . $sent . ' (' . $detail . ')', 'fault');
+            }
+            $this->WriteAttributeString('HookFails', json_encode($fails));
             return;
+        }
+        if (($fails['n'] ?? 0) > 0) {
+            $this->WriteAttributeString('HookFails', '{}');
         }
 
         // Person
@@ -882,22 +951,27 @@ class Anwesenheit extends IPSModule
             return;
         }
 
-        $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
-        $hook = is_array($hook) ? $hook : [];
-        $first = !isset($hook[$person['mac']]);
-        $hook[$person['mac']] = [$inside, time()];
-        $this->WriteAttributeString('HookGeo', json_encode($hook));
+        $first = $this->WithLock('Anwesenheit', function () use ($person, $inside) {
+            $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
+            $hook = is_array($hook) ? $hook : [];
+            $first = !isset($hook[$person['mac']]);
+            $hook[$person['mac']] = [$inside, time()];
+            $this->WriteAttributeString('HookGeo', json_encode($hook));
+            return $first;
+        });
         $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone ' . ($zone !== '' ? '„' . $zone . '“ ' : '') . ($inside ? 'betreten' : 'verlassen') . ' (' . $detail . ')', 'hook');
         echo 'OK: ' . $person['name'] . ' ' . ($inside ? 'im Umfeld' : 'nicht im Umfeld');
         if ($first) {
             $this->MaintainVariable('U' . $person['mac'], $person['name'] . ' im Umfeld', VARIABLETYPE_BOOLEAN, '~Presence', 250, true);
         }
         // Jeder Aufruf ist ein echtes Ereignis: auch der erste zählt als Wechsel (z. B. Ankunft erwartet).
-        $state = $this->GetState();
-        if (isset($state[$person['mac']]) && (!array_key_exists('geo', $state[$person['mac']]) || $state[$person['mac']]['geo'] === null)) {
-            $state[$person['mac']]['geo'] = !$inside;
-            $this->WriteAttributeString('PersonState', json_encode($state));
-        }
+        $this->WithLock('Anwesenheit', function () use ($person, $inside) {
+            $state = $this->GetState();
+            if (isset($state[$person['mac']]) && (!array_key_exists('geo', $state[$person['mac']]) || $state[$person['mac']]['geo'] === null)) {
+                $state[$person['mac']]['geo'] = !$inside;
+                $this->WriteAttributeString('PersonState', json_encode($state));
+            }
+        });
         $this->Evaluate([]);
     }
 
@@ -1268,7 +1342,7 @@ class Anwesenheit extends IPSModule
             'FritzReserve'   => ['bool', 'Einstellung: FRITZ!Box als Reserve, wenn UniFi ausfällt', '~Switch'],
             'UseGeofence'    => ['bool', 'Einstellung: Geofence nutzen', '~Switch'],
             'GeofenceBridge' => ['int', 'Einstellung: Geofence überbrückt WLAN-Ausfall längstens (0 = unbegrenzt)', $this->SettingSlider(0, 240, 5, ' min', 'clock')],
-            'ZoneArrivalWait' => ['int', 'Einstellung: Wartezeit nach Ankunft im Umfeld (0 = aus)', $this->SettingSlider(0, 30, 1, ' min', 'clock')],
+            'ZoneArrivalWait' => ['int', 'Einstellung: Wartezeit nach Ankunft im Umfeld (0 = aus)', $this->SettingSlider(0, 10, 1, ' min', 'clock')],
             'MaxDataAge'     => ['int', 'Einstellung: Störung, wenn FRITZ!Box-Daten älter als', $this->SettingSlider(0, 120, 1, ' min', 'clock')],
             'LogSize'    => ['int', 'Einstellung: Protokoll Einträge', $this->SettingSlider(10, 500, 10, '')],
             'LogWlan'    => ['bool', 'Einstellung: Protokoll mit WLAN-Aussetzern', '~Switch'],

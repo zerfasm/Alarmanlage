@@ -48,6 +48,8 @@ Die Variable **Modus** (0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub) ist in der Ap
 - Zum Ende wird unscharf geschaltet.
 - Verlässt nachts die letzte Person das Haus, wechselt die Anlage auf Abwesend.
 - Geschaltet wird nur beim Wechsel der Uhrzeit. Schaltest du nachts von Hand unscharf, bleibt die Anlage unscharf.
+- Ab v1.9.5 wird das Unscharfschalten am Morgen nachgeholt, wenn um das Nachtende gerade ein Alarm oder eine Eingangsverzögerung lief oder das Nachtende nachts verstellt wurde. Ein „Änderungen übernehmen“ oder Neustart in der Minute des Nachtwechsels verschluckt nichts mehr. Eine tagsüber von Hand geschaltete Nacht bleibt wie bisher.
+- Schalter „Gastmodus sperrt auch Nacht-Zeitplan“ (ab v1.9.5, Standard aus): Mit Gastmodus wird nachts dann nicht automatisch scharf geschaltet.
 
 **Schlafzimmerfenster:** Hinterlegst du beim Fensterkontakt die `LEVEL`-Variable des Rollladens, gilt im Nachtmodus:
 
@@ -58,10 +60,15 @@ Die Variable **Modus** (0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub) ist in der Ap
 
 - Kam ein berechtigtes Handy in den letzten 5 min an, ist die Haustür ohne Countdown frei. Nachts bleibt die Anlage für alle Fenster scharf, Abwesend wird unscharf.
 - Sonst läuft die Eingangsverzögerung. Erscheint das Handy oder wird der Taster gedrückt, gilt dasselbe. Ohne beides löst nach 30 s der Alarm aus.
+- **Taster entschärft** (ab v1.9.5): „Immer“ (Standard, wie bisher), „Nur mit berechtigtem Handy im WLAN“ oder „Nur nachts die Haustür freigeben“. Hängt der Taster innen an der Haustür, empfiehlt sich „Nur mit Handy im WLAN“: Sonst kann auch ein Einbrecher in der Eingangsverzögerung entschärfen. Ein abgelehnter Tastendruck steht im Protokoll und kommt als Warnung aufs Handy.
 
 **Sperre:** Löst ein Melder in einer Scharf-Phase öfter als eingestellt aus (Standard 3), wird er bis zum Entschärfen ignoriert. Du bekommst einen Push, und der Melder erscheint in „Gesperrte Melder“.
 
-**Störungen:** Die Anlage meldet leere Batterien (`LOW_BAT`/`LOWBAT`), nicht erreichbare Geräte (`UNREACH`) und Sabotage (`SABOTAGE`, `ERROR_SABOTAGE` oder `ERROR` = 7). Sabotage löst ab v1.4 auch im unscharfen Zustand Alarm aus (Schalter „Sabotage löst auch unscharf Alarm aus“). Während der Ausgangsverzögerung gibt es ebenfalls Alarm, danach wird die Anlage fertig scharf. Beim Scharfschalten warnt die Anlage per Push, wenn gerade eine Störung besteht (z. B. „Batterie leer: Küche“); scharf wird sie trotzdem. Diese Warnung kommt auch, wenn „Hinweise senden“ aus ist. Sie meldet auch, wenn die RaspberryMatic (HomeMatic Socket) oder die FRITZ!Box nicht erreichbar ist. Die Wartungsvariablen werden automatisch gefunden, auch im Kanal 0 des Geräts.
+**Störungen:** Die Anlage meldet leere Batterien (`LOW_BAT`/`LOWBAT`), nicht erreichbare Geräte (`UNREACH`) und Sabotage (`SABOTAGE`, `ERROR_SABOTAGE` oder `ERROR` = 7). Sabotage löst ab v1.4 auch im unscharfen Zustand Alarm aus (Schalter „Sabotage löst auch unscharf Alarm aus“). Während der Ausgangsverzögerung gibt es ebenfalls Alarm, danach wird die Anlage fertig scharf. Beim Scharfschalten warnt die Anlage per Push, wenn gerade eine Störung besteht (z. B. „Batterie leer: Küche“); scharf wird sie trotzdem. Diese Warnung kommt auch, wenn „Hinweise senden“ aus ist. Sie meldet auch, wenn die RaspberryMatic (HomeMatic Socket) oder die FRITZ!Box nicht erreichbar ist. Die Wartungsvariablen werden automatisch gefunden, auch im Kanal 0 des Geräts (ab v1.9.5 einmal beim Übernehmen, danach gemerkt). Ab v1.9.5 prüft die Anlage alle 2 Minuten das Internet (Prüfadresse Standard `api.telegram.org`, Schalter „Internet überwachen“) und meldet nach zwei Fehlversuchen „Internet nicht erreichbar“. Funk- und Internetstörungen kommen höchstens einmal pro Stunde als Mitteilung, auch wenn die Verbindung flattert (im Protokoll steht jeder Wechsel).
+
+**Neustart von Symcon (ab v1.9.5):** Läuft gerade eine Ausgangs- oder Eingangsverzögerung, ein Alarm, ein verzögertes Scharfschalten oder die Anrufkette, macht die Anlage nach dem Neustart mit der Restzeit weiter. Ist die Zeit inzwischen abgelaufen, wird der Schritt sofort abgeschlossen (z. B. scharf geschaltet oder Alarm beendet).
+
+**Gleichzeitige Abläufe (ab v1.9.5):** Symcon arbeitet Timer, Melder, App und andere Module parallel ab. Alle Module sperren deshalb ihre Zustandswechsel kurz gegeneinander. Bekommt ein Ablauf die Sperre nicht binnen 20 s, läuft er trotzdem (Warnung im Meldungen-Log), damit nie ein Alarm verschluckt wird.
 
 ## Deine eigenen Variablen verknüpfen (optional)
 
@@ -180,6 +187,7 @@ Der **Ausgang Alarmanruf** bleibt wie bisher erhalten. Nutzt du den eingebauten 
 - **Push an die Symcon-App:** über `VISU_PostNotificationEx` der Kachel-Visualisierung, wahlweise `WFC_PushNotification` für das alte WebFront. Das braucht ein gültiges Abo und ein in Symcon registriertes Handy.
 - **Telegram:** Bot-Token und Chat-IDs.
 - **Pushover (optional):** Ein Alarm geht mit Priorität 2 raus und wird wiederholt, bis jemand bestätigt.
+- **Warnungen mit Ton (ab v1.9.5):** Eingangsverzögerung, „Quittiert“, „Scharf trotz Störung“ und „Taster abgelehnt“ kommen in Telegram mit Ton, in der App mit Warn-Symbol und bei Pushover mit hoher Priorität. Nur Hinweise sind lautlos. Beim Alarm startet zuerst die Anrufkette, dann gehen die Mitteilungen raus (je Weg höchstens 8 s Wartezeit).
 - **Welcher Weg was meldet (ab v1.9.4):** Je Weg zwei Schalter, „bei Alarm“ (auch Warnungen: Eingangsverzögerung, Quittiert, Scharf trotz Störung) und „bei Hinweisen“ (alles andere). Standard: alles an. Der Hauptschalter „Bei Alarm benachrichtigen“ und „Hinweise senden“ gelten weiter für alle Wege. Geht ein Alarm an keinen Weg, steht „ging an keinen Meldeweg“ als Störung im Protokoll. Kamera- und Klingelbilder laufen unabhängig davon weiter über Telegram.
 
 ### Kamerabild per Telegram (ab v1.4)
@@ -316,7 +324,7 @@ ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 67 Szenarien, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 80 Szenarien (515 Prüfungen), darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php
