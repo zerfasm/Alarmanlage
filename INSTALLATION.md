@@ -42,6 +42,8 @@ Alternativ geht weiterhin eine Ja/Nein-Variable aus einem anderen Modul (z. B. O
 
 ## 3. FRITZ!Box-Modul (Nall-chan) vorbereiten (als Quelle oder als Reserve für UniFi)
 
+Als Reserve taugt die FRITZ!Box nur, wenn sie die Handys zuverlässig als aktiv sieht. Läuft das WLAN nur über UniFi und zeigt die FRITZ!Box (Heimnetz › Netzwerk) die Handys nicht verlässlich als aktiv, die Reserve in der Anwesenheit ausschalten. Ab v1.9.10 bleiben Handys, die die FRITZ!Box gar nicht kennt, während der Reserve auf dem letzten Stand.
+
 1. Instanz **FritzBox Hosts** öffnen.
 2. **Erzeuge Variable pro Netzwerkgerät** aktivieren.
 3. In der Liste **Statusvariablen** die fünf Handys auf „Benutzt“ setzen.
@@ -149,7 +151,7 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
 | Vater | leer | nein | ja |
 
 - **Karenzzeit:** 10 Minuten.
-- **Geofence** (ab v1.9): „Geofence nutzen“ an, **Überbrückung** z. B. 20 Minuten (0 = unbegrenzt), **Wartezeit nach Ankunft im Umfeld** 5 Minuten. Ist das Handy aus dem WLAN, meldet der Geofence aber „zuhause“, zählt die Person weiter als zuhause, längstens 20 Minuten ab dem Verschwinden aus dem WLAN. Danach entscheidet das WLAN allein, z. B. wenn du beim Nachbarn bist. Meldet der Geofence „weg“, gilt wie bisher nur die Karenzzeit. Ankommen geht immer nur über das WLAN, nie über den Geofence (außer bei Personen mit Erkennung „Nur Geofence“, ab v1.9.9, siehe 4c).
+- **Geofence** (ab v1.9): „Geofence nutzen“ an, **Überbrückung** z. B. 20 Minuten (0 = unbegrenzt), **Wartezeit nach Ankunft im Umfeld** 5 Minuten. Ist das Handy aus dem WLAN, meldet der Geofence aber „zuhause“, zählt die Person weiter als zuhause, längstens 20 Minuten ab dem Verschwinden aus dem WLAN. Danach entscheidet das WLAN allein, z. B. wenn du beim Nachbarn bist. Meldet der Geofence „weg“, gilt wie bisher nur die Karenzzeit. Ankommen geht immer nur über das WLAN, nie über den Geofence (außer bei Personen mit Erkennung „Nur Geofence“, ab v1.9.9, siehe 4c). Ab v1.9.10 überbrückt der Geofence **nicht** nach einem Ausfall der WLAN-Quelle: Fehlt ein Handy, wenn UniFi wieder Daten liefert, gilt die Person sofort als gegangen (Karenzzeit ab den letzten gültigen Daten).
 - **Protokoll** (ab v1.8.7): Standard passt. Die Variable „Protokoll“ der Anwesenheit am besten in die App holen (oder im Browser-WebFront ansehen), dort siehst du jedes Kommen, Gehen und jeden WLAN-Aussetzer mit Sekunden.
 
 ### Alarmzentrale
@@ -463,6 +465,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 26 | Abwesend scharf, Haustür öffnen, in der Eingangsverzögerung Symcon-Dienst neu starten | Nach dem Start läuft der Countdown mit Restzeit weiter, danach Alarm (oder vorher quittieren) |
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
+
+**Version 1.9.10: Nach einem UniFi-Ausfall.** Liefert die WLAN-Quelle nach einer Lücke wieder Daten (UniFi war weg, nur die FRITZ!Box-Reserve lief oder Symcon war aus), gilt ein Handy, das dann fehlt, **sofort als gegangen**, ohne Geofence-Überbrückung. Die Karenzzeit zählt ab den letzten gültigen Daten; war die Lücke kürzer als die Karenzzeit, läuft nur der Rest. Protokoll: „UniFi liefert wieder Daten (letzte gültige Daten 13:59, 5 h 11 min Lücke). Nicht im WLAN: Watcharin …“ und „Watcharin gegangen (Handy zuletzt 13:59 im WLAN gesehen, nach dem Ausfall der WLAN-Quelle nicht wieder im WLAN, ohne Geofence-Überbrückung)“. Sicherung: Fehlen nach der Rückkehr **alle**, die vorher zuhause waren, sind die ersten Daten des frisch gestarteten Controllers vermutlich unvollständig; dann läuft die normale Karenzzeit (Hinweis im Protokoll). **FRITZ!Box-Reserve:** Handys, die die FRITZ!Box gar nicht als Host kennt, bleiben während der Reserve auf dem letzten Stand statt „WLAN weg“ (Hinweis je Person im Protokoll). Kennt die FRITZ!Box die Handys zwar, sieht sie aber nicht zuverlässig (WLAN nur über UniFi), schalte die Reserve aus: Anwesenheit › Einstellungen › „FRITZ!Box als Reserve, wenn UniFi ausfällt“. Nichts weiter einzustellen.
 
 **Version 1.9.6: Zwei Wohnungen.** Alle Module laufen sauber mehrfach (je Wohnung eine Alarmzentrale, Anwesenheit, Simulation, Kamera, Klingel), siehe Abschnitt 4b. Mitteilungen, Kamerabilder und Alarmanruf nennen die Wohnung, sobald es zwei Alarmzentralen gibt (Mehrere Wohnungen › Name voranstellen). Eine zweite Alarmzentrale ist keine Störung mehr, nur noch geteilte Melder, Hinweislicht, Anwesenheit oder Simulation. Gemeinsamer Echo: Ansagen warten aufeinander, die Lautstärke bleibt nie hängen. Zweite Anwesenheit bekommt eine eigene Geofence-Adresse. Klingel: neue Felder „VoIP-Instanz“ und „Alarmzentrale“, **neues VoIP-Abarbeitungsskript in Abschnitt 6** (nur nötig, wenn du eine zweite Klingel oder Alarmzentrale anlegst). Bei nur einer Wohnung ändert sich nichts.
 

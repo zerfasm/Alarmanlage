@@ -83,6 +83,8 @@ class Anwesenheit extends IPSModule
         $this->RegisterAttributeString('Log', '[]');
         $this->RegisterAttributeInteger('LastConnection', -1);
         $this->RegisterAttributeString('LastSource', '');
+        // Ab v1.9.10: Zeitpunkt der letzten Auswertung mit Daten der eigentlichen Quelle (nicht Reserve)
+        $this->RegisterAttributeInteger('LastPrimaryData', 0);
         $this->RegisterAttributeString('UniFiOnline', '[]');
         $this->RegisterAttributeInteger('UniFiLastOK', 0);
         $this->RegisterAttributeString('UniFiError', '');
@@ -412,6 +414,10 @@ class Anwesenheit extends IPSModule
         $wait = max(0, $this->Cfg('ZoneArrivalWait')) * 60;
         $expected = false;
         $wasPresent = $this->GetValue('Anwesend');
+        $reserve = $ok && $label === 'FRITZ!Box (Reserve)';
+        $primary = $ok && !$reserve;
+        $lastPrimary = $this->ReadAttributeInteger('LastPrimaryData');
+        $recovering = $primary && $this->IsRecovery($persons, $state, $override, $label, $lastPrimary, $now);
 
         $present = 0;
         $operatorOnline = false;
@@ -438,6 +444,18 @@ class Anwesenheit extends IPSModule
                 $geo = $p['detect'] === 0 && $this->Cfg('UseGeofence') ? $this->ReadGeofence($p) : null;
                 $raw = $geo;
             }
+            // Ab v1.9.10: Die FRITZ!Box-Reserve wertet nur Handys aus, die sie als Host kennt.
+            // Unbekannte Handys bleiben auf dem letzten Stand, statt als "WLAN weg" zu zählen.
+            $frozen = false;
+            if ($reserve && !$geoOnly && !$initial && !isset($override[$mac]) && count($this->FindHostVariables($mac)) === 0) {
+                $frozen = true;
+                if (empty($s['reserveUnknown'])) {
+                    $s['reserveUnknown'] = true;
+                    $this->AddLog($name . ': Handy ist in der FRITZ!Box (Reserve) nicht bekannt, bleibt bis zur Rückkehr von UniFi auf dem letzten Stand (' . (!$s['away'] ? 'zuhause' : 'weg') . ')', 'info');
+                }
+            } elseif (!$reserve) {
+                $s['reserveUnknown'] = false;
+            }
 
             // Geofence-Wechsel protokollieren (nur Details)
             $changed = $geo !== null && array_key_exists('geo', $s) && $s['geo'] !== null && $s['geo'] !== $geo;
@@ -462,7 +480,7 @@ class Anwesenheit extends IPSModule
             $s['geo'] = $raw;
             $this->SetValueIfChanged('U' . $mac, $raw === true);
 
-            if ($ok) {
+            if ($ok && !$frozen) {
                 if ($initial) {
                     $s['online'] = $online;
                     $s['away'] = !$online;
@@ -505,8 +523,21 @@ class Anwesenheit extends IPSModule
                     $s['offlineSince'] = 0;
                     $s['bridging'] = false;
                     $s['zoneUntil'] = 0;
+                    $s['stale'] = false;
                 } else {
-                    if ($s['online']) {
+                    if ($recovering && !$geoOnly && !$s['away']) {
+                        // Ab v1.9.10: Die Quelle liefert nach einem Ausfall wieder Daten und das Handy fehlt.
+                        // Es kann irgendwann während des Ausfalls gegangen sein: Karenzzeit ab den letzten
+                        // gültigen Daten rechnen und den Geofence nicht überbrücken lassen (sein Stand ist ebenso alt).
+                        $old = (int) ($s['offlineSince'] ?? 0);
+                        $s['offlineSince'] = $old > 0 ? min($old, $lastPrimary) : $lastPrimary;
+                        $s['stale'] = true;
+                        $s['bridging'] = false;
+                        $left = $delay - ($now - $s['offlineSince']);
+                        if ($left > 0) {
+                            $this->AddLog($name . ': Handy nach dem Ausfall der WLAN-Quelle nicht im WLAN (zuletzt gesehen ' . $this->When($lastPrimary) . '), gilt als gegangen in ' . $this->Duration($left) . ', wenn es nicht zurückkommt. Keine Geofence-Überbrückung', 'wlan');
+                        }
+                    } elseif ($s['online']) {
                         $s['offlineSince'] = $now;
                         if (!$s['away']) {
                             $this->AddLog($name . ($geoOnly ? ': Geofence meldet „weg“' : ': Handy nicht mehr im WLAN') . ', gilt als gegangen in ' . $this->Duration($delay) . ', wenn es nicht zurückkommt', $geoOnly ? 'geo' : 'wlan');
@@ -515,8 +546,9 @@ class Anwesenheit extends IPSModule
                     $s['online'] = false;
                     $since = (int) ($s['offlineSince'] ?? 0);
                     $elapsed = $now - $since;
+                    $stale = !empty($s['stale']);
                     if (!$s['away'] && $since > 0 && $elapsed >= $delay) {
-                        if ($geo === true && ($bridge === 0 || $elapsed < $bridge)) {
+                        if ($geo === true && !$stale && ($bridge === 0 || $elapsed < $bridge)) {
                             // WLAN weg, aber der Geofence sagt "zuhause": weiter zuhause (begrenzt, 0 = bis Geofence "weg")
                             if (empty($s['bridging'])) {
                                 $s['bridging'] = true;
@@ -528,7 +560,9 @@ class Anwesenheit extends IPSModule
                             $wasForgotten = $s['forgotten'];
                             $s['forgotten'] = false;
                             $this->SendDebug('Abwesend', $name, 0);
-                            if ($geo === true) {
+                            if ($stale) {
+                                $why = ', nach dem Ausfall der WLAN-Quelle nicht wieder im WLAN, ohne Geofence-Überbrückung';
+                            } elseif ($geo === true) {
                                 $why = ', Geofence-Überbrückung ' . $this->Duration($bridge) . ' abgelaufen';
                             } elseif (!empty($s['bridging'])) {
                                 $why = ', Geofence meldet weg';
@@ -536,11 +570,20 @@ class Anwesenheit extends IPSModule
                                 $why = ', Karenzzeit ' . $this->Duration($delay);
                             }
                             $s['bridging'] = false;
-                            $where = $geoOnly ? 'Geofence seit ' . date('H:i', $since) . ' „weg“' : 'Handy seit ' . date('H:i', $since) . ' nicht im WLAN';
+                            $s['stale'] = false;
+                            if ($stale) {
+                                $where = 'Handy zuletzt ' . $this->When($since) . ' im WLAN gesehen';
+                            } else {
+                                $where = $geoOnly ? 'Geofence seit ' . date('H:i', $since) . ' „weg“' : 'Handy seit ' . date('H:i', $since) . ' nicht im WLAN';
+                            }
                             $text = $name . ' gegangen (' . $where . $why . ')';
                             $this->AddLog($text, 'leave');
                             if (!$wasForgotten && !$p['doorOnly']) {
-                                $this->ToAlarm($name . ' gegangen (' . ($geoOnly ? 'Geofence „weg“ seit ' : 'seit ') . date('H:i', $since) . ($geoOnly ? ')' : ' nicht im WLAN)'));
+                                if ($stale) {
+                                    $this->ToAlarm($name . ' gegangen (nach Ausfall der WLAN-Quelle nicht im WLAN, zuletzt gesehen ' . $this->When($since) . ')');
+                                } else {
+                                    $this->ToAlarm($name . ' gegangen (' . ($geoOnly ? 'Geofence „weg“ seit ' : 'seit ') . date('H:i', $since) . ($geoOnly ? ')' : ' nicht im WLAN)'));
+                                }
                             }
                         }
                     }
@@ -571,6 +614,9 @@ class Anwesenheit extends IPSModule
             }
         }
         $this->WriteAttributeString('PersonState', json_encode($state));
+        if ($primary) {
+            $this->WriteAttributeInteger('LastPrimaryData', $now);
+        }
 
         if ($ok) {
             // Ins Protokoll der Alarmzentrale vor dem Umschalten von "Jemand zuhause", damit die Reihenfolge stimmt.
@@ -595,6 +641,48 @@ class Anwesenheit extends IPSModule
             $this->SetValueIfChanged('BerechtigtImWLAN', $operatorOnline);
         }
         $this->SetValueIfChanged('AnkunftErwartet', $expected);
+    }
+
+    /**
+     * Ab v1.9.10: Liefert die eigentliche Quelle (UniFi bzw. FRITZ!Box) nach einer Lücke wieder Daten?
+     * Lücke = Ausfall, Zeit mit FRITZ!Box-Reserve oder Symcon war aus (länger als 2 min bzw. 3 Abfragen).
+     * Sicherung: Ist danach KEINES der zuletzt anwesenden Handys im WLAN, sind die ersten Daten
+     * vermutlich unvollständig (Controller frisch gestartet). Dann normal mit Karenzzeit weiter.
+     */
+    private function IsRecovery(array $persons, array $state, array $override, string $label, int $lastPrimary, int $now): bool
+    {
+        $limit = max(120, $this->IsUniFi() ? 3 * max(5, $this->Cfg('UniFiInterval')) : 0);
+        if ($lastPrimary <= 0 || ($now - $lastPrimary) <= $limit) {
+            return false;
+        }
+        $wereHome = 0;
+        $missing = [];
+        foreach ($persons as $p) {
+            $s = $state[$p['mac']] ?? null;
+            if ($p['geoOnly'] || $s === null || $s['away'] || $s['forgotten']) {
+                continue;
+            }
+            $wereHome++;
+            if (!($override[$p['mac']] ?? $this->ReadOnline($p['mac'], $label))) {
+                $missing[] = $p['name'];
+            }
+        }
+        if (count($missing) === 0) {
+            return false;
+        }
+        $gap = 'letzte gültige Daten ' . $this->When($lastPrimary) . ', ' . $this->Duration($now - $lastPrimary) . ' Lücke';
+        if (count($missing) === $wereHome) {
+            $this->AddLog($label . ' liefert wieder Daten (' . $gap . '), aber keines der zuletzt anwesenden Handys ist im WLAN. Daten vermutlich noch unvollständig: normale Karenzzeit für ' . implode(', ', $missing), 'info');
+            return false;
+        }
+        $this->AddLog($label . ' liefert wieder Daten (' . $gap . '). Nicht im WLAN: ' . implode(', ', $missing) . '. Karenzzeit zählt ab den letzten gültigen Daten, keine Geofence-Überbrückung', 'info');
+        return true;
+    }
+
+    /** Uhrzeit, bei anderem Tag mit Datum. */
+    private function When(int $ts): string
+    {
+        return date('Y-m-d', $ts) === date('Y-m-d') ? date('H:i', $ts) : date('d.m. H:i', $ts);
     }
 
     /**

@@ -2957,5 +2957,58 @@ Kernel::advance(20);
 check($w->state() === 'Unscharf' && str_contains((string) $w->a('Protokoll'), 'Unscharf (Ankunft: Mike)'), 'Standard-Erkennung per WLAN unverändert');
 check(str_contains(json_encode(json_decode((string) $w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_UNICODE), 'nur auf etwa 100 m genau'), 'Formular warnt: Geofence ca. 100 m, trennt die Wohnungen nicht');
 
+scenario('88. Nach UniFi-Ausfall: fehlende Handys sofort gegangen, Reserve nur für bekannte Hosts (v1.9.10)');
+$w = unifiWorld('2026-12-18 13:00:00');
+$geo = geofence($w, ['Frau']);
+$pl = fn () => (string) $w->p('Protokoll');
+check($w->p('AnzahlZuhause') === 3, 'Start: drei zuhause');
+// Frau ist der FRITZ!Box unbekannt (Handy nur an den UniFi-Access-Points)
+unset(Kernel::$objects[$w->phone['Frau']]);
+unifiOnline([], 0, 0);
+Kernel::advance(2 * 60);
+check($w->p('Quelle') === 'FRITZ!Box (Reserve)', 'UniFi weg: Reserve springt ein');
+check(str_contains($pl(), 'Frau: Handy ist in der FRITZ!Box (Reserve) nicht bekannt, bleibt bis zur Rückkehr von UniFi auf dem letzten Stand (zuhause)') && !str_contains($pl(), 'Frau: Handy nicht mehr im WLAN'), 'Reserve: unbekanntes Handy bleibt auf dem letzten Stand, kein „WLAN weg“');
+Kernel::advance(6 * 3600);
+check($w->p('P' . MAC['Frau']) === true, 'auch nach 6 h Reserve: Frau unverändert');
+// 19:10 UniFi wieder da, Frau fehlt, ihr Geofence steht (veraltet) auf zuhause
+unifiOnline(['Mike', 'Sohn']);
+Kernel::advance(20);
+check($w->p('P' . MAC['Frau']) === false, 'UniFi zurück, Frau fehlt: sofort gegangen');
+check(str_contains($pl(), 'UniFi liefert wieder Daten (letzte gültige Daten 13:01') && str_contains($pl(), 'Nicht im WLAN: Frau'), 'Protokoll nennt Lücke und fehlende Handys');
+check(str_contains($pl(), 'Frau gegangen (Handy zuletzt 13:01 im WLAN gesehen, nach dem Ausfall der WLAN-Quelle nicht wieder im WLAN, ohne Geofence-Überbrückung)'), 'Grund im Protokoll: Ausfall, ohne Geofence-Überbrückung');
+check(!str_contains($pl(), 'Frau: Handy seit') && !str_contains($pl(), 'Zählt weiter als zuhause'), 'Geofence überbrückt nicht');
+check(str_contains((string) $w->a('Protokoll'), 'Frau gegangen (nach Ausfall der WLAN-Quelle nicht im WLAN, zuletzt gesehen 13:01)'), 'Alarmzentrale bekommt den Grund');
+check($w->p('P' . MAC['Mike']) === true && $w->p('P' . MAC['Sohn']) === true, 'Mike und Sohn bleiben zuhause');
+// b) kurzer Ausfall (4 min, ohne Reserve): Karenzzeit ab den letzten Daten, ohne Geofence
+$w->pres->RequestAction('CfgFritzReserve', false);
+unifiOnline(['Mike', 'Sohn', 'Frau']);
+Kernel::advance(20);
+SetValue($geo['Frau'], true);
+Kernel::flush();
+unifiOnline([], 0, 0);
+Kernel::advance(4 * 60);
+check($w->p('Verbindung') === false, 'kurzer Ausfall: Störung');
+unifiOnline(['Mike', 'Sohn']);
+Kernel::advance(20);
+check($w->p('P' . MAC['Frau']) === true && str_contains($pl(), 'Frau: Handy nach dem Ausfall der WLAN-Quelle nicht im WLAN') && str_contains($pl(), 'Keine Geofence-Überbrückung'), 'kurzer Ausfall: Rest der Karenzzeit läuft');
+Kernel::advance(7 * 60);
+check($w->p('P' . MAC['Frau']) === false && str_contains($pl(), 'ohne Geofence-Überbrückung)'), 'nach Restzeit gegangen, Geofence hat nicht verlängert');
+// c) Sicherung: nach dem Ausfall fehlen ALLE, die zuhause waren -> Daten unvollständig, normale Karenzzeit
+unifiOnline(['Mike', 'Sohn', 'Frau']);
+Kernel::advance(20);
+unifiOnline([], 0, 0);
+Kernel::advance(10 * 60);
+unifiOnline([]);
+Kernel::advance(20);
+check(str_contains($pl(), 'aber keines der zuletzt anwesenden Handys ist im WLAN. Daten vermutlich noch unvollständig'), 'alle fehlen: Hinweis, keine Sofort-Abgänge');
+check($w->p('AnzahlZuhause') === 3, 'alle bleiben vorerst zuhause');
+unifiOnline(['Mike', 'Sohn', 'Frau']);
+Kernel::advance(60);
+check($w->p('AnzahlZuhause') === 3 && !str_contains($pl(), 'Mike gegangen'), 'Handys tauchen wieder auf: niemand gegangen');
+// d) normaler WLAN-Weg ohne Ausfall: Geofence überbrückt wie bisher
+unifiOnline(['Mike', 'Sohn']);
+Kernel::advance(11 * 60);
+check($w->p('P' . MAC['Frau']) === true && str_contains($pl(), 'Geofence meldet zuhause. Zählt weiter als zuhause'), 'ohne Ausfall: Geofence-Überbrückung unverändert');
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

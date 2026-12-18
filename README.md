@@ -232,6 +232,7 @@ Immer drin, ohne Schalter: Störungen, **Behoben** (grün, „Störung behoben: 
 - Verlässt man während der Überbrückung den Geofence, ist man sofort gegangen (wenn die Karenzzeit schon um ist).
 - **Ankommen** geht nur über das WLAN. Ein ungenaues GPS öffnet nie die Haustür-Freigabe und entschärft nichts.
 - Der Radius wird in der App eingestellt, nicht im Modul.
+- **Nach einem Ausfall der WLAN-Quelle (ab v1.9.10):** Liefert UniFi (bzw. die FRITZ!Box als Quelle) nach einer Lücke von mehr als 2 min wieder Daten, gilt ein Handy, das dann fehlt, sofort als gegangen: Karenzzeit ab den letzten gültigen Daten, keine Geofence-Überbrückung (der Geofence-Stand ist genauso alt). Fehlen alle, die zuhause waren, gilt zur Sicherheit die normale Karenzzeit. Während der FRITZ!Box-Reserve bleiben Handys, die die FRITZ!Box nicht als Host kennt, auf dem letzten Stand.
 - **Überbrückung 0 = unbegrenzt** (ab v1.9.1): Dann gilt man erst als weg, wenn das WLAN weg ist **und** der Geofence „weg“ meldet. Achtung: Bleibt die Geofence-App bei „zuhause“ hängen (z. B. Handy zuhause ausgegangen), schaltet die Anlage nie automatisch scharf.
 
 **Im Umfeld und erwartete Ankunft (ab v1.9.1):**
@@ -356,7 +357,7 @@ ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 85 Szenarien (587 Prüfungen), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 88 Szenarien (644 Prüfungen), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php
