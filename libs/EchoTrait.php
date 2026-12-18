@@ -13,20 +13,31 @@ declare(strict_types=1);
  */
 trait EchoTrait
 {
+    /** Ab v1.9.9: Grund des letzten Fehlschlags von EchoCall (für das Protokoll). */
+    protected string $echoError = '';
+
     /** Ruft ECHOREMOTE_<Funktion>(Gerät, ...) auf. false, wenn Gerät oder Modul fehlt oder ein Fehler kam. */
     protected function EchoCall(string $function, int $device, ...$args): bool
     {
+        $this->echoError = '';
         if ($device <= 0 || !IPS_InstanceExists($device)) {
+            $this->echoError = 'Echo-Instanz ' . $device . ' gibt es nicht';
             return false;
         }
         $full = 'ECHOREMOTE_' . $function;
         if (!function_exists($full)) {
+            $this->echoError = 'Echo Remote ist nicht installiert';
             $this->LogMessage('Echo Remote ist nicht installiert (' . $full . ' fehlt)', KL_WARNING);
             return false;
         }
         try {
-            return $full($device, ...$args) !== false;
+            if ($full($device, ...$args) !== false) {
+                return true;
+            }
+            $this->echoError = 'Echo Remote meldet Fehler (Echo offline, Amazon-Anmeldung im Echo-IO abgelaufen oder Amazon hat die Anfrage abgelehnt)';
+            return false;
         } catch (Throwable $e) {
+            $this->echoError = $e->getMessage();
             $this->LogMessage('Alexa ' . $function . ' auf ' . $device . ': ' . $e->getMessage(), KL_WARNING);
             return false;
         }

@@ -423,6 +423,11 @@
                 },
                 {
                     "type": "CheckBox",
+                    "name": "AutoDisarmArrival",
+                    "caption": "Bei Ankunft automatisch entschärfen: Abwesend scharf wird unscharf, sobald das Handy einer zählenden Person ins WLAN kommt (ohne Türöffnen; nicht Urlaub, Nacht, Gastmodus, Alarm)"
+                },
+                {
+                    "type": "CheckBox",
                     "name": "SuppressIfPresent",
                     "caption": "Abwesend: kein Alarm an der Haustür, wenn jemand längst zuhause ist (Meldung statt Alarm)"
                 },

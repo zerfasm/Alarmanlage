@@ -124,6 +124,7 @@ class Alarmzentrale extends IPSModule
         $this->RegisterPropertyInteger('OpenWindowWait', 5);
         $this->RegisterPropertyBoolean('SuppressIfPresent', true);
         $this->RegisterPropertyBoolean('DepartureHint', true);
+        $this->RegisterPropertyBoolean('AutoDisarmArrival', true);
         $this->RegisterPropertyBoolean('NightAuto', true);
         $this->RegisterPropertyString('NightStart', '{"hour":23,"minute":0,"second":0}');
         $this->RegisterPropertyString('NightEnd', '{"hour":6,"minute":0,"second":0}');
@@ -1285,9 +1286,66 @@ class Alarmzentrale extends IPSModule
                 $this->SetPendingArm(0);
                 $this->AddLog('Automatisches Scharfschalten abgebrochen: jemand zuhause');
             }
+            $this->AutoDisarmOnArrival();
             return;
         }
         $this->TryAutoArm();
+    }
+
+    /**
+     * Ab v1.9.9: Die erste zur Anwesenheit zählende Person ist zurück (ihr Handy ist frisch ins WLAN
+     * gekommen). Dann wird "Abwesend scharf" ohne Türöffnen entschärft, denn oft ist man schon im Haus,
+     * bevor das WLAN das Handy erkennt. Nicht im Urlaub, nicht nachts, nicht im Gastmodus, nie bei
+     * laufendem Alarm (der muss quittiert werden). Gäste ("Nur Türfreigabe") und als vergessen markierte
+     * Handys zählen nicht. Nur die eigene Anwesenheit-Instanz (also die eigene Wohnung) zählt.
+     */
+    private function AutoDisarmOnArrival(): void
+    {
+        if (!$this->Cfg('AutoDisarmArrival')) {
+            return;
+        }
+        $state = $this->GetVar('Zustand');
+        $base = $state === self::S_ENTRY ? $this->ReadAttributeInteger('ArmedFrom') : $state;
+        if (!in_array($base, [self::S_AWAY, self::S_VACATION, self::S_ALARM], true)) {
+            return; // unscharf, Nacht, Ausgangsverzögerung: nichts zu tun
+        }
+        $who = $this->ResidentArrival();
+        if ($who === '') {
+            if ($base === self::S_AWAY && $state !== self::S_ALARM) {
+                $this->AddLog('Anwesenheit erkannt, aber keine frische WLAN-Ankunft (z. B. nach Neustart): bleibt scharf', 'disarm');
+            }
+            return;
+        }
+        if ($state === self::S_ALARM) {
+            $this->AddLog($who . ' angekommen, Alarm läuft: nicht automatisch entschärft (bitte quittieren)', 'disarm');
+            $this->Notify('warn', 'Alarm läuft', $who . ' ist angekommen. Der Alarm wird nicht automatisch beendet: bitte „Quittieren“ antippen.', $this->FindVar('Quittieren'));
+            return;
+        }
+        if ($base === self::S_VACATION) {
+            $this->AddLog($who . ' angekommen, Urlaubsmodus: nicht automatisch entschärft', 'disarm');
+            $this->Notify('info', 'Urlaub bleibt scharf', $who . ' ist angekommen. Im Urlaubsmodus wird nicht automatisch entschärft.');
+            return;
+        }
+        if ($this->GetVar('Gastmodus')) {
+            $this->AddLog($who . ' angekommen, Gastmodus an: nicht automatisch entschärft', 'disarm');
+            return;
+        }
+        $this->Disarm('Ankunft: ' . $who);
+        $this->Notify('info', 'Alarmanlage unscharf', $who . ' ist zuhause, Anlage unscharf.');
+    }
+
+    /** Zählende Bewohnerin/zählender Bewohner, deren Handy im Ankunftsfenster ins WLAN gekommen ist. */
+    private function ResidentArrival(): string
+    {
+        $since = time() - max(1, $this->Cfg('ArrivalWindow')) * 60;
+        $names = [];
+        foreach ($this->GetPersons() as $p) {
+            if (!empty($p['counts']) && empty($p['doorOnly']) && empty($p['forgotten']) && !empty($p['online'])
+                && (int) ($p['lastArrival'] ?? 0) >= $since) {
+                $names[] = (string) $p['name'];
+            }
+        }
+        return implode(', ', $names);
     }
 
     /** Jemand ist gegangen, laut WLAN sind noch andere zuhause: Hinweis für ein vergessenes Handy. */
@@ -2267,14 +2325,14 @@ class Alarmzentrale extends IPSModule
             if ($this->EchoCall($function, $device, $text)) {
                 $done[] = $name;
             } else {
-                $failed[] = $name;
+                $failed[] = $name . ($this->echoError !== '' ? ': ' . $this->echoError : '');
             }
         }
         if (count($done) > 0) {
             $this->AddLog('Ansage auf ' . implode(', ', $done) . ': „' . $text . '“', 'message');
         }
         if (count($failed) > 0) {
-            $this->AddLog('Ansage fehlgeschlagen auf ' . implode(', ', $failed) . ' (Echo Remote, siehe Meldungen)', 'fault');
+            $this->AddLog('Ansage fehlgeschlagen auf ' . implode(', ', $failed) . ' (Echo Remote)', 'fault');
         }
         return count($done) > 0;
     }
@@ -2550,6 +2608,7 @@ class Alarmzentrale extends IPSModule
             'CfgAutoArmAway' => 'Scharfschalten',
             'CfgBlockByOperator' => 'Scharfschalten',
             'CfgDepartureHint' => 'Scharfschalten',
+            'CfgAutoDisarmArrival' => 'Scharfschalten',
             'CfgSuppressIfPresent' => 'Scharfschalten',
             'CfgExitDelay' => 'Scharfschalten',
             'CfgEntryDelay' => 'Scharfschalten',
@@ -2711,6 +2770,7 @@ class Alarmzentrale extends IPSModule
             'AutoArmAway'       => ['bool', 'Abwesend automatisch scharf', '~Switch'],
             'BlockByOperator'   => ['bool', 'Handy mit Bedienrecht blockiert Automatik', '~Switch'],
             'DepartureHint'     => ['bool', 'Hinweis vergessenes Handy', '~Switch'],
+            'AutoDisarmArrival' => ['bool', 'Bei Ankunft automatisch entschärfen', '~Switch'],
             'SuppressIfPresent' => ['bool', 'Kein Haustür-Alarm, wenn jemand zuhause', '~Switch'],
             'NightAuto'         => ['bool', 'Nacht nach Uhrzeit', '~Switch'],
             'NightStart'        => ['time', 'Nacht ab', $this->SettingTime()],

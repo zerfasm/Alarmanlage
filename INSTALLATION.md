@@ -149,7 +149,7 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
 | Vater | leer | nein | ja |
 
 - **Karenzzeit:** 10 Minuten.
-- **Geofence** (ab v1.9): „Geofence nutzen“ an, **Überbrückung** z. B. 20 Minuten (0 = unbegrenzt), **Wartezeit nach Ankunft im Umfeld** 5 Minuten. Ist das Handy aus dem WLAN, meldet der Geofence aber „zuhause“, zählt die Person weiter als zuhause, längstens 20 Minuten ab dem Verschwinden aus dem WLAN. Danach entscheidet das WLAN allein, z. B. wenn du beim Nachbarn bist. Meldet der Geofence „weg“, gilt wie bisher nur die Karenzzeit. Ankommen geht immer nur über das WLAN, nie über den Geofence.
+- **Geofence** (ab v1.9): „Geofence nutzen“ an, **Überbrückung** z. B. 20 Minuten (0 = unbegrenzt), **Wartezeit nach Ankunft im Umfeld** 5 Minuten. Ist das Handy aus dem WLAN, meldet der Geofence aber „zuhause“, zählt die Person weiter als zuhause, längstens 20 Minuten ab dem Verschwinden aus dem WLAN. Danach entscheidet das WLAN allein, z. B. wenn du beim Nachbarn bist. Meldet der Geofence „weg“, gilt wie bisher nur die Karenzzeit. Ankommen geht immer nur über das WLAN, nie über den Geofence (außer bei Personen mit Erkennung „Nur Geofence“, ab v1.9.9, siehe 4c).
 - **Protokoll** (ab v1.8.7): Standard passt. Die Variable „Protokoll“ der Anwesenheit am besten in die App holen (oder im Browser-WebFront ansehen), dort siehst du jedes Kommen, Gehen und jeden WLAN-Aussetzer mit Sekunden.
 
 ### Alarmzentrale
@@ -249,6 +249,15 @@ Bedienen per **App, Alexa und Taster** geht für jeden, der Zugriff auf die App 
 
 Deshalb: **Jede Person nur in der Anwesenheit ihrer eigenen Wohnung eintragen.** Soll Papa das Erdgeschoss mitbedienen, gib ihm die Alarmzentrale Erdgeschoss in seiner App (Link) oder den Alexa-Sprachcode. Steht jemand trotzdem in beiden Listen mit „Darf bedienen“ oder „Zählt zur Anwesenheit“, schreibt die Anwesenheit beim Speichern einen Hinweis ins Protokoll und ins Formular.
 
+**Richtig eintragen, kurz (ab v1.9.8 prüft das Modul es):**
+
+| Person | Anwesenheit Erdgeschoss | Anwesenheit Keller |
+|---|---|---|
+| Mike, Watcharin, Benjie | Zählt zur Anwesenheit + Darf bedienen | nur „Nur Türfreigabe (Gast)“ |
+| Papa, Mama | nur „Nur Türfreigabe (Gast)“ | Zählt zur Anwesenheit + Darf bedienen |
+
+Stehen alle Personen einer Liste ohne „Zählt zur Anwesenheit“ oder als Gast, zeigt die Anwesenheit einzelne Personen als „Anwesend“, aber „Personen zuhause“ bleibt 0 und die Alarmzentrale schaltet automatisch scharf. Dann steht beim Speichern „ACHTUNG: In dieser Anwesenheit zählt niemand zur Anwesenheit“ im Protokoll.
+
 **Türfreigabe für die Nachbarwohnung (ab v1.9.7):**
 Papa oder Mama sollen die Haustür vom Erdgeschoss aufmachen dürfen (z. B. um ein Paket hineinzustellen), und umgekehrt ihr die Kellertür. Die Anlage bleibt dabei **scharf**, **„Ausgang Abwesend“ bleibt an** (deine Rollläden bleiben also wie gewohnt unten), und die Eltern blockieren kein automatisches Scharfschalten.
 
@@ -298,6 +307,50 @@ So wirkt es:
 | 10 | Haustür innerhalb von 5 min nochmal auf und zu | kein Countdown, Protokoll „Türfreigabe bis …“ |
 | 11 | Wohnzimmerfenster öffnen (während Türfreigabe) | sofort Alarm (nur die Haustür ist frei) |
 | 12 | Umgekehrt: Keller Abwesend, du öffnest die Kellertür und tippst „Haustür freigeben“ | Keller bleibt scharf |
+
+## 4c. Bei Ankunft automatisch entschärfen und Erkennung je Person (ab v1.9.9)
+
+### Bei Ankunft automatisch entschärfen
+Alarmzentrale › Scharfschalten (bzw. App › Einstellungen › Scharfschalten): **„Bei Ankunft automatisch entschärfen“**, Standard **an**.
+
+Steht die Anlage auf **Abwesend scharf** und kommt das Handy einer Person mit **„Zählt zur Anwesenheit“** frisch ins WLAN (bzw. ihr Geofence bei „Nur Geofence“), wird die Anlage **sofort unscharf, ohne dass eine Tür geöffnet wird**. Protokoll „Unscharf (Ankunft: Mama)“, Mitteilung „Mama ist zuhause, Anlage unscharf.“, Unscharf-Ansage wie gewohnt, „Ausgang Abwesend“ geht aus.
+
+Entschärft wird **nicht**:
+| Fall | Was passiert |
+| --- | --- |
+| Urlaub scharf | bleibt scharf, Protokoll + Hinweis „Urlaub bleibt scharf“ |
+| Nacht scharf | nichts (nachts ist ohnehin jemand zuhause) |
+| Gastmodus an | bleibt scharf, Protokoll |
+| Alarm läuft | Alarm läuft weiter, Warnung „bitte Quittieren antippen“ (Alarm wird nie still beendet) |
+| Gast („Nur Türfreigabe“), Person ohne „Zählt zur Anwesenheit“ (z. B. Mutter/Vater im EG) | nichts |
+| Handy als „zuhause vergessen“ markiert („Trotzdem scharf“) | nichts, bis es einmal weg war und neu ankommt |
+| keine frische Ankunft (z. B. nach Neustart oder neu eingetragener Person, Handy schon im WLAN) | bleibt scharf, Protokoll |
+
+- Läuft gerade die **Eingangsverzögerung** (Abwesend), entschärft die Ankunft sofort.
+- Es zählt nur die **eigene** Anwesenheit-Instanz: Mama/Papa entschärfen den Keller, nicht das Erdgeschoss (dort sind sie „Nur Türfreigabe“).
+- **Nachteil:** Ein Handy im WLAN reicht zum Entschärfen. Wer das Handy einer Bewohnerin hat (und ins WLAN kommt), entschärft. Wer das nicht will, schaltet die Einstellung aus; dann gilt wie bisher Haustür + Handy.
+
+### Erkennung je Person
+Anwesenheit › Personenliste, neue Spalte **„Erkennung“**:
+| Auswahl | Bedeutung |
+| --- | --- |
+| **WLAN mit Geofence** (Standard, wie bisher) | zuhause über das WLAN; ein eingetragener Geofence überbrückt nur WLAN-Lücken und meldet „im Umfeld“ |
+| **Nur WLAN** | Geofence dieser Person wird ignoriert |
+| **Nur Geofence (ohne WLAN)** | zuhause/weg allein nach Geofence-Variable bzw. Geofence-WebHook; WLAN egal, MAC darf leer bleiben; gilt auch, wenn „Geofence nutzen“ aus ist |
+
+Bestehende Einträge stehen automatisch auf „WLAN mit Geofence“, es ändert sich nichts.
+
+Bei „Nur Geofence“ gilt die Karenzzeit auch für den Geofence („weg“ erst nach z. B. 10 min). Alle Geofence-Wechsel stehen im Anwesenheitsprotokoll (Kategorie Geofence), Ankunft als „Frau angekommen (Geofence „zuhause“ betreten, ohne WLAN)“.
+
+**Achtung:** Ein Geofence ist nur auf etwa **100 m** genau und **trennt die beiden Wohnungen nicht**. Wer „Nur Geofence“ hat und zur Anwesenheit zählt, macht die Wohnung „bewohnt“ (keine Scharf-Automatik) und entschärft mit „Bei Ankunft automatisch entschärfen“, sobald er in die Nähe kommt, auch beim Vorbeifahren oder beim Nachbarn. Und ohne Netz am Handy kommt die Geofence-Meldung zu spät oder gar nicht. Empfehlung: „Nur Geofence“ nur für jemanden, dessen Handy im WLAN unzuverlässig ist.
+
+### Probelauf
+| # | Test | Erwartet |
+| --- | --- | --- |
+| 1 | Keller Abwesend scharf, Mamas Handy WLAN aus, Mama ins Haus, WLAN an | Keller „Unscharf (Ankunft: Mama)“, Push; Erdgeschoss bleibt scharf |
+| 2 | Erdgeschoss Abwesend scharf, Mike kommt ins WLAN | EG unscharf ohne Türöffnen |
+| 3 | Urlaub scharf, Handy kommt | bleibt Urlaub scharf |
+| 4 | Einstellung aus, Handy kommt | bleibt scharf, Haustür + Handy entschärft wie bisher |
 
 ## 5. Einstellungen in der App
 

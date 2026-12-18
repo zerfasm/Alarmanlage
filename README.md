@@ -305,6 +305,14 @@ Personenliste der Anwesenheit, Spalte **„Nur Türfreigabe (Gast)“**: für Pe
 - Per Knopf **„Haustür freigeben (bleibt scharf)“** (Variable `TuerFreigabe`, direkt an der Alarmzentrale) oder `ALARM_ReleaseDoor`: beendet eine laufende Eingangsverzögerung bzw. gibt die Haustür ab jetzt frei.
 - Danach ist die Haustür „Haustür frei für“ Minuten frei (Standard 5). Scharf-/Unscharfschalten und Alarm beenden die Freigabe. Einstellbar auch „Auch im Urlaubsmodus“ (Standard an).
 
+### Prüfung der Personenliste (ab v1.9.8)
+
+Zählt in einer Anwesenheit **niemand** zur Anwesenheit (alle ohne Haken „Zählt zur Anwesenheit“ oder alle „Nur Türfreigabe“), steht beim Speichern eine **ACHTUNG**-Meldung im Protokoll und im Formular: Die Wohnung gilt dann immer als leer, auch wenn alle Handys im WLAN sind. Die Startzeile je Person nennt ihre Rolle (zählt / nur bedienen / Gast / beide Haken aus), und „Niemand mehr zuhause“ nennt Handys, die im WLAN sind, aber nicht zählen. Der Hinweis „steht auch in …“ nennt beide Instanzen und sagt, dass nur in der Liste der **anderen** Wohnung geändert wird.
+
+### Bei Ankunft automatisch entschärfen, Erkennung je Person (ab v1.9.9)
+
+Schalter **„Bei Ankunft automatisch entschärfen“** (Standard an): Abwesend scharf wird unscharf, sobald eine Person mit „Zählt zur Anwesenheit“ frisch ins WLAN kommt (Protokoll „Unscharf (Ankunft: Name)“), auch ohne Türöffnen. Nicht im Urlaub, nachts, im Gastmodus, bei laufendem Alarm (dann Hinweis „bitte quittieren“), nicht für Gäste und vergessene Handys. Personenliste der Anwesenheit, Spalte **„Erkennung“**: WLAN mit Geofence (Standard) / Nur WLAN / Nur Geofence (ohne WLAN, ca. 100 m genau, trennt die Wohnungen nicht). Details in INSTALLATION.md, Abschnitt 4c. Fehlgeschlagene Alexa-Ansagen nennen jetzt den Grund im Protokoll.
+
 ## Öffentliche Funktionen
 
 ```php
@@ -348,7 +356,7 @@ ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 83 Szenarien (550 Prüfungen), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 85 Szenarien (587 Prüfungen), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php

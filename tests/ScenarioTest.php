@@ -1347,7 +1347,7 @@ $before = [];
 foreach ($direct() as $id) {
     $before[Kernel::$objects[$id]['ident']] = $id;
 }
-check(count($before) === 99 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 99 Variablen direkt unter der Alarmzentrale');
+check(count($before) === 100 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 100 Variablen direkt unter der Alarmzentrale');
 Kernel::$objects[$before['CfgNightStart']]['name'] = 'Einstellung: Nacht ab';
 Kernel::$objects[$before['CfgExitDelay']]['name'] = 'Meine Ausgangszeit';
 Kernel::$objects[$before['CfgUsePushover']]['customAction'] = 77777;
@@ -1358,7 +1358,7 @@ $after = [];
 foreach (array_keys($before) as $ident) {
     $after[$ident] = $w->alarm->_vid($ident);
 }
-check($after === $before, 'alle 99 Variablen haben dieselbe ID wie vorher');
+check($after === $before, 'alle 100 Variablen haben dieselbe ID wie vorher');
 $names = array_map(fn ($id) => Kernel::$objects[$id]['name'], $direct());
 sort($names);
 check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Alarmanlage (Alexa)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Haustür freigeben (bleibt scharf)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 6 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
@@ -1371,7 +1371,7 @@ $cfgCount = 0;
 foreach ($after as $ident => $id) {
     $cfgCount += strpos($ident, 'Cfg') === 0 ? 1 : 0;
 }
-check($cfgCount === 80, '80 Einstellungen');
+check($cfgCount === 81, '81 Einstellungen');
 check(Kernel::$objects[$after['CfgNightStart']]['name'] === 'Nacht ab' && Kernel::$objects[$after['CfgExitDelay']]['name'] === 'Meine Ausgangszeit', 'Präfix "Einstellung:" entfällt, eigener Name bleibt');
 check(Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777, 'eigene Aktion auf einer Variable bleibt');
 
@@ -1415,7 +1415,7 @@ check($w->a('CfgAlarmDuration') === 300, 'ausgeblendet trotzdem änderbar');
 $restart->_setProperty('UseFolders', false);
 $restart->ApplyChanges();
 $back = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $direct());
-check(count($back) === 99 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
+check(count($back) === 100 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
 check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777 && $restart->_vid('CfgExitDelay') === $before['CfgExitDelay'], 'IDs gleich, eigene Aktion bleibt');
 visuAction($after['CfgExitDelay'], 40);
 check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
@@ -2611,7 +2611,7 @@ check(str_contains(json_encode(json_decode((string) $k->pres->GetConfigurationFo
 $k->pres->ApplyChanges();
 check(count(json_decode(IPS_GetProperty($wh, 'Hooks'), true)) === 2, 'erneutes Speichern: kein doppelter Eintrag');
 // Mutter/Vater stehen in der Welt auch in der EG-Anwesenheit, beide "darf bedienen"
-check(str_contains($k->pres->_value('Protokoll'), 'Vater steht auch in Anwesenheit') && str_contains($k->pres->_value('Protokoll'), 'blockiert dann in beiden Wohnungen'), 'Person in beiden Wohnungen mit „darf bedienen“: Hinweis im Protokoll');
+check(str_contains($k->pres->_value('Protokoll'), 'Vater steht in dieser Anwesenheit') && str_contains($k->pres->_value('Protokoll'), 'blockiert dann in beiden Wohnungen'), 'Person in beiden Wohnungen mit „darf bedienen“: Hinweis im Protokoll');
 // Echo-Lautstärke: Alarmzentrale und Simulation teilen sich einen Echo
 check(count(array_filter(Kernel::$log, fn ($l) => str_starts_with($l, 'SEMAPHORE'))) === 0, 'keine Sperre doppelt betreten');
 
@@ -2746,6 +2746,216 @@ Kernel::advance(61);
 $w->set($k->door, 1);
 $k->alarm->RequestAction('TuerFreigabe', 1);
 check($k->state() === 'Abwesend scharf' && $k->a('Abwesend') === true && str_contains($k->a('Protokoll'), 'Gast im WLAN: Mike'), 'umgekehrt: Mike öffnet die Kellertür, Keller bleibt Abwesend scharf');
+
+scenario('85. Zwei Wohnungen: Bewohner versehentlich ohne Haken bzw. als Gast (v1.9.8)');
+$row = fn (string $n, bool $c, bool $o, bool $d = false) => ['Name' => $n, 'MAC' => implode(':', str_split(MAC[$n], 2)), 'CountsPresence' => $c, 'MayOperate' => $o, 'DoorOnly' => $d];
+$w = new World('2026-12-18 10:00:00', ['NightAuto' => false], ['Mike', 'Frau']);
+$w->pres->_setProperty('Persons', json_encode([$row('Mike', false, false), $row('Frau', true, true, true)]));
+$w->pres->_setAttribute('PersonState', '{}');
+$w->pres->ApplyChanges();
+$pl = fn () => (string) $w->pres->_value('Protokoll');
+check($w->p('P' . MAC['Mike']) === true && $w->p('AnzahlZuhause') === 0 && $w->p('BerechtigtImWLAN') === false, 'nachgestellt: Handy im WLAN, Person „Anwesend“, aber Summe 0 (Haken fehlen)');
+check(str_contains($pl(), 'ACHTUNG: In dieser Anwesenheit zählt niemand zur Anwesenheit') && str_contains($pl(), 'Mike (Haken „Zählt zur Anwesenheit“ aus)') && str_contains($pl(), 'Frau (Nur Türfreigabe)'), 'Warnung im Protokoll, wenn niemand zählt, mit Grund je Person');
+check(str_contains($pl(), 'Mike: Start, Handy im WLAN, zählt nicht zur Anwesenheit und darf nicht bedienen'), 'Startzeile sagt nicht mehr „zählt als zuhause“, wenn die Haken fehlen');
+check(str_contains(json_encode(json_decode((string) $w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_UNICODE), 'zählt niemand zur Anwesenheit'), 'Warnung auch im Formular');
+$w->pres->_setProperty('Persons', json_encode([$row('Mike', true, true), $row('Frau', true, true, true)]));
+$w->pres->ApplyChanges();
+Kernel::advance(20);
+check($w->p('AnzahlZuhause') === 1 && $w->p('Anwesend') === true && $w->p('BerechtigtImWLAN') === true, 'Haken richtig gesetzt: Mike zählt wieder');
+$before = substr_count($pl(), 'zählt niemand zur Anwesenheit');
+$w->pres->ApplyChanges();
+check(substr_count($pl(), 'zählt niemand zur Anwesenheit') === $before, 'keine Warnung, sobald jemand zählt');
+$w->phone('Mike', false);
+Kernel::advance(11 * 60);
+check(str_contains($pl(), 'Niemand mehr zuhause (im WLAN, zählen aber nicht zur Anwesenheit: Frau (nur Türfreigabe))'), '„Niemand mehr zuhause“ nennt Handys, die im WLAN sind, aber nicht zählen');
+// Hinweis bei Person in beiden Listen nennt beide Instanzen und sagt, wo was zu ändern ist
+$k = new Keller($w, ['NightAuto' => false]);
+$k->pres->_setProperty('Persons', json_encode([$row('Mike', true, true), $row('Vater', true, true)]));
+$k->pres->ApplyChanges();
+$kp = (string) $k->pres->_value('Protokoll');
+check(str_contains($kp, 'Mike steht in dieser Anwesenheit') && str_contains($kp, '#' . $k->presId) && str_contains($kp, '#' . $w->presId) && str_contains($kp, 'Nicht in beiden ändern'), 'Hinweis „steht auch in“ nennt beide Instanzen und warnt, nicht in beiden zu ändern');
+
+scenario('86. Bei Ankunft automatisch entschärfen, ohne Türöffnen (v1.9.9)');
+$w = new World('2026-12-18 10:00:00', ['NightAuto' => false], ['Mike', 'Frau']);
+$log = fn () => (string) $w->a('Protokoll');
+$leaveAll = function () use ($w) {
+    foreach (['Mike', 'Frau', 'Sohn', 'Mutter', 'Vater'] as $n) {
+        $w->phone($n, false);
+    }
+    Kernel::advance(11 * 60);
+    Kernel::advance(61);
+};
+check($w->alarm->_value('CfgAutoDisarmArrival') === true, 'Einstellung „Bei Ankunft automatisch entschärfen“ ist standardmäßig an');
+$leaveAll();
+check($w->state() === 'Abwesend scharf', 'alle weg: Abwesend scharf');
+Kernel::$notifications = [];
+Kernel::advance(3600);
+$w->phone('Frau', true);
+Kernel::advance(20);
+check($w->state() === 'Unscharf' && $w->a('Abwesend') === false, 'Frau kommt ins WLAN (schon im Haus, keine Tür): unscharf, Ausgang Abwesend false');
+check(str_contains($log(), 'Unscharf (Ankunft: Frau)'), 'Protokoll: „Unscharf (Ankunft: Frau)“');
+check($w->notified('Frau ist zuhause'), 'Mitteilung wie beim WLAN-Entschärfen');
+$w->phone('Mike', true);
+Kernel::advance(20);
+check($w->state() === 'Unscharf', 'zweite Person: bleibt unscharf');
+
+// Gast bzw. nicht zählende Person entschärft nicht
+$leaveAll();
+check($w->state() === 'Abwesend scharf', 'wieder Abwesend scharf');
+$w->phone('Mutter', true);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf', 'Mutter (darf bedienen, zählt nicht zur Anwesenheit) entschärft nicht automatisch');
+$w->phone('Mutter', false);
+Kernel::advance(11 * 60);
+
+// Eingangsverzögerung läuft, Handy kommt
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung', 'Haustür auf: Eingangsverzögerung');
+$w->phone('Sohn', true);
+Kernel::advance(2);
+check($w->state() === 'Unscharf' && $w->a('Alarm') === false, 'Sohn kommt während der Eingangsverzögerung ins WLAN: unscharf, kein Alarm');
+$w->close('Haustür');
+
+// Alarm läuft: nicht stillschweigend entschärfen
+$leaveAll();
+$w->open('Wohnzimmer');
+check($w->state() === 'Alarm', 'Wohnzimmerfenster: Alarm');
+Kernel::$notifications = [];
+$w->phone('Mike', true);
+Kernel::advance(20);
+check($w->state() === 'Alarm' && $w->a('Alarm') === true, 'Mike kommt während des Alarms: Alarm läuft weiter');
+check(str_contains($log(), 'Mike angekommen, Alarm läuft: nicht automatisch entschärft') && $w->notified('bitte „Quittieren“'), 'Protokoll und Mitteilung: bitte quittieren');
+$w->alarm->RequestAction('Quittieren', 1);
+$w->close('Wohnzimmer');
+
+// Urlaub
+$leaveAll();
+$w->alarm->RequestAction('Modus', 0);
+$w->alarm->RequestAction('Modus', 3);
+Kernel::advance(61);
+check($w->state() === 'Urlaub scharf', 'Urlaub scharf');
+$w->phone('Frau', true);
+Kernel::advance(20);
+check($w->state() === 'Urlaub scharf' && str_contains($log(), 'Frau angekommen, Urlaubsmodus: nicht automatisch entschärft'), 'Urlaub: Ankunft entschärft nicht automatisch');
+$w->alarm->RequestAction('Quittieren', 1);
+
+// Gastmodus
+$leaveAll();
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+$w->alarm->RequestAction('Gastmodus', true);
+$w->phone('Mike', true);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf' && str_contains($log(), 'Mike angekommen, Gastmodus an'), 'Gastmodus an: keine Automatik, bleibt scharf');
+$w->alarm->RequestAction('Gastmodus', false);
+$w->alarm->RequestAction('Quittieren', 1);
+
+// Vergessenes Handy (Trotzdem scharf) entschärft nicht
+$w->phone('Mike', false);
+Kernel::advance(11 * 60);
+$w->phone('Sohn', true);
+Kernel::advance(20);
+$w->alarm->RequestAction('Modus', 0);
+$w->alarm->RequestAction('TrotzdemScharf', 1);
+Kernel::advance(61);
+Kernel::advance(15 * 60);
+check($w->state() === 'Abwesend scharf', 'Trotzdem scharf mit Sohns Handy im WLAN: bleibt Abwesend scharf (vergessenes Handy zählt nicht)');
+$w->alarm->RequestAction('Quittieren', 1);
+
+// Einstellung aus: wie bisher (erst Tür + Handy)
+$w->phone('Sohn', false);
+Kernel::advance(11 * 60);
+$w->alarm->RequestAction('CfgAutoDisarmArrival', false);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+check($w->state() === 'Abwesend scharf', 'Abwesend scharf, Einstellung aus');
+$w->phone('Mike', true);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf', 'Einstellung aus: Ankunft allein entschärft nicht');
+$w->open('Haustür');
+check($w->state() === 'Unscharf', 'Einstellung aus: Haustür + Handy entschärft wie bisher');
+$w->close('Haustür');
+
+// Zwei Wohnungen: nur die eigene Anwesenheit zählt
+$w = new World('2026-12-18 10:00:00', ['NightAuto' => false], ['Mike', 'Frau']);
+$w->pres->_setProperty('Persons', json_encode(array_map(fn ($n) => ['Name' => $n, 'MAC' => implode(':', str_split(MAC[$n], 2)), 'CountsPresence' => true, 'MayOperate' => true], ['Mike', 'Frau'])
+    + [2 => ['Name' => 'Mutter', 'MAC' => implode(':', str_split(MAC['Mutter'], 2)), 'CountsPresence' => false, 'MayOperate' => false, 'DoorOnly' => true]]));
+$w->pres->ApplyChanges();
+$k = new Keller($w, ['NightAuto' => false]);
+foreach (['Mike', 'Frau', 'Mutter', 'Vater'] as $n) {
+    $w->phone($n, false);
+}
+Kernel::advance(11 * 60);
+$k->alarm->RequestAction('Modus', 1); // Eltern waren schon weg, als die KG-Instanz angelegt wurde
+Kernel::advance(61);
+check($w->state() === 'Abwesend scharf' && $k->state() === 'Abwesend scharf', 'EG und KG Abwesend scharf');
+Kernel::advance(3600);
+$w->phone('Mutter', true);
+Kernel::advance(20);
+check($k->state() === 'Unscharf' && str_contains((string) $k->a('Protokoll'), 'Unscharf (Ankunft: Mutter)'), 'Mama kommt heim: KG unscharf');
+check($w->state() === 'Abwesend scharf', 'EG bleibt Abwesend scharf (Mama ist dort nur Gast)');
+$w->phone('Vater', true);
+Kernel::advance(20);
+check($k->state() === 'Unscharf' && $w->state() === 'Abwesend scharf', 'Papa danach: KG bleibt unscharf, EG bleibt scharf');
+$w->phone('Mike', true);
+Kernel::advance(20);
+check($w->state() === 'Unscharf' && str_contains((string) $w->a('Protokoll'), 'Unscharf (Ankunft: Mike)'), 'Mike kommt heim: EG unscharf');
+
+scenario('87. Erkennung je Person: WLAN mit Geofence, nur WLAN, nur Geofence ohne WLAN (v1.9.9)');
+$w = new World('2026-12-18 10:00:00', ['NightAuto' => false], ['Mike', 'Sohn']);
+$geoDev = Kernel::createInstance(0, 'Frau', '{EGIGEOZONE-DEVICE}');
+$frauGeo = Kernel::createVariable($geoDev, 'Zuhause', 'Zuhause', VARIABLETYPE_BOOLEAN, false);
+$sohnDev = Kernel::createInstance(0, 'Sohn', '{EGIGEOZONE-DEVICE}');
+$sohnGeo = Kernel::createVariable($sohnDev, 'Zuhause', 'Zuhause', VARIABLETYPE_BOOLEAN, true);
+$m = fn (string $n) => implode(':', str_split(MAC[$n], 2));
+$w->pres->_setProperty('Persons', json_encode([
+    ['Name' => 'Mike', 'MAC' => $m('Mike'), 'CountsPresence' => true, 'MayOperate' => true],
+    ['Name' => 'Sohn', 'MAC' => $m('Sohn'), 'CountsPresence' => true, 'MayOperate' => true, 'Detection' => 1, 'GeofenceID' => $sohnGeo],
+    ['Name' => 'Frau', 'MAC' => '', 'CountsPresence' => true, 'MayOperate' => true, 'Detection' => 2, 'GeofenceID' => $frauGeo]
+]));
+$w->pres->_setAttribute('PersonState', '{}');
+$w->pres->ApplyChanges();
+Kernel::flush();
+$pl = fn () => (string) $w->pres->_value('Protokoll');
+$frauKey = strtoupper(substr(md5('geo:Frau'), 0, 12));
+check(@IPS_GetObjectIDByIdent('P' . $frauKey, $w->presId) !== false, '„Nur Geofence“ ohne MAC: Person wird trotzdem angelegt');
+check($w->p('P' . $frauKey) === false && $w->p('AnzahlZuhause') === 2, 'Frau laut Geofence weg, Mike und Sohn zuhause');
+check(str_contains($pl(), 'Frau (nur Geofence): Start, Geofence „weg“'), 'Startzeile nennt „nur Geofence“');
+// Frau ist ohne WLAN-Handy nie zuhause, auch wenn ihr Handy im WLAN wäre: kein Einfluss (keine MAC)
+// Nur WLAN: Sohns Geofence sagt zuhause, WLAN weg -> trotzdem gegangen (keine Überbrückung)
+$w->phone('Sohn', false);
+Kernel::advance(11 * 60);
+check($w->p('P' . MAC['Sohn']) === false && str_contains($pl(), 'Sohn gegangen') && !str_contains($pl(), 'Sohn: Handy seit'), '„Nur WLAN“: Geofence überbrückt nicht, Sohn gilt als gegangen');
+// Mike geht: Abwesend scharf
+$w->phone('Mike', false);
+Kernel::advance(11 * 60);
+Kernel::advance(61);
+check($w->state() === 'Abwesend scharf', 'alle weg: Abwesend scharf');
+Kernel::$notifications = [];
+// Frau kommt heim, nur Geofence
+$w->set($frauGeo, true);
+Kernel::advance(20);
+check($w->p('P' . $frauKey) === true && $w->p('Anwesend') === true, 'Geofence „zuhause“: Frau zuhause, ohne WLAN');
+check(str_contains($pl(), 'Frau angekommen (Geofence „zuhause“ betreten, ohne WLAN'), 'Protokoll Anwesenheit: Ankunft per Geofence');
+check(str_contains($pl(), 'Frau (nur Geofence): Geofence „zuhause“ betreten'), 'Geofence-Wechsel als Kategorie geo im Protokoll');
+check($w->state() === 'Unscharf' && str_contains((string) $w->a('Protokoll'), 'Unscharf (Ankunft: Frau)'), 'zusammen mit „Bei Ankunft automatisch entschärfen“: unscharf');
+// Frau geht: Karenzzeit gilt auch für den Geofence
+$w->set($frauGeo, false);
+Kernel::advance(5 * 60);
+check($w->p('P' . $frauKey) === true && str_contains($pl(), 'Frau: Geofence meldet „weg“, gilt als gegangen in'), 'Geofence „weg“: erst nach der Karenzzeit gegangen');
+$w->set($frauGeo, true);
+Kernel::advance(20);
+check(str_contains($pl(), 'Frau: Geofence wieder „zuhause“'), 'zurück innerhalb der Karenzzeit: zählte weiter als zuhause');
+$w->set($frauGeo, false);
+Kernel::advance(11 * 60);
+check($w->p('P' . $frauKey) === false && str_contains($pl(), 'Frau gegangen (Geofence seit'), 'nach Karenzzeit: Frau gegangen (Geofence)');
+Kernel::advance(61);
+check($w->state() === 'Abwesend scharf', 'danach wieder automatisch Abwesend scharf');
+// Standard (WLAN mit Geofence) wie bisher: Mike kommt per WLAN
+$w->phone('Mike', true);
+Kernel::advance(20);
+check($w->state() === 'Unscharf' && str_contains((string) $w->a('Protokoll'), 'Unscharf (Ankunft: Mike)'), 'Standard-Erkennung per WLAN unverändert');
+check(str_contains(json_encode(json_decode((string) $w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_UNICODE), 'nur auf etwa 100 m genau'), 'Formular warnt: Geofence ca. 100 m, trennt die Wohnungen nicht');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

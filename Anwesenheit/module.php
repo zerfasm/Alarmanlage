@@ -150,6 +150,10 @@ class Anwesenheit extends IPSModule
         foreach ($this->SharedPersons() as $hint) {
             $this->AddLog($hint, 'fault');
         }
+        $noCount = $this->NoResidentHint();
+        if ($noCount !== '') {
+            $this->AddLog($noCount, 'fault');
+        }
 
         $persons = $this->GetPersonList();
         $keep = [];
@@ -158,7 +162,7 @@ class Anwesenheit extends IPSModule
             $ident = 'P' . $p['mac'];
             $keep[] = $ident;
             $this->MaintainVariable($ident, $p['name'], VARIABLETYPE_BOOLEAN, '~Presence', $pos++, true);
-            foreach ($this->FindHostVariables($p['mac']) as $vid) {
+            foreach ($p['geoOnly'] ? [] : $this->FindHostVariables($p['mac']) as $vid) {
                 $this->RegisterMessage($vid, VM_UPDATE);
             }
             if ($p['geofence'] > 0) {
@@ -252,7 +256,7 @@ class Anwesenheit extends IPSModule
         if (function_exists('FB_GetSpecificHostEntry') && $instance > 0 && IPS_InstanceExists($instance)) {
             $state = $this->GetState();
             foreach ($this->GetPersonList() as $p) {
-                if (!empty($state[$p['mac']]['online'])) {
+                if (!empty($state[$p['mac']]['online']) || $p['geoOnly']) {
                     continue;
                 }
                 try {
@@ -287,6 +291,10 @@ class Anwesenheit extends IPSModule
         $this->StoreUniFi($macs);
         $lines = ['UniFi OK: ' . $total . ' Geräte verbunden.'];
         foreach ($this->GetPersonList() as $p) {
+            if ($p['geoOnly']) {
+                $lines[] = $p['name'] . ': nur Geofence, WLAN wird nicht beachtet';
+                continue;
+            }
             $lines[] = $p['name'] . ' (' . $this->FormatMac($p['mac']) . '): ' . (in_array($p['mac'], $macs, true) ? 'im WLAN' : 'nicht verbunden');
         }
         if (count($this->GetPersonList()) > 0 && count(array_intersect(array_column($this->GetPersonList(), 'mac'), $macs)) === 0) {
@@ -414,8 +422,22 @@ class Anwesenheit extends IPSModule
             $initial = !isset($state[$mac]);
             $s = $state[$mac] ?? $this->EmptyState();
             $active = isset($override[$mac]) ? ' (aktive Abfrage)' : '';
-            $online = $override[$mac] ?? $this->ReadOnline($mac, $label);
-            $geo = $this->Cfg('UseGeofence') ? $this->ReadGeofence($p) : null;
+            $geoOnly = $p['geoOnly'];
+            if ($geoOnly) {
+                // Ab v1.9.9 "Nur Geofence": zuhause = Geofence meldet "zuhause", WLAN egal.
+                // Kein Überbrücken, keine "Ankunft erwartet": der Geofence IST die Anwesenheit.
+                $raw = $this->ReadGeofence($p);
+                $online = $raw === true;
+                $geo = null;
+                $active = '';
+                if (array_key_exists('geo', $s) && $s['geo'] !== null && $raw !== null && $s['geo'] !== $raw) {
+                    $this->AddLog($name . ' (nur Geofence): Geofence ' . ($raw ? '„zuhause“ betreten' : '„zuhause“ verlassen'), 'geo');
+                }
+            } else {
+                $online = $override[$mac] ?? $this->ReadOnline($mac, $label);
+                $geo = $p['detect'] === 0 && $this->Cfg('UseGeofence') ? $this->ReadGeofence($p) : null;
+                $raw = $geo;
+            }
 
             // Geofence-Wechsel protokollieren (nur Details)
             $changed = $geo !== null && array_key_exists('geo', $s) && $s['geo'] !== null && $s['geo'] !== $geo;
@@ -437,8 +459,8 @@ class Anwesenheit extends IPSModule
             if ($geo !== true) {
                 $s['zoneUntil'] = 0;
             }
-            $s['geo'] = $geo;
-            $this->SetValueIfChanged('U' . $mac, $geo === true);
+            $s['geo'] = $raw;
+            $this->SetValueIfChanged('U' . $mac, $raw === true);
 
             if ($ok) {
                 if ($initial) {
@@ -447,8 +469,11 @@ class Anwesenheit extends IPSModule
                     $s['offlineSince'] = $online ? 0 : $now;
                     if ($p['doorOnly']) {
                         $this->AddLog($name . ' (nur Türfreigabe): Start, Handy ' . ($online ? 'im WLAN' : 'nicht im WLAN') . ', zählt nicht zur Anwesenheit', 'info');
+                    } elseif ($geoOnly) {
+                        $where = $raw === null ? 'noch kein Geofence-Stand (Variable eintragen oder WebHook abwarten), gilt als weg' : ($raw ? 'Geofence „zuhause“' : 'Geofence „weg“');
+                        $this->AddLog($name . ' (nur Geofence): Start, ' . $where . ', ' . $this->RoleText($p, $online), 'geo');
                     } else {
-                        $this->AddLog($name . ': Start, ' . ($online ? 'Handy im WLAN, zählt als zuhause' : 'Handy nicht im WLAN, zählt als abwesend'), 'info');
+                        $this->AddLog($name . ': Start, ' . ($online ? 'Handy im WLAN' : 'Handy nicht im WLAN') . ', ' . $this->RoleText($p, $online), 'info');
                     }
                 } elseif ($online) {
                     if (!$s['online'] && $s['away']) {
@@ -461,7 +486,7 @@ class Anwesenheit extends IPSModule
                         }
                         $this->SendDebug('Ankunft', $name, 0);
                         $zone = (int) ($s['zoneUntil'] ?? 0) > 0 ? ', ' . $this->Duration(max(0, $now - ((int) $s['zoneUntil'] - $wait))) . ' nach Betreten des Umfelds' : '';
-                        $this->AddLog($name . ($p['doorOnly'] ? ' (nur Türfreigabe)' : '') . ' angekommen (Handy im WLAN' . $active . $gone . $zone . ')', 'arrive');
+                        $this->AddLog($name . ($p['doorOnly'] ? ' (nur Türfreigabe)' : '') . ' angekommen (' . ($geoOnly ? 'Geofence „zuhause“ betreten, ohne WLAN' : 'Handy im WLAN') . $active . $gone . $zone . ')', 'arrive');
                         if (!$p['doorOnly']) {
                             $arrived[] = $p;
                         }
@@ -469,7 +494,11 @@ class Anwesenheit extends IPSModule
                         // Wieder da, bevor die Karenzzeit abgelaufen war: zählte die ganze Zeit als zuhause.
                         $gap = (int) ($s['offlineSince'] ?? 0) > 0 ? $now - (int) $s['offlineSince'] : 0;
                         $how = !empty($s['bridging']) ? 'Geofence hat überbrückt' : 'kurzer Aussetzer';
-                        $this->AddLog($name . ': Handy wieder im WLAN' . $active . ' nach ' . $this->Duration($gap) . ' (' . $how . ', zählte weiter als zuhause)', 'gap');
+                        if ($geoOnly) {
+                            $this->AddLog($name . ': Geofence wieder „zuhause“ nach ' . $this->Duration($gap) . ' (innerhalb der Karenzzeit, zählte weiter als zuhause)', 'geo');
+                        } else {
+                            $this->AddLog($name . ': Handy wieder im WLAN' . $active . ' nach ' . $this->Duration($gap) . ' (' . $how . ', zählte weiter als zuhause)', 'gap');
+                        }
                     }
                     $s['online'] = true;
                     $s['away'] = false;
@@ -480,7 +509,7 @@ class Anwesenheit extends IPSModule
                     if ($s['online']) {
                         $s['offlineSince'] = $now;
                         if (!$s['away']) {
-                            $this->AddLog($name . ': Handy nicht mehr im WLAN, gilt als gegangen in ' . $this->Duration($delay) . ', wenn es nicht zurückkommt', 'wlan');
+                            $this->AddLog($name . ($geoOnly ? ': Geofence meldet „weg“' : ': Handy nicht mehr im WLAN') . ', gilt als gegangen in ' . $this->Duration($delay) . ', wenn es nicht zurückkommt', $geoOnly ? 'geo' : 'wlan');
                         }
                     }
                     $s['online'] = false;
@@ -507,10 +536,11 @@ class Anwesenheit extends IPSModule
                                 $why = ', Karenzzeit ' . $this->Duration($delay);
                             }
                             $s['bridging'] = false;
-                            $text = $name . ' gegangen (Handy seit ' . date('H:i', $since) . ' nicht im WLAN' . $why . ')';
+                            $where = $geoOnly ? 'Geofence seit ' . date('H:i', $since) . ' „weg“' : 'Handy seit ' . date('H:i', $since) . ' nicht im WLAN';
+                            $text = $name . ' gegangen (' . $where . $why . ')';
                             $this->AddLog($text, 'leave');
                             if (!$wasForgotten && !$p['doorOnly']) {
-                                $this->ToAlarm($name . ' gegangen (seit ' . date('H:i', $since) . ' nicht im WLAN)');
+                                $this->ToAlarm($name . ' gegangen (' . ($geoOnly ? 'Geofence „weg“ seit ' : 'seit ') . date('H:i', $since) . ($geoOnly ? ')' : ' nicht im WLAN)'));
                             }
                         }
                     }
@@ -549,7 +579,15 @@ class Anwesenheit extends IPSModule
                 $this->ToAlarm($p['name'] . ' angekommen' . ($first ? ' (erste Person zurück)' : ''));
             }
             if ($wasPresent && $present === 0) {
-                $this->AddLog('Niemand mehr zuhause', 'leave');
+                // Ab v1.9.8: Handys, die im WLAN sind, aber nicht zählen, nennen (sonst sieht es wie ein Fehler aus)
+                $notCounting = [];
+                foreach ($persons as $p) {
+                    $s = $state[$p['mac']] ?? $this->EmptyState();
+                    if (!$p['counts'] && !$s['away'] && !$s['forgotten']) {
+                        $notCounting[] = $p['name'] . ($p['doorOnly'] ? ' (nur Türfreigabe)' : '');
+                    }
+                }
+                $this->AddLog('Niemand mehr zuhause' . (count($notCounting) > 0 ? ' (im WLAN, zählen aber nicht zur Anwesenheit: ' . implode(', ', $notCounting) . ')' : ''), 'leave');
                 $this->ToAlarm('Niemand mehr zuhause');
             }
             $this->SetValueIfChanged('AnzahlZuhause', $present);
@@ -1064,6 +1102,10 @@ class Anwesenheit extends IPSModule
         foreach ($this->SharedPersons() as $hint) {
             $text .= "\n\n" . $hint;
         }
+        $noCount = $this->NoResidentHint();
+        if ($noCount !== '') {
+            $text .= "\n\n" . $noCount;
+        }
         array_walk_recursive($form, function (&$value) use ($text) {
             if ($value === '%HOOKURL%') {
                 $value = $text;
@@ -1363,11 +1405,41 @@ class Anwesenheit extends IPSModule
                     $what[] = '„Zählt zur Anwesenheit“ lässt beide Wohnungen als bewohnt gelten';
                 }
                 if (count($what) > 0) {
-                    $hints[] = 'Hinweis: ' . $p['name'] . ' steht auch in ' . IPS_GetName($id) . ' (#' . $id . '). Das WLAN ist für beide Wohnungen dasselbe. ' . implode('; ', $what) . '. Für die andere Wohnung nur „Nur Türfreigabe“ anhaken (oder die Person dort weglassen): Bedienen per App, Alexa oder Taster geht trotzdem.';
+                    // Ab v1.9.8 eindeutig: Der Hinweis steht in BEIDEN Instanzen, also beide beim Namen nennen.
+                    $hints[] = 'Hinweis: ' . $p['name'] . ' steht in dieser Anwesenheit („' . IPS_GetName($this->InstanceID) . '“, #' . $this->InstanceID . ') und auch in „' . IPS_GetName($id) . '“ (#' . $id . '), beide Male als Bewohner. Das WLAN ist für beide Wohnungen dasselbe. ' . implode('; ', $what) . '. '
+                        . 'So richtig: In der Anwesenheit der Wohnung, in der ' . $p['name'] . ' WOHNT, „Zählt zur Anwesenheit“ und „Darf bedienen“ anlassen. Nur in der Anwesenheit der ANDEREN Wohnung bei ' . $p['name'] . ' „Nur Türfreigabe (Gast)“ anhaken (oder die Person dort weglassen). Nicht in beiden ändern, sonst zählt ' . $p['name'] . ' nirgends.';
                 }
             }
         }
         return $hints;
+    }
+
+    /** Ab v1.9.8: Rolle einer Person für das Protokoll (zählt / nur bedienen / Gast / nichts). */
+    private function RoleText(array $p, bool $online): string
+    {
+        if ($p['doorOnly']) {
+            return 'nur Türfreigabe (Gast), zählt nicht zur Anwesenheit';
+        }
+        if ($p['counts']) {
+            return $online ? 'zählt als zuhause' : 'zählt als abwesend';
+        }
+        return $p['mayOperate']
+            ? 'zählt nicht zur Anwesenheit (nur „Darf bedienen“)'
+            : 'zählt nicht zur Anwesenheit und darf nicht bedienen (beide Haken aus)';
+    }
+
+    /**
+     * Ab v1.9.8: Warnung, wenn in der Personenliste niemand zur Anwesenheit zählt.
+     * Dann gilt die Wohnung immer als leer, auch wenn alle Handys im WLAN sind.
+     */
+    private function NoResidentHint(): string
+    {
+        $persons = $this->GetPersonList();
+        if (count($persons) === 0 || count(array_filter($persons, fn ($p) => $p['counts'])) > 0) {
+            return '';
+        }
+        $names = array_map(fn ($p) => $p['name'] . ($p['doorOnly'] ? ' (Nur Türfreigabe)' : ' (Haken „Zählt zur Anwesenheit“ aus)'), $persons);
+        return 'ACHTUNG: In dieser Anwesenheit zählt niemand zur Anwesenheit: ' . implode(', ', $names) . '. „Jemand zuhause“ bleibt deshalb immer aus und „Personen zuhause“ 0, auch wenn die Handys im WLAN sind, und die Alarmzentrale schaltet automatisch scharf. Bei den Bewohnern dieser Wohnung „Zählt zur Anwesenheit“ und „Darf bedienen“ anhaken und „Nur Türfreigabe (Gast)“ ausschalten.';
     }
 
     private function GetPersonList(): array
@@ -1376,6 +1448,15 @@ class Anwesenheit extends IPSModule
         $result = [];
         foreach (is_array($list) ? $list : [] as $row) {
             $mac = $this->NormalizeMac((string) ($row['MAC'] ?? ''));
+            // Ab v1.9.9: Erkennung je Person. 0 = WLAN mit Geofence (wie bisher, Geofence nur wenn eingetragen
+            // und "Geofence nutzen" an), 1 = nur WLAN, 2 = nur Geofence (ohne WLAN).
+            $detect = (int) ($row['Detection'] ?? 0);
+            $detect = in_array($detect, [0, 1, 2], true) ? $detect : 0;
+            $name = trim((string) ($row['Name'] ?? ''));
+            if ($mac === '' && $detect === 2 && $name !== '') {
+                // "Nur Geofence" braucht keine MAC: fester Schlüssel aus dem Namen
+                $mac = strtoupper(substr(md5('geo:' . $name), 0, 12));
+            }
             if ($mac === '') {
                 continue;
             }
@@ -1389,7 +1470,9 @@ class Anwesenheit extends IPSModule
                 'mayOperate' => !$doorOnly && (bool) ($row['MayOperate'] ?? true),
                 'doorOnly'   => $doorOnly,
                 'geofence'   => (int) ($row['GeofenceID'] ?? 0),
-                'geoDevice'  => trim((string) ($row['GeoDevice'] ?? ''))
+                'geoDevice'  => trim((string) ($row['GeoDevice'] ?? '')),
+                'detect'     => $detect,
+                'geoOnly'    => $detect === 2
             ];
         }
         return $result;
