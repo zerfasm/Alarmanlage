@@ -112,7 +112,7 @@ Symcon klingelt in der Rufgruppe einfach mit, nimmt aber nie ab. Deine Telefone 
    }
    ```
 
-   Nutzt du auch den Alarmanruf über dieselbe VoIP-Instanz, nimm stattdessen das Skript aus Abschnitt 6. Es macht beides.
+   Nutzt du auch den Alarmanruf über dieselbe VoIP-Instanz oder hast du zwei Wohnungen mit je einer Klingel, nimm stattdessen das Skript aus Abschnitt 6. Es macht beides und meldet nur die richtige Klingel (ab v1.9.6).
 
 5. **Text: Klingel über Skript** in der Klingel-Instanz, z. B. `Klingel Mike, {zeit}`.
 6. **Testen:** die Taste drücken. Deine Telefone klingeln wie immer, die Bilder kommen mit deinem Text.
@@ -193,6 +193,84 @@ Hinweise: Nach drei falschen Codes schaltet Alexa „Per Sprache entriegeln“ a
 
 Probelauf: tagsüber „Alexa, schließe die Alarmanlage ab“ › Ausgangsverzögerung, dann Abwesend scharf. „Alexa, schließe die Alarmanlage auf“ › Code nennen › unscharf.
 
+## 4b. Zwei Wohnungen / mehrere Instanzen (ab v1.9.6)
+
+Für zwei getrennte Wohnungen (z. B. **Erdgeschoss** und **Keller** mit eigenem Eingang) legst du die Module einfach **je Wohnung einmal** an. Jede Wohnung ist dann eine eigene Alarmanlage: eigener Modus, eigene Eingangsverzögerung, eigener Alarm, eigenes Protokoll. Scharf im Keller heißt nicht scharf im Erdgeschoss.
+
+**Aufbau im Objektbaum (Vorschlag):**
+
+```
+Alarmanlage
+├── Erdgeschoss   (Kategorie)
+│   ├── Alarmzentrale
+│   ├── Anwesenheit
+│   ├── Anwesenheitssimulation (optional)
+│   ├── Kamera (optional)
+│   └── Klingel (optional)
+└── Keller        (Kategorie)
+    ├── Alarmzentrale
+    ├── Anwesenheit
+    └── Klingel (optional)
+```
+
+Heißt die Instanz nur „Alarmzentrale“, nimmt das Modul den Namen der Kategorie darüber als Wohnungsnamen. Sicherer ist das Feld **Alarmzentrale › Mehrere Wohnungen › „Name der Wohnung in Mitteilungen“**, z. B. `Erdgeschoss` bzw. `Keller`.
+
+**Schritt für Schritt für die zweite Wohnung:**
+
+1. **Anwesenheit Keller** anlegen: dieselbe WLAN-Quelle (UniFi bzw. FRITZ!Box-Hosts) wie im Erdgeschoss, aber nur die Personen dieser Wohnung (Papa, Mama).
+2. **Alarmzentrale Keller** anlegen und unter „Verknüpfungen“ die **Anwesenheit Keller** wählen. Eigene Melder (Kellertür als „Verzögert“, Kellerfenster), eigene Taster, eigenes **Hinweislicht**.
+3. Optional **Simulation**, **Kamera** und **Klingel** für den Keller, jeweils in der Alarmzentrale Keller verknüpfen.
+4. **Mitteilungen:** Push-Visu, Telegram-Chats und Alarmanruf-Nummern je Wohnung eintragen. Wer beide Wohnungen mitbekommen soll, steht in beiden.
+5. **App:** Jede Alarmzentrale als **Link** in die Visu hängen (nie eine Kopie anlegen).
+
+**Was getrennt ist und was du teilen darfst:**
+
+| Teil | Je Wohnung eigen | Gemeinsam erlaubt |
+| --- | --- | --- |
+| Melder, Taster, Hinweislicht | ja, Pflicht | nein: Störung „Auch in Alarmzentrale … eingetragen“ |
+| Anwesenheit, Simulation | ja, Pflicht | nein: ebenfalls Störung |
+| WLAN-Quelle (UniFi/FRITZ!Box) | | ja |
+| Echo für Ansagen | Standard: jede Wohnung ihr eigener | ja, dann **gemeinsame Ansage** |
+| Kamera | empfohlen | ja (Bildunterschrift nennt die Wohnung) |
+| VoIP-Instanz (Anruf/Klingel) | | ja, mit dem Skript aus Abschnitt 6 |
+| Telegram-Bot, Pushover, Push-Visu | | ja |
+| Bildordner der Kamera | ja, z. B. `…\Cams\Eingang_KG\` | nein (Meldungen-Log warnt) |
+
+**Wohnungsname in Mitteilungen:** Sobald es zwei Alarmzentralen gibt, steht der Name vorn: „Keller: ALARM“, „Erdgeschoss: Alarmanlage scharf“, auch in Telegram, Pushover, unter Kamerabildern und am Anfang des Alarmanrufs („Keller. Achtung, Alarm! …“). Einstellbar unter **Mehrere Wohnungen › „Name voranstellen“**: Automatisch (Standard), Immer, Nie. Das Protokoll jeder Alarmzentrale gehört nur zu ihrer Wohnung und bleibt ohne Namen. In allen Texten (Ansagen, Anruftext) gibt es den Platzhalter **`{wohnung}`**, z. B. „Alarmanlage {wohnung} ist aus.“; dann wird nichts zusätzlich vorangestellt.
+
+**Ansagen getrennt oder gemeinsam:**
+- **Getrennt (Standard):** Jede Alarmzentrale trägt nur die Echos ihrer Wohnung ein. Die Ansagen kommen ohne Wohnungsnamen, nur dort.
+- **Gemeinsam:** Tragt einen Echo (z. B. Echo Flur EG) in **beiden** Alarmzentralen ein. Dann sagt er beide Wohnungen an, jeweils mit Namen („Keller: Alarmanlage ist scharf …“). Sprechen beide gleichzeitig, wartet die zweite Ansage, bis die erste fertig ist (höchstens 8 s, Alarm-Ansagen warten nie). Die Lautstärke geht danach sicher auf den alten Wert zurück, auch wenn beide Wohnungen und die Simulation denselben Echo nutzen.
+
+**Personen, die beide Wohnungen schalten dürfen (wichtig):**
+Bedienen per **App, Alexa und Taster** geht für jeden, der Zugriff auf die App bzw. den Taster hat. Dafür muss niemand in der Personenliste stehen. Die Personenliste der Anwesenheit sagt etwas anderes: „Dieses Handy im WLAN heißt: Person ist **in dieser Wohnung** zuhause“. Da beide Wohnungen dasselbe WLAN haben, kann das Modul nicht unterscheiden, ob Papa unten oder oben ist. Wer in beiden Anwesenheiten mit „Darf bedienen“ steht,
+- **blockiert in beiden Wohnungen das automatische Scharfschalten** (Papa ist zuhause im Keller, also wird das Erdgeschoss nie automatisch scharf, nur Push „Nicht scharf geschaltet“),
+- und **gibt in beiden Wohnungen die Haustür frei**, wenn er nach Hause kommt.
+
+Deshalb: **Jede Person nur in der Anwesenheit ihrer eigenen Wohnung eintragen.** Soll Papa das Erdgeschoss mitbedienen, gib ihm die Alarmzentrale Erdgeschoss in seiner App (Link) oder den Alexa-Sprachcode. Steht jemand trotzdem in beiden Listen mit „Darf bedienen“ oder „Zählt zur Anwesenheit“, schreibt die Anwesenheit beim Speichern einen Hinweis ins Protokoll und ins Formular.
+
+**Geofence:** Die erste Anwesenheit nutzt `/hook/alarmanlage-geo`, die zweite bekommt automatisch `/hook/alarmanlage-geo-<ID>` (steht im Formular unter Geofence). In der EgiGeoZone-App der Eltern die Adresse der Keller-Anwesenheit eintragen. Eigene Namen gehen auch (Feld „Name des WebHooks“, z. B. `alarmanlage-geo-kg`).
+
+**Klingel bei zwei Wohnungen (eine Türsprechanlage, zwei Tasten):**
+- **Klingel Erdgeschoss** (Taste Mike über Rufgruppe, Weg B): Feld „Rufnummer(n)“ **leer**, dafür **VoIP-Instanz** wählen. Kamera Erdgeschoss eintragen.
+- **Klingel Keller** (Taste Eltern über Anrufmonitor, Weg A): Rufnummer, über die die Türsprechanlage nach draußen wählt (bei dir `026029924991`), **Alarmzentrale Keller** wählen. Beide Klingeln dürfen am selben Client Socket hängen.
+- Das VoIP-Abarbeitungsskript aus **Abschnitt 6** nehmen (`AKLG_VoIPRing`). Das alte Skript mit `AKLG_Ring` würde beide Klingeln melden.
+- Klingeln steht nur im Protokoll der eigenen Wohnung; Bilder bekommen den Wohnungsnamen („Erdgeschoss: Klingel Mike, 07:12“).
+
+**Alexa-Sprachsteuerung:** Je Wohnung ein eigenes Schloss in der Alexa-Instanz mit eigenem Namen, z. B. „Alarmanlage Erdgeschoss“ und „Alarmanlage Keller“, jeweils mit der Variable **Alarmanlage (Alexa)** der passenden Alarmzentrale.
+
+**Probelauf zwei Wohnungen:**
+
+| # | Test | Erwartet |
+| --- | --- | --- |
+| 1 | Keller: Modus Abwesend | nach 60 s „Keller: Alarmanlage scharf“; Erdgeschoss bleibt unscharf |
+| 2 | Erdgeschoss: Haustür öffnen | nichts im Keller |
+| 3 | Keller: Kellertür öffnen | nur das Hinweislicht im Keller blinkt, Push „Keller: Kellertür geöffnet“ |
+| 4 | Keller: Quittieren | Keller unscharf, Erdgeschoss unverändert |
+| 5 | Taste Eltern an der Türsprechanlage | Klingel Keller meldet, Protokoll Keller |
+| 6 | Taste Mike | Klingel Erdgeschoss meldet, Bild „Erdgeschoss: …“ |
+| 7 | Beide Alarmzentralen: Störung | „Störung Details“ leer (keine geteilten Melder) |
+
 ## 5. Einstellungen in der App
 
 Jede Instanz legt zusätzlich Einstellungs-Variablen an, z. B. Karenzzeit, Ein- und Ausgangsverzögerung, Nachtzeiten, Rollladen-Schwellwert, Sperre, Alarmwege, Hinweislicht und Automatik. In der Alarmzentrale liegen sie ab v1.7 im Ordner **Einstellungen** mit Unterordnern (Scharfschalten, Nacht, Überwachung & Licht, Benachrichtigung, Alarmanruf, Alexa-Ansagen, Ansagetexte). Status, Ausgänge und Protokoll haben eigene Ordner. In der App wird jeder Ordner zu einer Kachel.
@@ -213,17 +291,22 @@ Die Alarmzentrale ruft selbst an. Du brauchst eine **VoIP-Instanz** (IP-Telefon 
 
 ```php
 <?php
-// Abarbeitungsskript der VoIP-Instanz: Klingel (Taste 11) + Alarmanruf
+// Abarbeitungsskript der VoIP-Instanz: Klingel + Alarmanruf (ab v1.9.6 auch für zwei Wohnungen)
 if ($_IPS['SENDER'] != 'VoIP') {
     return;
 }
+$voip = (int) $_IPS['INSTANCE'];
 if ($_IPS['EVENT'] == 'Incoming') {
+    // Meldet nur die Klingel, bei der diese VoIP-Instanz eingetragen ist (bei nur einer Klingel: die eine)
     foreach (IPS_GetInstanceListByModuleID('{CD23C559-729E-44C1-A6DB-2C69C34EEE19}') as $id) {
-        AKLG_Ring($id);
+        AKLG_VoIPRing($id, $voip);
     }
 }
+// Taste 1 usw. nur an die Alarmzentrale(n), die über diese VoIP-Instanz anrufen
 foreach (IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}') as $id) {
-    ALARM_VoIPEvent($id, (string) $_IPS['EVENT'], (int) ($_IPS['CONNECTION'] ?? -1), (string) ($_IPS['DATA'] ?? ''));
+    if ((int) IPS_GetProperty($id, 'CallVoIP') == $voip) {
+        ALARM_VoIPEvent($id, (string) $_IPS['EVENT'], (int) ($_IPS['CONNECTION'] ?? -1), (string) ($_IPS['DATA'] ?? ''));
+    }
 }
 ```
 
@@ -300,6 +383,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
 
+**Version 1.9.6: Zwei Wohnungen.** Alle Module laufen sauber mehrfach (je Wohnung eine Alarmzentrale, Anwesenheit, Simulation, Kamera, Klingel), siehe Abschnitt 4b. Mitteilungen, Kamerabilder und Alarmanruf nennen die Wohnung, sobald es zwei Alarmzentralen gibt (Mehrere Wohnungen › Name voranstellen). Eine zweite Alarmzentrale ist keine Störung mehr, nur noch geteilte Melder, Hinweislicht, Anwesenheit oder Simulation. Gemeinsamer Echo: Ansagen warten aufeinander, die Lautstärke bleibt nie hängen. Zweite Anwesenheit bekommt eine eigene Geofence-Adresse. Klingel: neue Felder „VoIP-Instanz“ und „Alarmzentrale“, **neues VoIP-Abarbeitungsskript in Abschnitt 6** (nur nötig, wenn du eine zweite Klingel oder Alarmzentrale anlegst). Bei nur einer Wohnung ändert sich nichts.
+
 **Version 1.9.5: Befunde aus der Prüfung.** Nichts einzurichten, alle neuen Schalter stehen so, dass sich das Verhalten nur bei Fehlern ändert. Behoben: Nach einem Alarm oder einer Eingangsverzögerung ums Nachtende bleibt die Anlage nicht mehr den ganzen Tag „Nacht scharf“; Speichern in der Minute des Nachtwechsels verschluckt nichts mehr. Die Anrufkette startet vor den Mitteilungen, Quittieren beendet sie zuverlässig. Alle Module sperren gleichzeitige Abläufe gegeneinander. Nach einem Neustart laufen Verzögerungen, Alarmdauer und Anrufkette mit Restzeit weiter. Warnungen kommen in Telegram mit Ton. Eine laufende Alarm-Bilderserie wird vom Klingeln nicht mehr abgebrochen. Geofence-WebHook nach 5 Fehlversuchen 15 min gesperrt, Wartezeit im Umfeld höchstens 10 min. Neu einstellbar: „Taster entschärft“ (Formular › Melder und Taster), „Gastmodus sperrt auch Nacht-Zeitplan“ (Nacht), „Internet überwachen“ (Überwachung). „Musik testen“ blockiert die Konsole nicht mehr. Haustür-Bilder einer Serie bleiben im Tagesordner ihres Beginns. Speichern ohne Änderung schiebt keine Variablen mehr hin und her.
 
 **Version 1.9.4: Meldewege je Art.** Je Weg (App, Telegram, Pushover) eigener Schalter „bei Alarm“ und „bei Hinweisen“ (Formular › Benachrichtigung und App › Einstellungen › Benachrichtigung). „Bei Alarm“ umfasst auch Warnungen (Eingangsverzögerung, Quittiert, Scharf trotz Störung). Standard: alles an, es ändert sich also nichts. Geht ein Alarm an keinen Weg, steht eine Störung im Protokoll.
@@ -320,7 +405,7 @@ Probelauf Geofence: Handy-WLAN aus, im Haus bleiben › nach 10 min weiter zuhau
 
 **Version 1.8.7: Anwesenheit im Protokoll.** Die Anwesenheit-Instanz schreibt ein eigenes Protokoll (neue Variable „Protokoll“ und „Protokoll leeren“): Handy kommt ins WLAN, verlässt es, kurze Aussetzer mit Dauer, gegangen nach Karenzzeit, FRITZ!Box-Störungen. Ins Protokoll der Alarmzentrale kommen nur Kommen/Gehen, „Niemand mehr zuhause“ und „erste Person zurück“. Nach dem Update steht bei jeder Person einmal eine Zeile „Start“. Nichts weiter einzustellen.
 
-**Version 1.8.6: Nur EINE Alarmzentrale.** Die Alarmzentrale in einer Visualisierung immer als **Link** einhängen (Objekt hinzufügen › Link), nie eine zweite Instanz anlegen. Zwei Instanzen reagieren beide auf die Haustür und schalten dasselbe Hinweislicht; Quittieren an der einen lässt die andere weiterblinken und Alarm auslösen. Ab 1.8.6 meldet die Alarmzentrale das als Störung („Mehrere Alarmzentralen …“) im Protokoll und beim Scharfschalten.
+**Version 1.8.6: Nur EINE Alarmzentrale je Wohnung.** Die Alarmzentrale in einer Visualisierung immer als **Link** einhängen (Objekt hinzufügen › Link), nie eine Kopie anlegen. Zwei Instanzen mit denselben Meldern reagieren beide auf die Haustür und schalten dasselbe Hinweislicht; Quittieren an der einen lässt die andere weiterblinken und Alarm auslösen. Ab v1.9.6 ist eine zweite Alarmzentrale für eine zweite Wohnung erlaubt (Abschnitt 4b); als Störung gemeldet wird nur noch, wenn sie dieselben Melder, dasselbe Hinweislicht, dieselbe Anwesenheit oder Simulation nutzt („Auch in Alarmzentrale … eingetragen“).
 
 **Version 1.8.5: Hinweislicht für Homematic.** „Quittieren / Unscharf“ ist schon ein Knopf mit einem Tipp. Er wirkt in jedem Zustand (Eingangsverzögerung, Alarm, scharf): sofort unscharf, Licht aus, kein Anruf. Der zusätzliche Knopf „Alarmanlage entschärfen“ aus 1.8.4 war doppelt und wird beim Update automatisch entfernt. Hinweislicht: Blinktakt einstellbar (Einstellungen › Überwachung & Licht, Standard 3 s, 0 = Dauerlicht). Homematic verträgt kein Schalten im Sekundentakt, die Zentrale arbeitet die Befehle sonst verspätet ab und das Licht blinkt nach. Für Homematic Dauerlicht (0) oder mindestens 3 s.
 

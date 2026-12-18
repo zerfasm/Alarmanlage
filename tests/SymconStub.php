@@ -71,6 +71,7 @@ final class Kernel
         self::$moves = 0;
         self::$semaphores = [];
         self::$runlevel = KR_READY;
+        @unlink(sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'alarmanlage_echo.json');
     }
 
     public static function newId(): int
@@ -397,6 +398,7 @@ function curl_close($ch) {}
 function IPS_GetVariablePresentation($id) { return Kernel::$objects[$id]['presentation'] ?? []; }
 function IPS_GetName($id) { return Kernel::$objects[$id]['name']; }
 function IPS_GetParent($id) { return Kernel::$objects[$id]['parent']; }
+function IPS_ObjectExists($id) { return isset(Kernel::$objects[$id]); }
 function IPS_GetChildrenIDs($id) { return array_keys(array_filter(Kernel::$objects, fn ($o) => $o['parent'] === $id)); }
 function IPS_GetObjectIDByIdent($ident, $parent)
 {

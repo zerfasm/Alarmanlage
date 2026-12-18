@@ -45,7 +45,14 @@ trait EchoTrait
         return (int) GetValue($vid);
     }
 
-    /** Lautstärke vorübergehend setzen; die alte wird gemerkt und nach $restoreSeconds zurückgestellt. */
+    /**
+     * Lautstärke vorübergehend setzen; die alte wird gemerkt und nach $restoreSeconds zurückgestellt.
+     *
+     * Ab v1.9.6 merkt sich das Modul die ursprüngliche Lautstärke je Echo für ALLE Instanzen gemeinsam
+     * (zwei Wohnungen mit demselben Echo, Alarmzentrale und Simulation). Sonst merkt sich die zweite Ansage
+     * die schon erhöhte Lautstärke der ersten als "alt" und der Echo bliebe laut. Zurückgestellt wird,
+     * wenn die letzte Instanz fertig ist.
+     */
     protected function EchoTempVolume(int $device, int $volume, int $restoreSeconds): void
     {
         if ($volume <= 0) {
@@ -53,10 +60,20 @@ trait EchoTrait
         }
         $restore = json_decode($this->ReadAttributeString('EchoRestore'), true) ?: [];
         $key = (string) $device;
-        if ($restoreSeconds > 0 && !array_key_exists($key, $restore)) {
-            $current = $this->EchoCurrentVolume($device);
-            if ($current !== null && $current !== $volume) {
-                $restore[$key] = $current;
+        if ($restoreSeconds > 0) {
+            $original = $this->EchoShared(function (array &$map) use ($device, $key, $volume, $restoreSeconds) {
+                $map[$key] ??= ['volume' => null, 'owners' => [], 'speakUntil' => 0];
+                if ($map[$key]['volume'] === null) {
+                    $current = $this->EchoCurrentVolume($device);
+                    $map[$key]['volume'] = ($current !== null && $current !== $volume) ? $current : null;
+                }
+                if ($map[$key]['volume'] !== null) {
+                    $map[$key]['owners'][(string) $this->InstanceID] = time() + $restoreSeconds;
+                }
+                return $map[$key]['volume'];
+            });
+            if ($original !== null) {
+                $restore[$key] = $original;
             }
         }
         $this->EchoCall('SetVolume', $device, min(100, $volume));
@@ -66,14 +83,31 @@ trait EchoTrait
         }
     }
 
-    /** Gemerkte Lautstärken zurückstellen. */
+    /** Gemerkte Lautstärken zurückstellen (nur, wenn keine andere Instanz den Echo gerade noch braucht). */
     protected function EchoRestoreVolumes(): void
     {
         $this->SetTimerInterval('EchoRestore', 0);
         $restore = json_decode($this->ReadAttributeString('EchoRestore'), true) ?: [];
         $this->WriteAttributeString('EchoRestore', '{}');
         foreach ($restore as $device => $volume) {
-            $this->EchoCall('SetVolume', (int) $device, (int) $volume);
+            $key = (string) $device;
+            $target = $this->EchoShared(function (array &$map) use ($key, $volume) {
+                if (!isset($map[$key])) {
+                    return (int) $volume; // gemerkt vor v1.9.6
+                }
+                unset($map[$key]['owners'][(string) $this->InstanceID]);
+                // Instanzen, die seit über 10 min hätten zurückstellen müssen (gelöscht, abgestürzt), zählen nicht mehr.
+                $map[$key]['owners'] = array_filter($map[$key]['owners'], fn ($until) => (int) $until > time() - 600);
+                if (count($map[$key]['owners']) > 0) {
+                    return null;
+                }
+                $original = $map[$key]['volume'];
+                $map[$key]['volume'] = null;
+                return $original === null ? null : (int) $original;
+            });
+            if ($target !== null) {
+                $this->EchoCall('SetVolume', (int) $device, $target);
+            }
         }
     }
 
@@ -81,8 +115,61 @@ trait EchoTrait
     protected function EchoForgetVolume(int $device): void
     {
         $restore = json_decode($this->ReadAttributeString('EchoRestore'), true) ?: [];
-        unset($restore[(string) $device]);
+        $key = (string) $device;
+        unset($restore[$key]);
         $this->WriteAttributeString('EchoRestore', json_encode($restore));
+        $this->EchoShared(function (array &$map) use ($key) {
+            if (isset($map[$key])) {
+                unset($map[$key]['owners'][(string) $this->InstanceID]);
+                if (count($map[$key]['owners']) === 0) {
+                    $map[$key]['volume'] = null;
+                }
+            }
+            return null;
+        });
+    }
+
+    /**
+     * Ab v1.9.6: Zwei Wohnungen mit demselben Echo sollen sich nicht ins Wort fallen. Spricht der Echo laut
+     * Schätzung noch (ca. 1 s plus 0,08 s je Zeichen), wartet die Ansage höchstens $maxWait Sekunden.
+     */
+    protected function EchoWaitTurn(int $device, string $text, int $maxWait): void
+    {
+        $key = (string) $device;
+        $wait = $this->EchoShared(function (array &$map) use ($key, $text, $maxWait) {
+            $map[$key] ??= ['volume' => null, 'owners' => [], 'speakUntil' => 0];
+            // Nur auf die ANDERE Instanz warten; die eigenen Ansagen folgen wie bisher direkt aufeinander.
+            $other = (int) ($map[$key]['speaker'] ?? 0) !== $this->InstanceID;
+            $busy = $other ? max(0, (int) ($map[$key]['speakUntil'] ?? 0) - time()) : 0;
+            $wait = $busy <= $maxWait ? $busy : 0;
+            $map[$key]['speaker'] = $this->InstanceID;
+            $map[$key]['speakUntil'] = time() + $wait + 1 + (int) ceil(mb_strlen($text) * 0.08);
+            return $wait;
+        });
+        if ($wait > 0) {
+            $this->SendDebug('Ansage', 'Echo ' . $device . ' spricht noch, warte ' . $wait . ' s', 0);
+            IPS_Sleep($wait * 1000);
+        }
+    }
+
+    /** Gemeinsamer Speicher aller Instanzen der Bibliothek für die Echos (Datei im Symcon-Verzeichnis, gesperrt). */
+    private function EchoShared(callable $work)
+    {
+        $file = IPS_GetKernelDir() . 'alarmanlage_echo.json';
+        $locked = IPS_SemaphoreEnter('Alarmanlage.Echo', 3000);
+        try {
+            $map = is_file($file) ? (json_decode((string) @file_get_contents($file), true) ?: []) : [];
+            $before = $map;
+            $result = $work($map);
+            if ($map !== $before) {
+                @file_put_contents($file, json_encode($map));
+            }
+            return $result;
+        } finally {
+            if ($locked) {
+                IPS_SemaphoreLeave('Alarmanlage.Echo');
+            }
+        }
     }
 
     /** Liste [Name, InstanceID, ...] aus einer Formular-Liste; nur vorhandene Instanzen, optional gefiltert nach Spalte. */

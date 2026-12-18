@@ -1567,13 +1567,23 @@ $w->alarm->RequestAction('CfgHintLightEnabled', false);
 check($w->v($w->hint) === false, 'Schalter Hinweislicht aus: Licht sofort aus');
 
 
-scenario('58. Zweite Alarmzentrale wird als Störung gemeldet (v1.8.6)');
+scenario('58. Zweite Alarmzentrale: Störung nur, wenn sie dieselben Melder oder dasselbe Hinweislicht nutzt (v1.9.6, vorher v1.8.6)');
 $w = new World('2026-12-08 18:00:00');
 check($w->a('Stoerung') === false, 'eine Alarmzentrale: keine Störung');
-$second = Kernel::createInstance(0, 'Alarmzentrale Kopie', '{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
+$copyId = Kernel::createInstance(0, 'Alarmzentrale Kopie', '{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
+$copy = new Alarmzentrale($copyId);
+$copy->Create();
+$copy->_setProperty('Sensors', $w->alarm->_getProperty('Sensors'));
+$copy->_setProperty('HintLight', $w->hint);
+$copy->ApplyChanges();
 $w->alarm->RequestAction('T_Watchdog', 0);
-check($w->a('Stoerung') === true && str_contains($w->a('StoerungText'), 'Mehrere Alarmzentralen'), 'zweite Instanz: Störung mit Hinweis');
-check(str_contains($w->a('Protokoll'), 'Mehrere Alarmzentralen'), 'Hinweis im Protokoll');
+check($w->a('Stoerung') === true && str_contains($w->a('StoerungText'), 'Auch in Alarmzentrale Alarmzentrale Kopie') && str_contains($w->a('StoerungText'), 'Haustür') && str_contains($w->a('StoerungText'), 'Hinweislicht'), 'Kopie mit denselben Meldern: Störung nennt Melder und Hinweislicht');
+check(str_contains($w->a('Protokoll'), 'Auch in Alarmzentrale'), 'Hinweis im Protokoll');
+$copy->_setProperty('Sensors', '[]');
+$copy->_setProperty('HintLight', 0);
+$copy->ApplyChanges();
+$w->alarm->RequestAction('T_Watchdog', 0);
+check($w->a('Stoerung') === false, 'zweite Alarmzentrale mit eigenen Meldern (andere Wohnung): keine Störung');
 
 
 scenario('59. Anwesenheit im Protokoll: eigenes Protokoll mit WLAN-Aussetzern, Kommen/Gehen bei der Alarmzentrale (v1.8.7)');
@@ -2423,6 +2433,187 @@ $w->alarm->_setProperty('ShowSettings', false);
 $w->alarm->ApplyChanges();
 check(Kernel::$objects[IPS_GetObjectIDByIdent('OrdnerEinstellungen', $w->alarmId)]['hidden'] === true, 'Darstellung geändert: Ordner werden neu eingerichtet');
 check(count(array_filter(Kernel::$log, fn ($l) => str_starts_with($l, 'SEMAPHORE'))) === 0, 'in allen Szenarien wurde keine Sperre doppelt betreten');
+
+
+// ---------------------------------------------------------------- v1.9.6 Zwei Wohnungen
+/** Zweite Wohnung "Keller" zur Welt: eigene Anwesenheit (Mutter, Vater), Kellertür, Hinweislicht, Alarmzentrale. */
+final class Keller
+{
+    public int $catId;
+    public int $presId;
+    public Anwesenheit $pres;
+    public int $alarmId;
+    public Alarmzentrale $alarm;
+    public int $door;
+    public int $hint;
+
+    public function __construct(World $w, array $alarmProps = [], array $persons = ['Mutter' => [true, true], 'Vater' => [true, true]])
+    {
+        $this->catId = IPS_CreateCategory();
+        IPS_SetName($this->catId, 'Keller');
+        $ch = Kernel::createInstance(0, 'Kellertür Kontakt', '{HM-DEVICE}', ['Address' => 'KELLER01:1']);
+        $this->door = Kernel::createVariable($ch, 'STATE', 'Status', VARIABLETYPE_INTEGER, 0);
+        $this->hint = Kernel::createVariable(0, '', 'Licht Flur KG', VARIABLETYPE_BOOLEAN, false, '', true);
+        $this->presId = Kernel::createInstance($this->catId, 'Anwesenheit Keller', '{688A72E7-3376-4949-9015-9C6B933466FC}');
+        $this->pres = new Anwesenheit($this->presId);
+        $this->pres->Create();
+        $rows = [];
+        foreach ($persons as $name => [$counts, $operate]) {
+            $rows[] = ['Name' => $name, 'MAC' => implode(':', str_split(MAC[$name], 2)), 'CountsPresence' => $counts, 'MayOperate' => $operate];
+        }
+        $this->pres->_setProperty('HostInstance', $w->fritz);
+        $this->pres->_setProperty('Persons', json_encode($rows));
+        $this->pres->_setProperty('MaxDataAge', 0);
+        $this->pres->ApplyChanges();
+        $this->alarmId = Kernel::createInstance($this->catId, 'Alarmzentrale', '{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
+        $this->alarm = new Alarmzentrale($this->alarmId);
+        $this->alarm->Create();
+        $props = array_merge([
+            'PresenceInstance' => $this->presId,
+            'Sensors'          => json_encode([['Name' => 'Kellertür', 'VariableID' => $this->door, 'Type' => 1, 'Away' => true, 'Night' => true, 'Delayed' => true, 'ShutterID' => 0]]),
+            'HintLight'        => $this->hint,
+            'PushInstance'     => Kernel::createInstance(0, 'Kachel-Visualisierung KG', '{VISU}')
+        ], $alarmProps);
+        foreach ($props as $k => $v) {
+            $this->alarm->_setProperty($k, $v);
+        }
+        $this->alarm->ApplyChanges();
+        Kernel::flush();
+    }
+
+    public function a(string $ident) { return $this->alarm->_value($ident); }
+    public function state(): string { return S[$this->a('Zustand')]; }
+}
+
+scenario('81. Zwei Wohnungen: getrennte Zustände, Wohnungsname in Mitteilungen (v1.9.6)');
+$w = new World('2026-12-18 10:00:00', ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false, 'MessageLabel' => 'Erdgeschoss']);
+$w->pres->_setProperty('Persons', json_encode(array_map(fn ($n) => ['Name' => $n, 'MAC' => implode(':', str_split(MAC[$n], 2)), 'CountsPresence' => true, 'MayOperate' => true], ['Mike', 'Frau', 'Sohn'])));
+$w->pres->ApplyChanges();
+check($w->alarm->GetLabel() === '', 'nur eine Alarmzentrale: kein Name vorangestellt (automatisch)');
+$k = new Keller($w, ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false]);
+check($k->alarm->GetLabel() === 'Keller', 'Instanz heißt "Alarmzentrale": Name kommt von der Kategorie darüber (Keller)');
+check($w->alarm->GetLabel() === 'Erdgeschoss', 'zweite Alarmzentrale da: Erdgeschoss wird vorangestellt');
+$w->alarm->RequestAction('T_Watchdog', 0);
+$k->alarm->RequestAction('T_Watchdog', 0);
+check($w->a('Stoerung') === false && $k->a('Stoerung') === false, 'eigene Melder, Hinweislicht und Anwesenheit: keine Störung');
+Kernel::$notifications = [];
+$k->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+check($k->state() === 'Abwesend scharf' && $w->state() === 'Unscharf', 'Keller scharf, Erdgeschoss bleibt unscharf');
+check($w->notified('Keller: Alarmanlage scharf') && !$w->notified('Erdgeschoss: Alarmanlage scharf'), 'Push: „Keller: Alarmanlage scharf“');
+Kernel::$notifications = [];
+$w->open('Haustür');
+check($w->state() === 'Unscharf' && $k->state() === 'Abwesend scharf' && count(Kernel::$notifications) === 0, 'Haustür EG auf: Keller merkt nichts');
+$w->close('Haustür');
+$w->set($k->door, 1);
+check($k->state() === 'Eingangsverzögerung' && $w->state() === 'Unscharf', 'Kellertür: Eingangsverzögerung nur im Keller');
+check($w->v($k->hint) === true && $w->v($w->hint) === false, 'nur das Hinweislicht im Keller blinkt');
+Kernel::advance(31);
+check($k->state() === 'Alarm' && $k->a('Alarm') === true && $w->a('Alarm') === false, 'Alarm nur im Keller');
+check($w->notified('Keller: ALARM'), 'Alarm-Push mit Wohnung: „Keller: ALARM“');
+$k->alarm->RequestAction('Quittieren', 1);
+check($k->state() === 'Unscharf', 'Quittieren im Keller entschärft den Keller');
+$w->alarm->_setProperty('MessageLabelMode', 2);
+$w->alarm->ApplyChanges();
+Kernel::$notifications = [];
+$w->alarm->TestNotification();
+check($w->notified('TEST Alarmanlage') && !$w->notified('Erdgeschoss:'), 'Einstellung "Nie": ohne Wohnung');
+$w->alarm->_setProperty('MessageLabelMode', 1);
+$w->alarm->_setProperty('MessageLabel', '');
+$w->alarm->ApplyChanges();
+check($w->alarm->GetLabel() === 'Alarmzentrale', 'Einstellung "Immer", ohne eigenen Namen: Instanzname');
+$w->alarm->_setProperty('MessageLabelMode', 0);
+$w->alarm->_setProperty('MessageLabel', 'Erdgeschoss');
+$w->alarm->ApplyChanges();
+
+scenario('82. Zwei Wohnungen: Ansagen getrennt oder gemeinsam auf demselben Echo (v1.9.6)');
+$w = new World('2026-12-18 10:00:00', ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false, 'MessageLabel' => 'Erdgeschoss']);
+$k = new Keller($w, ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false]);
+$eg = echoDevice('Echo EG', 30);
+$kg = echoDevice('Echo KG', 25);
+$w->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'EG', 'InstanceID' => $eg]]));
+$w->alarm->ApplyChanges();
+$k->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'KG', 'InstanceID' => $kg]]));
+$k->alarm->ApplyChanges();
+$k->alarm->RequestAction('Modus', 1);
+check(count(echoCalls('TextToSpeech(' . $kg . ', Alarmanlage Abwesend wird in 60 Sekunden scharf.)')) === 1, 'getrennte Echos: Ansage ohne Wohnung, nur auf dem Echo im Keller');
+check(count(echoCalls('TextToSpeech(' . $eg)) === 0, 'Echo im Erdgeschoss bleibt still');
+$k->alarm->RequestAction('Modus', 0);
+Kernel::advance(30);
+// Gemeinsame Ansage: beide tragen auch den Echo EG ein
+$k->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'KG', 'InstanceID' => $kg], ['Name' => 'EG', 'InstanceID' => $eg]]));
+$k->alarm->ApplyChanges();
+Kernel::$echo = [];
+$k->alarm->RequestAction('Modus', 1);
+check(count(echoCalls('TextToSpeech(' . $eg . ', Keller: Alarmanlage Abwesend wird in 60 Sekunden scharf.)')) === 1 && count(echoCalls('TextToSpeech(' . $kg . ', Keller: Alarmanlage')) === 1, 'gemeinsamer Echo: Ansage auf beiden Echos mit „Keller:“');
+check(echoVolume($eg) === 40, 'Echo EG kurz auf Ansagelautstärke');
+$w->alarm->RequestAction('Modus', 1);
+check(count(echoCalls('TextToSpeech(' . $eg . ', Erdgeschoss: Alarmanlage Abwesend wird')) === 1, 'Erdgeschoss sagt auf dem gemeinsamen Echo „Erdgeschoss:“ an');
+check(count(array_filter(Kernel::$log, fn ($l) => str_contains($l, 'spricht noch, warte'))) === 1, 'zweite Wohnung wartet, bis der Echo die erste Ansage gesprochen hat');
+Kernel::advance(40);
+check(echoVolume($eg) === 30, 'Lautstärke danach wieder auf 30 % (nicht auf der Ansagelautstärke hängen geblieben)');
+check(echoVolume($kg) === 25, 'Echo im Keller wieder auf 25 %');
+// Platzhalter {wohnung}
+$k->alarm->RequestAction('CfgTextDisarmed', 'Alarmanlage {wohnung} ist aus.');
+$k->alarm->RequestAction('Modus', 0);
+check(count(echoCalls('TextToSpeech(' . $eg . ', Alarmanlage Keller ist aus.)')) === 1, 'Platzhalter {wohnung} im Text: kein doppelter Name');
+
+scenario('83. Zwei Wohnungen: Klingel, Kamera, Geofence-Adresse und Personen in beiden Listen (v1.9.6)');
+$w = cameraWorld('2026-12-18 10:00:00', ['SnapshotURL' => 'http://192.168.178.50/snapshot.jpg', 'TelegramChatIDs' => '111']);
+$w->alarm->_setProperty('MessageLabel', 'Erdgeschoss');
+$w->alarm->ApplyChanges();
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+$k = new Keller($w);
+$voipEG = Kernel::createInstance(0, 'VoIP EG', '{VOIP}');
+$socket = Kernel::createInstance(0, 'Client Socket', '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}', ['Host' => '192.168.2.99', 'Port' => 1012, 'Open' => true]);
+$bellEG = new Klingel($eId = Kernel::createInstance(0, 'Klingel EG', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}'));
+Kernel::$objects[$eId]['parentIO'] = $socket;
+$bellEG->Create();
+$bellEG->_setProperty('VoIPInstance', $voipEG);
+$bellEG->_setProperty('CameraInstance', $w->cam->_id());
+$bellEG->_setProperty('TextScript', 'Klingel Mike, {zeit}');
+$bellEG->ApplyChanges();
+$bellKG = new Klingel($kId = Kernel::createInstance(0, 'Klingel KG', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}'));
+Kernel::$objects[$kId]['parentIO'] = $socket;
+$bellKG->Create();
+$bellKG->_setProperty('Number', '026029924991');
+$bellKG->_setProperty('AlarmInstance', $k->alarmId);
+$bellKG->_setProperty('TextMonitor', 'Klingel Eltern, {zeit}');
+$bellKG->ApplyChanges();
+check($bellEG->_status() === 102 && $bellKG->_status() === 102, 'Klingel EG nur mit VoIP-Instanz ist eingerichtet (kein Fehler 104)');
+Kernel::$http = [];
+foreach ([$eId, $kId] as $id) {
+    AKLG_VoIPRing($id, $voipEG);
+}
+Kernel::advance(1);
+check($bellEG->_value('Klingel') === true && $bellKG->_value('Klingel') === false, 'Anruf auf der VoIP-Instanz EG: nur die Klingel EG meldet');
+check(str_contains($w->a('Protokoll'), 'Klingel Mike') && !str_contains($k->a('Protokoll'), 'Klingel Mike'), 'Klingeln EG steht nur im Protokoll EG');
+$photos = telegramPhotos();
+check(count($photos) > 0 && str_starts_with((string) $photos[0]['options'][CURLOPT_POSTFIELDS]['caption'], 'Erdgeschoss: Klingel Mike'), 'Kamerabild mit „Erdgeschoss: Klingel Mike“');
+Kernel::advance(40);
+$bellKG->ReceiveData(json_encode(['DataID' => '{018EF6B5-AB94-40C6-AA53-46943E824ACF}', 'Buffer' => "18.12.26 10:01:00;CALL;0;12;026029924991;026026867572;SIP1;\r\n"]));
+check($bellKG->_value('Klingel') === true && str_contains($k->a('Protokoll'), 'Klingel Eltern') && !str_contains($w->a('Protokoll'), 'Klingel Eltern'), 'Taste Eltern (Anrufmonitor): nur Klingel KG, nur Protokoll Keller');
+// Kamerabilder bei Alarm mit Wohnung
+Kernel::$http = [];
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Küche');
+Kernel::advance(10);
+$photos = telegramPhotos();
+check(count($photos) > 0 && str_starts_with((string) $photos[0]['options'][CURLOPT_POSTFIELDS]['caption'], 'Erdgeschoss: '), 'Alarmbild mit „Erdgeschoss:“ in der Bildunterschrift');
+$w->press();
+// Geofence-Adresse: zweite Anwesenheit bekommt eine eigene
+$wh = Kernel::createInstance(0, 'WebHook Control', '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}', ['Hooks' => '[]']);
+$w->pres->ApplyChanges();
+$k->pres->ApplyChanges();
+$hooks = json_decode(IPS_GetProperty($wh, 'Hooks'), true);
+check(count($hooks) === 2 && $hooks[0] === ['Hook' => '/hook/alarmanlage-geo', 'TargetID' => $w->presId] && $hooks[1] === ['Hook' => '/hook/alarmanlage-geo-' . $k->presId, 'TargetID' => $k->presId], 'Geofence: Keller bekommt automatisch /hook/alarmanlage-geo-' . $k->presId);
+check(str_contains(json_encode(json_decode((string) $k->pres->GetConfigurationForm(), true), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), '/hook/alarmanlage-geo-' . $k->presId), 'Formular zeigt die Adresse der zweiten Wohnung');
+$k->pres->ApplyChanges();
+check(count(json_decode(IPS_GetProperty($wh, 'Hooks'), true)) === 2, 'erneutes Speichern: kein doppelter Eintrag');
+// Mutter/Vater stehen in der Welt auch in der EG-Anwesenheit, beide "darf bedienen"
+check(str_contains($k->pres->_value('Protokoll'), 'Vater steht auch in Anwesenheit') && str_contains($k->pres->_value('Protokoll'), 'blockiert dann in beiden Wohnungen'), 'Person in beiden Wohnungen mit „darf bedienen“: Hinweis im Protokoll');
+// Echo-Lautstärke: Alarmzentrale und Simulation teilen sich einen Echo
+check(count(array_filter(Kernel::$log, fn ($l) => str_starts_with($l, 'SEMAPHORE'))) === 0, 'keine Sperre doppelt betreten');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

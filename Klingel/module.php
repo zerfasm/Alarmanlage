@@ -39,6 +39,10 @@ class Klingel extends IPSModule
         $this->RegisterPropertyBoolean('MatchCall', true);
         $this->RegisterPropertyBoolean('MatchRing', true);
         $this->RegisterPropertyInteger('CameraInstance', 0);
+        // Ab v1.9.6: VoIP-Instanz (IP-Telefon), deren Anrufe diese Klingel meldet (0 = keine, alter Weg AKLG_Ring)
+        $this->RegisterPropertyInteger('VoIPInstance', 0);
+        // Ab v1.9.6: Alarmzentrale für Protokoll und Wohnungsname (0 = die mit derselben Kamera, sonst alle)
+        $this->RegisterPropertyInteger('AlarmInstance', 0);
         $this->RegisterPropertyInteger('Lockout', 30);
         $this->RegisterPropertyString('TextMonitor', 'Es klingelt an der Haustür, {zeit}');
         $this->RegisterPropertyString('TextScript', 'Es klingelt an der Haustür, {zeit}');
@@ -60,7 +64,8 @@ class Klingel extends IPSModule
             $this->SetStatus(201);
             return;
         }
-        $this->SetStatus(trim($this->ReadPropertyString('Number')) === '' && trim($this->ReadPropertyString('Extension')) === '' ? 104 : 102);
+        $none = trim($this->ReadPropertyString('Number')) === '' && trim($this->ReadPropertyString('Extension')) === '' && $this->ReadPropertyInteger('VoIPInstance') <= 0;
+        $this->SetStatus($none ? 104 : 102);
     }
 
     public function RequestAction($Ident, $Value)
@@ -98,6 +103,21 @@ class Klingel extends IPSModule
     public function Ring(): bool
     {
         return $this->OnRing('Skript', $this->Cfg('TextScript'));
+    }
+
+    /**
+     * Ab v1.9.6, aus dem Abarbeitungsskript der VoIP-Instanz: AKLG_VoIPRing($id, $_IPS['INSTANCE']).
+     * Meldet nur, wenn hier genau diese VoIP-Instanz eingetragen ist. So klingelt bei zwei Wohnungen
+     * nur die richtige Klingel. Ist keine eingetragen, meldet die Klingel nur, wenn sie die einzige ist (wie bisher).
+     */
+    public function VoIPRing(int $VoIPInstance): bool
+    {
+        $mine = $this->ReadPropertyInteger('VoIPInstance');
+        if ($mine > 0 ? $mine !== $VoIPInstance : count(IPS_GetInstanceListByModuleID('{CD23C559-729E-44C1-A6DB-2C69C34EEE19}')) > 1) {
+            $this->SendDebug('VoIP', 'Anruf auf VoIP-Instanz ' . $VoIPInstance . ' gehört nicht zu dieser Klingel', 0);
+            return false;
+        }
+        return $this->OnRing('VoIP', $this->Cfg('TextScript'));
     }
 
     /** Für Skripte: Klingeln mit eigenem Text, z. B. AKLG_RingText($id, 'Klingel Mike'). Platzhalter {zeit}. */
@@ -172,13 +192,57 @@ class Klingel extends IPSModule
         return ltrim((string) $digits, '0');
     }
 
+    /**
+     * Alarmzentrale(n) dieser Klingel: die eingetragene, sonst die mit derselben Kamera-Instanz,
+     * sonst (wie bis v1.9.5) alle.
+     */
+    private function AlarmInstances(): array
+    {
+        $all = IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
+        $own = $this->ReadPropertyInteger('AlarmInstance');
+        if ($own > 0 && in_array($own, $all, true)) {
+            return [$own];
+        }
+        $cam = $this->ReadPropertyInteger('CameraInstance');
+        if ($cam > 0) {
+            $match = [];
+            foreach ($all as $id) {
+                try {
+                    if ((int) @IPS_GetProperty($id, 'CameraInstance') === $cam) {
+                        $match[] = $id;
+                    }
+                } catch (Throwable $e) {
+                }
+            }
+            if (count($match) > 0) {
+                return $match;
+            }
+        }
+        return $all;
+    }
+
+    /** Ab v1.9.6: "Keller: " vor dem Text, wenn genau eine Alarmzentrale zugeordnet ist und sie den Namen voranstellt. */
+    private function WithLabel(string $text): string
+    {
+        $ids = $this->AlarmInstances();
+        if (count($ids) !== 1 || !function_exists('ALARM_GetLabel')) {
+            return $text;
+        }
+        try {
+            $label = (string) ALARM_GetLabel($ids[0]);
+        } catch (Throwable $e) {
+            $label = '';
+        }
+        return $label === '' || mb_stripos($text, $label) === 0 ? $text : $label . ': ' . $text;
+    }
+
     /** Klingeln ins Protokoll der Alarmzentrale(n) schreiben. */
     private function ToAlarm(string $text): void
     {
         if (!function_exists('ALARM_LogEvent')) {
             return;
         }
-        foreach (IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}') as $id) {
+        foreach ($this->AlarmInstances() as $id) {
             try {
                 ALARM_LogEvent($id, $text, 'bell');
             } catch (Throwable $e) {
@@ -216,7 +280,7 @@ class Klingel extends IPSModule
         $cam = $this->ReadPropertyInteger('CameraInstance');
         if ($cam > 0 && IPS_InstanceExists($cam) && function_exists('ACAM_DoorbellText')) {
             try {
-                return (bool) ACAM_DoorbellText($cam, $text);
+                return (bool) ACAM_DoorbellText($cam, $this->WithLabel($text));
             } catch (Throwable $e) {
                 $this->LogMessage('Kamera: ' . $e->getMessage(), KL_WARNING);
             }

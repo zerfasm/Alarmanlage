@@ -147,6 +147,9 @@ class Anwesenheit extends IPSModule
             return;
         }
         $this->MaintainHook();
+        foreach ($this->SharedPersons() as $hint) {
+            $this->AddLog($hint, 'fault');
+        }
 
         $persons = $this->GetPersonList();
         $keep = [];
@@ -798,6 +801,13 @@ class Anwesenheit extends IPSModule
         return '/hook/' . ($name !== '' ? $name : 'alarmanlage-geo');
     }
 
+    /** Ab v1.9.6: die tatsächlich eingetragene Adresse (bei einer zweiten Wohnung ggf. mit Instanz-ID). */
+    private function ActiveHookPath(): string
+    {
+        $registered = $this->ReadAttributeString('HookRegistered');
+        return $registered !== '' ? $registered : $this->HookPath();
+    }
+
     /** Volle Adresse für die App (über Connect), leer wenn Connect nicht gefunden. */
     private function HookUrl(): string
     {
@@ -805,7 +815,7 @@ class Anwesenheit extends IPSModule
             if (function_exists('CC_GetUrl')) {
                 $url = (string) @CC_GetUrl($cc);
                 if ($url !== '') {
-                    return rtrim($url, '/') . $this->HookPath();
+                    return rtrim($url, '/') . $this->ActiveHookPath();
                 }
             }
         }
@@ -832,11 +842,33 @@ class Anwesenheit extends IPSModule
                 }
                 continue; // alte/geänderte Hooks dieser Instanz entfernen
             }
-            if ($h['Hook'] === $wanted) {
-                $this->LogMessage('WebHook ' . $wanted . ' gehört schon Objekt ' . $h['TargetID'] . ', bitte anderen Namen wählen', KL_WARNING);
+            $new[] = $h;
+        }
+        // Ab v1.9.6: Gehört der Name schon einer anderen Instanz (z. B. der Anwesenheit der anderen Wohnung)?
+        $taken = fn (string $hook) => count(array_filter($new, fn ($h) => $h['Hook'] === $hook && (int) ($h['TargetID'] ?? 0) !== $this->InstanceID)) > 0;
+        if ($wanted !== '' && $taken($wanted)) {
+            $owner = 0;
+            foreach ($new as $h) {
+                if ($h['Hook'] === $wanted) {
+                    $owner = (int) $h['TargetID'];
+                }
+            }
+            if ($wanted === '/hook/alarmanlage-geo' && !$taken($wanted . '-' . $this->InstanceID)) {
+                // Standardname: zweite Wohnung bekommt automatisch eine eigene Adresse
+                $wanted .= '-' . $this->InstanceID;
+                $this->AddLog('Geofence-Adresse /hook/alarmanlage-geo gehört schon Instanz #' . $owner . ' (andere Wohnung). Diese Anwesenheit nutzt ' . $wanted, 'info');
+            } else {
+                $this->LogMessage('WebHook ' . $wanted . ' gehört schon Objekt ' . $owner . ', bitte anderen Namen wählen', KL_WARNING);
+                $this->AddLog('Geofence-Adresse ' . $wanted . ' gehört schon Instanz #' . $owner . ', bitte unter Geofence einen anderen Namen wählen', 'fault');
                 $wanted = '';
             }
-            $new[] = $h;
+            foreach ($new as $i => $h) {
+                if ((int) ($h['TargetID'] ?? 0) === $this->InstanceID && $h['Hook'] !== $wanted) {
+                    unset($new[$i]);
+                }
+            }
+            $new = array_values($new);
+            $found = count(array_filter($new, fn ($h) => $h['Hook'] === $wanted && (int) ($h['TargetID'] ?? 0) === $this->InstanceID)) > 0;
         }
         if ($wanted !== '' && !$found) {
             $new[] = ['Hook' => $wanted, 'TargetID' => $this->InstanceID];
@@ -1017,7 +1049,13 @@ class Anwesenheit extends IPSModule
         $url = $this->HookUrl();
         $text = $url !== ''
             ? 'Adresse für die App: ' . $url . '?person=NAME&event=enter (Zone betreten) bzw. …&event=exit (Zone verlassen). NAME = Name der Person aus der Liste, z. B. Mike.'
-            : 'Adresse für die App: deine Connect-Adresse + ' . $this->HookPath() . '?person=NAME&event=enter bzw. &event=exit (Connect-Adresse: Kern-Instanzen › Connect).';
+            : 'Adresse für die App: deine Connect-Adresse + ' . $this->ActiveHookPath() . '?person=NAME&event=enter bzw. &event=exit (Connect-Adresse: Kern-Instanzen › Connect).';
+        if ($this->ReadPropertyBoolean('GeoHookEnabled') && $this->ReadAttributeString('HookRegistered') === '') {
+            $text = 'ACHTUNG: Die Geofence-Adresse ' . $this->HookPath() . ' ist schon an eine andere Instanz vergeben. Bitte einen anderen Namen eintragen und speichern.';
+        }
+        foreach ($this->SharedPersons() as $hint) {
+            $text .= "\n\n" . $hint;
+        }
         array_walk_recursive($form, function (&$value) use ($text) {
             if ($value === '%HOOKURL%') {
                 $value = $text;
@@ -1275,6 +1313,52 @@ class Anwesenheit extends IPSModule
             }
         }
         return $result;
+    }
+
+    /**
+     * Ab v1.9.6, zwei Wohnungen: Personen, die auch in einer anderen Anwesenheit-Instanz stehen.
+     * Das WLAN ist für beide Wohnungen dasselbe: Das Handy ist also in BEIDEN Wohnungen "im WLAN".
+     * "Darf bedienen" in beiden heißt dann: Es blockiert die Automatik beider Wohnungen und gibt beide
+     * Haustüren frei. "Zählt zur Anwesenheit" in beiden heißt: Beide Wohnungen gelten als bewohnt.
+     */
+    private function SharedPersons(): array
+    {
+        $hints = [];
+        $mine = [];
+        foreach ($this->GetPersonList() as $p) {
+            $mine[$p['mac']] = $p;
+        }
+        if (count($mine) === 0) {
+            return [];
+        }
+        foreach (IPS_GetInstanceListByModuleID('{688A72E7-3376-4949-9015-9C6B933466FC}') as $id) {
+            if ($id === $this->InstanceID) {
+                continue;
+            }
+            try {
+                $list = json_decode((string) @IPS_GetProperty($id, 'Persons'), true);
+            } catch (Throwable $e) {
+                $list = [];
+            }
+            foreach (is_array($list) ? $list : [] as $row) {
+                $mac = $this->NormalizeMac((string) ($row['MAC'] ?? ''));
+                if (!isset($mine[$mac])) {
+                    continue;
+                }
+                $p = $mine[$mac];
+                $what = [];
+                if ($p['mayOperate'] && (bool) ($row['MayOperate'] ?? true)) {
+                    $what[] = '„Darf bedienen“ blockiert dann in beiden Wohnungen das automatische Scharfschalten und gibt beide Haustüren frei';
+                }
+                if ($p['counts'] && (bool) ($row['CountsPresence'] ?? true)) {
+                    $what[] = '„Zählt zur Anwesenheit“ lässt beide Wohnungen als bewohnt gelten';
+                }
+                if (count($what) > 0) {
+                    $hints[] = 'Hinweis: ' . $p['name'] . ' steht auch in ' . IPS_GetName($id) . ' (#' . $id . '). Das WLAN ist für beide Wohnungen dasselbe. ' . implode('; ', $what) . '. Für die andere Wohnung beide Haken weglassen: Bedienen per App, Alexa oder Taster geht trotzdem.';
+                }
+            }
+        }
+        return $hints;
     }
 
     private function GetPersonList(): array

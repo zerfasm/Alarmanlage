@@ -374,6 +374,10 @@ trait CallTrait
             return '';
         }
         $text = $this->FillText($this->Cfg('CallText'), ['melder' => $reason, 'taste' => $this->Cfg('CallAckKey')]);
+        // Ab v1.9.6: bei mehreren Wohnungen sagt der Anruf, welche (außer {wohnung} steht schon im Text).
+        if ($this->LabelActive() && strpos($this->Cfg('CallText'), '{wohnung}') === false) {
+            $text = $this->LabelName() . '. ' . $text;
+        }
         $file = IPS_GetKernelDir() . 'media' . DIRECTORY_SEPARATOR . 'alarmanruf_' . $this->InstanceID . '_tts.wav';
         try {
             if (TTS_GenerateFile($tts, $text, $file, 6)) {

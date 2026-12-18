@@ -48,6 +48,31 @@
         },
         {
             "type": "ExpansionPanel",
+            "caption": "Mehrere Wohnungen (ab v1.9.6)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Je Wohnung eine eigene Alarmzentrale mit eigenen Meldern, eigenem Hinweislicht und eigener Anwesenheit. Der Name der Wohnung steht dann vor Mitteilungen (App, Telegram, Pushover), Kamerabildern und dem Alarmanruf, z. B. „Keller: ALARM“. In Ansagen nur, wenn derselbe Echo auch in der anderen Alarmzentrale eingetragen ist (gemeinsame Ansage). Platzhalter in allen Texten: {wohnung}."
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "MessageLabel",
+                    "caption": "Name der Wohnung in Mitteilungen (leer = Name der Instanz bzw. der Kategorie darüber, z. B. Erdgeschoss)"
+                },
+                {
+                    "type": "Select",
+                    "name": "MessageLabelMode",
+                    "caption": "Name voranstellen",
+                    "options": [
+                        { "caption": "Automatisch (sobald es mehr als eine Alarmzentrale gibt)", "value": 0 },
+                        { "caption": "Immer", "value": 1 },
+                        { "caption": "Nie", "value": 2 }
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "caption": "Melder",
             "expanded": true,
             "items": [
@@ -692,7 +717,7 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Alexa sagt Moduswechsel, Scharf/Unscharf, Countdown und Alarm an. Lautstärke wird kurz gesetzt und danach zurückgestellt. Platzhalter: {modus}, {sekunden}, {melder}, {zeit}."
+                    "caption": "Alexa sagt Moduswechsel, Scharf/Unscharf, Countdown und Alarm an. Lautstärke wird kurz gesetzt und danach zurückgestellt. Platzhalter: {modus}, {sekunden}, {melder}, {zeit}, {wohnung}."
                 },
                 {
                     "type": "CheckBox",

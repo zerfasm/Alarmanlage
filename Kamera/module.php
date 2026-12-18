@@ -115,6 +115,38 @@ class Kamera extends IPSModule
             $this->SetVar('Aktiv', true);
         }
         $this->SetStatus($this->CameraConfigured() ? 102 : 104);
+        if ($ready) {
+            $this->WarnSharedArchive();
+        }
+    }
+
+    /**
+     * Ab v1.9.6, zwei Wohnungen mit je eigener Kamera: Legen beide in denselben Bildordner ab, mischen sich
+     * die Bilder, und "Bilder behalten" der einen räumt auch die der anderen auf. Nur ein Hinweis.
+     */
+    private function WarnSharedArchive(): void
+    {
+        $mine = [];
+        foreach (['door' => 'ArchiveEnabled', 'bell' => 'BellArchiveEnabled'] as $kind => $switch) {
+            if ($this->Cfg($switch) && $this->BaseDir($kind) !== '') {
+                $mine[] = mb_strtolower($this->BaseDir($kind));
+            }
+        }
+        foreach (IPS_GetInstanceListByModuleID('{9E3B6C41-7A2D-4F58-B1C3-5D8E2A7F0B64}') as $id) {
+            if ($id === $this->InstanceID) {
+                continue;
+            }
+            foreach (['ArchiveDir', 'BellArchiveDir'] as $prop) {
+                try {
+                    $dir = mb_strtolower(rtrim(trim((string) @IPS_GetProperty($id, $prop)), '\\/'));
+                } catch (Throwable $e) {
+                    $dir = '';
+                }
+                if ($dir !== '' && in_array($dir, $mine, true)) {
+                    $this->LogMessage('Bildordner ' . $dir . ' wird auch von Kamera ' . IPS_GetName($id) . ' (#' . $id . ') benutzt. Für jede Wohnung einen eigenen Ordner eintragen, z. B. …\\Eingang_KG\\', KL_WARNING);
+                }
+            }
+        }
     }
 
     public function RequestAction($Ident, $Value)

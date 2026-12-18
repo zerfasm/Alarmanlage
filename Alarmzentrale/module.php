@@ -61,6 +61,9 @@ class Alarmzentrale extends IPSModule
         $this->RegisterPropertyInteger('SimulationInstance', 0);
         $this->RegisterPropertyInteger('CameraInstance', 0);
         $this->RegisterPropertyInteger('CCUInstance', 0);
+        // Ab v1.9.6: mehrere Wohnungen = mehrere Alarmzentralen. Name in Mitteilungen und Ansagen.
+        $this->RegisterPropertyString('MessageLabel', '');
+        $this->RegisterPropertyInteger('MessageLabelMode', 0);
         $this->RegisterPropertyInteger('VacationVariable', 0);
         $this->RegisterPropertyInteger('SeasonVariable', 0);
         $this->RegisterPropertyString('SeasonAllowed', 'Sommer');
@@ -534,6 +537,16 @@ class Alarmzentrale extends IPSModule
     public function GetVariableID(string $Ident): int
     {
         return $this->FindVar($Ident);
+    }
+
+    /**
+     * Ab v1.9.6: Name dieser Wohnung für Mitteilungen, z. B. "Erdgeschoss". Leer, wenn er gerade nicht
+     * vorangestellt wird (nur eine Alarmzentrale bei "automatisch", oder "nie").
+     * Wird von Klingel und Kamera benutzt.
+     */
+    public function GetLabel(): string
+    {
+        return $this->LabelActive() ? $this->LabelName() : '';
     }
 
     /** Modus setzen: 0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub. */
@@ -1307,6 +1320,149 @@ class Alarmzentrale extends IPSModule
         return mktime(intdiv($secondsOfDay, 3600), intdiv($secondsOfDay % 3600, 60), 0, (int) date('n', $midnight), (int) date('j', $midnight) + $dayOffset, (int) date('Y', $midnight));
     }
 
+    // ---------------------------------------------------------------- Mehrere Wohnungen (ab v1.9.6)
+
+    private const MODULE_ALARM = '{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}';
+
+    /** Eigenschaft einer anderen Instanz, ohne Fehler, wenn es sie (noch) nicht gibt. */
+    private function OtherProperty(int $id, string $name, $default)
+    {
+        try {
+            $value = @IPS_GetProperty($id, $name);
+            return $value === false || $value === null ? $default : $value;
+        } catch (Throwable $e) {
+            return $default;
+        }
+    }
+
+    /** Alle anderen Alarmzentralen. */
+    private function OtherAlarmInstances(): array
+    {
+        return array_values(array_filter(IPS_GetInstanceListByModuleID(self::MODULE_ALARM), fn ($id) => $id !== $this->InstanceID));
+    }
+
+    /**
+     * Name der Wohnung: Feld "Name in Mitteilungen", sonst der Instanzname. Heißt die Instanz nur
+     * "Alarmzentrale", wird der Name des übergeordneten Objekts genommen (z. B. Kategorie "Erdgeschoss").
+     */
+    private function LabelName(): string
+    {
+        $label = trim($this->ReadPropertyString('MessageLabel'));
+        if ($label !== '') {
+            return $label;
+        }
+        $name = trim(IPS_GetName($this->InstanceID));
+        if ($name === '' || preg_match('/^alarmzentrale\s*\d*$/i', $name)) {
+            $parent = IPS_GetParent($this->InstanceID);
+            if ($parent > 0 && IPS_ObjectExists($parent)) {
+                return trim(IPS_GetName($parent));
+            }
+        }
+        return $name;
+    }
+
+    /** Name voranstellen? 0 = automatisch (sobald es mehr als eine Alarmzentrale gibt), 1 = immer, 2 = nie. */
+    private function LabelActive(): bool
+    {
+        switch ($this->ReadPropertyInteger('MessageLabelMode')) {
+            case 1:
+                return $this->LabelName() !== '';
+            case 2:
+                return false;
+            default:
+                return $this->LabelName() !== '' && count($this->OtherAlarmInstances()) > 0;
+        }
+    }
+
+    /** "Erdgeschoss: Alarmanlage scharf", wenn der Name vorangestellt wird. */
+    private function WithLabel(string $text): string
+    {
+        if (!$this->LabelActive()) {
+            return $text;
+        }
+        $label = $this->LabelName();
+        return mb_stripos($text, $label) === 0 ? $text : $label . ': ' . $text;
+    }
+
+    /**
+     * Ansagetext mit Wohnung. Bei "automatisch" nur, wenn ein Echo dieser Ansagen auch bei einer anderen
+     * Alarmzentrale eingetragen ist (gemeinsame Ansage), bei "immer" stets. Steht {wohnung} im Text, nichts zusätzlich.
+     */
+    private function SpeechLabel(string $text, string $template): string
+    {
+        if ($text === '' || strpos($template, '{wohnung}') !== false) {
+            return $text;
+        }
+        $mode = $this->ReadPropertyInteger('MessageLabelMode');
+        if ($mode === 2 || $this->LabelName() === '') {
+            return $text;
+        }
+        if ($mode === 0 && !$this->SharesEcho()) {
+            return $text;
+        }
+        return $this->LabelName() . ': ' . $text;
+    }
+
+    /** Ist einer unserer Ansage-Echos auch bei einer anderen Alarmzentrale eingetragen? */
+    private function SharesEcho(): bool
+    {
+        $mine = $this->EchoDevices('AnnounceDevices');
+        if (count($mine) === 0) {
+            return false;
+        }
+        foreach ($this->OtherAlarmInstances() as $id) {
+            $list = json_decode((string) $this->OtherProperty($id, 'AnnounceDevices', '[]'), true);
+            foreach (is_array($list) ? $list : [] as $row) {
+                if (in_array((int) ($row['InstanceID'] ?? 0), $mine, true)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Was diese Alarmzentrale mit einer anderen teilt, obwohl es nur eine bedienen darf (Texte für die Störung). */
+    private function SharedWithOthers(): array
+    {
+        $result = [];
+        $mySensors = [];
+        foreach (json_decode($this->ReadPropertyString('Sensors'), true) ?: [] as $row) {
+            $mySensors[(int) ($row['VariableID'] ?? 0)] = trim((string) ($row['Name'] ?? ''));
+        }
+        foreach (json_decode($this->ReadPropertyString('Buttons'), true) ?: [] as $row) {
+            $mySensors[(int) ($row['VariableID'] ?? 0)] = trim((string) ($row['Name'] ?? ''));
+        }
+        unset($mySensors[0]);
+        $single = [
+            'HintLight'          => 'Hinweislicht',
+            'PresenceInstance'   => 'Anwesenheit-Instanz',
+            'SimulationInstance' => 'Simulation'
+        ];
+        foreach ($this->OtherAlarmInstances() as $id) {
+            $other = IPS_GetName($id) . ' (#' . $id . ')';
+            $shared = [];
+            foreach (['Sensors', 'Buttons'] as $prop) {
+                $list = json_decode((string) $this->OtherProperty($id, $prop, '[]'), true);
+                foreach (is_array($list) ? $list : [] as $row) {
+                    $vid = (int) ($row['VariableID'] ?? 0);
+                    if ($vid > 0 && array_key_exists($vid, $mySensors)) {
+                        $shared[] = $mySensors[$vid] !== '' ? $mySensors[$vid] : (IPS_VariableExists($vid) ? IPS_GetName($vid) : '#' . $vid);
+                    }
+                }
+            }
+            foreach ($single as $prop => $what) {
+                $mine = $this->ReadPropertyInteger($prop);
+                if ($mine > 0 && (int) $this->OtherProperty($id, $prop, 0) === $mine) {
+                    $shared[] = $what;
+                }
+            }
+            if (count($shared) > 0) {
+                $result[] = 'Auch in Alarmzentrale ' . $other . ' eingetragen: ' . implode(', ', array_unique($shared)) . ' (je Wohnung eigene Melder, Hinweislicht und Anwesenheit; in Visus nur Links)';
+            }
+        }
+        return $result;
+    }
+
     // ---------------------------------------------------------------- Störungen
 
     private function EvaluateFaults(): void
@@ -1319,10 +1475,10 @@ class Alarmzentrale extends IPSModule
         if ($this->PresenceValue('Verbindung') === false) {
             $faults[] = $this->PresenceSourceText();
         }
-        // Zwei Alarmzentralen reagieren beide auf dieselben Melder: Quittieren an der einen lässt die andere weiterlaufen.
-        $all = IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
-        if (count($all) > 1) {
-            $faults[] = 'Mehrere Alarmzentralen (IDs ' . implode(', ', $all) . '), bitte nur eine behalten und in Visus verlinken';
+        // Ab v1.9.6 sind mehrere Alarmzentralen erlaubt (je Wohnung eine). Störung nur, wenn sie sich etwas teilen,
+        // das nur eine bedienen darf: dieselben Melder/Taster, Hinweislicht, Anwesenheit oder Simulation.
+        foreach ($this->SharedWithOthers() as $text) {
+            $faults[] = $text;
         }
         if ($this->Cfg('MonitorInternet') && $this->ReadAttributeInteger('InternetFails') >= 2) {
             $faults[] = 'Internet nicht erreichbar (Telegram, Pushover, Alexa und Alarmanruf betroffen)';
@@ -1851,6 +2007,7 @@ class Alarmzentrale extends IPSModule
         }
         $alarm = $level === 'alarm';
         $warn = $level === 'warn';
+        $title = $this->WithLabel($title);
         // Alarm und Warnungen (Eingangsverzögerung, Quittiert, Scharf trotz Störung) laufen über "bei Alarm",
         // alles andere über "bei Hinweisen". Je Meldeweg einzeln schaltbar.
         $group = ($alarm || $level === 'warn') ? 'Alarm' : 'Info';
@@ -1864,9 +2021,9 @@ class Alarmzentrale extends IPSModule
             if ($visu > 0 && IPS_InstanceExists($visu)) {
                 try {
                     if ($this->ReadPropertyInteger('PushType') === 0) {
-                        VISU_PostNotificationEx($visu, mb_substr($title, 0, 32), mb_substr($text, 0, 256), $alarm ? 'Alert' : ($warn ? 'Warning' : 'Information'), $alarm ? 'siren' : ($warn ? 'bell' : ''), $target);
+                        VISU_PostNotificationEx($visu, mb_strimwidth($title, 0, 32, '…'), mb_substr($text, 0, 256), $alarm ? 'Alert' : ($warn ? 'Warning' : 'Information'), $alarm ? 'siren' : ($warn ? 'bell' : ''), $target);
                     } else {
-                        WFC_PushNotification($visu, mb_substr($title, 0, 32), mb_substr($text, 0, 256), $alarm ? 'alarm' : ($warn ? 'bell' : ''), $target);
+                        WFC_PushNotification($visu, mb_strimwidth($title, 0, 32, '…'), mb_substr($text, 0, 256), $alarm ? 'alarm' : ($warn ? 'bell' : ''), $target);
                     }
                     $sent[] = 'App';
                 } catch (Throwable $e) {
@@ -1936,12 +2093,13 @@ class Alarmzentrale extends IPSModule
         if ($openNames !== '' && $this->Cfg('AnnounceOpen')) {
             $text = trim($text . ' ' . $this->FillText($this->Cfg('TextOpen'), ['melder' => $openNames]));
         }
+        $text = $this->SpeechLabel($text, $this->Cfg('Text' . $event));
         $this->Speak($text, $event === 'Alarm' ? $this->Cfg('AnnounceAlarmVolume') : $this->Cfg('AnnounceVolume'), $event);
     }
 
     private function FillText(string $text, array $vars): string
     {
-        $vars += ['zeit' => date('H:i')];
+        $vars += ['zeit' => date('H:i'), 'wohnung' => $this->LabelName()];
         foreach ($vars as $key => $value) {
             $text = str_replace('{' . $key . '}', (string) $value, $text);
         }
@@ -1956,7 +2114,7 @@ class Alarmzentrale extends IPSModule
         $this->SendDebug('Ansage', $text, 0);
         $script = $this->ReadPropertyInteger('AnnounceScript');
         if ($script > 0) {
-            $ok = $this->RunUserScript($script, ['ACTION' => 'announce', 'EVENT' => $event, 'TEXT' => $text, 'VOLUME' => $volume, 'SENDER' => 'Alarmzentrale']);
+            $ok = $this->RunUserScript($script, ['ACTION' => 'announce', 'EVENT' => $event, 'TEXT' => $text, 'VOLUME' => $volume, 'SENDER' => 'Alarmzentrale', 'LABEL' => $this->LabelName()]);
             $this->AddLog($ok ? 'Ansage über dein Skript: „' . $text . '“' : 'Ansage-Skript fehlgeschlagen: „' . $text . '“', $ok ? 'message' : 'fault');
             return $ok;
         }
@@ -1964,6 +2122,8 @@ class Alarmzentrale extends IPSModule
         $failed = [];
         $function = $this->ReadPropertyInteger('AnnounceType') === 1 ? 'Announcement' : 'TextToSpeech';
         foreach ($this->EchoDevices('AnnounceDevices') as $device) {
+            // Ab v1.9.6: Spricht der Echo gerade eine Ansage der anderen Wohnung, kurz warten (nicht bei Alarm).
+            $this->EchoWaitTurn($device, $text, $event === 'Alarm' ? 0 : 8);
             $this->EchoTempVolume($device, $volume, $this->Cfg('AnnounceRestore'));
             $name = IPS_InstanceExists($device) ? IPS_GetName($device) : (string) $device;
             if ($this->EchoCall($function, $device, $text)) {
@@ -2087,6 +2247,7 @@ class Alarmzentrale extends IPSModule
             }
             return;
         }
+        $caption = $this->WithLabel($caption);
         $this->SendDebug('Kamera', $kind . ': ' . $caption, 0);
         try {
             ACAM_Event($cid, $kind, $caption, $preset, $this->InstanceID);

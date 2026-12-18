@@ -43,6 +43,16 @@
             "caption": "Kamera-Instanz (schickt das Bild)"
         },
         {
+            "type": "SelectInstance",
+            "name": "VoIPInstance",
+            "caption": "VoIP-Instanz (IP-Telefon), deren Anrufe diese Klingel meldet (optional, für Weg B; Skript: AKLG_VoIPRing)"
+        },
+        {
+            "type": "SelectInstance",
+            "name": "AlarmInstance",
+            "caption": "Alarmzentrale dieser Wohnung (optional; leer = die mit derselben Kamera)"
+        },
+        {
             "type": "ValidationTextBox",
             "name": "TextMonitor",
             "caption": "Telegram-Text, wenn über den Anrufmonitor erkannt (z. B. \"Klingel Eltern, {zeit}\")",

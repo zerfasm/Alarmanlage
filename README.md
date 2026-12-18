@@ -284,6 +284,19 @@ Beide Teile brauchen das Modul **Echo Remote 2** aus dem Module Store. Statt Ale
 
 Die Variable **Alarmanlage (Alexa)** (`AlexaSchloss`, Profil `~Lock`) wird in der Symcon-Alexa-Instanz als **Schloss** eingetragen. Abschließen schaltet scharf (Einstellung „Alexa schaltet scharf als“: je nach Nachtzeit, immer Abwesend oder immer Nacht). Aufschließen schaltet unscharf bzw. quittiert einen Alarm. Den 4-stelligen **Sprachcode** dafür verlangt Alexa selbst („Per Sprache entriegeln“ in der Alexa-App). Ausschalten per Alexa lässt sich ganz abschalten. Das Schloss zeigt immer den echten Zustand: abgeschlossen, solange die Anlage nicht unscharf ist. Einrichtung: INSTALLATION.md, Abschnitt 4a.
 
+## Mehrere Wohnungen (ab v1.9.6)
+
+Jedes Modul kann mehrfach angelegt werden, z. B. je eine Alarmzentrale, Anwesenheit, Simulation, Kamera und Klingel für Erdgeschoss und Keller. Die Instanzen teilen nichts außer den gemeinsamen Variablenprofilen (`ALARM.*`, `APRES.*`, `ASIM.*`, die für alle gleich sind). Sperren, Timer, Attribute, Ordner, Ansage-Dateien und Protokolle sind je Instanz getrennt.
+
+- **Wohnungsname:** Feld „Name der Wohnung in Mitteilungen“ (leer = Instanzname, bei „Alarmzentrale“ der Name der Kategorie darüber). Bei „Name voranstellen: Automatisch“ steht er vor Push, Telegram, Pushover, Kamerabild-Texten und dem Alarmanruf, sobald es mehr als eine Alarmzentrale gibt; vor Ansagen nur, wenn derselbe Echo bei beiden eingetragen ist. Platzhalter `{wohnung}` in allen Texten.
+- **Störung** nur, wenn zwei Alarmzentralen dieselben Melder, Taster, dasselbe Hinweislicht, dieselbe Anwesenheit oder Simulation eintragen.
+- **Gemeinsamer Echo:** Die ursprüngliche Lautstärke wird für alle Instanzen gemeinsam gemerkt (Datei `alarmanlage_echo.json` im Symcon-Verzeichnis) und erst zurückgestellt, wenn die letzte fertig ist. Ansagen der anderen Wohnung werden höchstens 8 s abgewartet, Alarm-Ansagen nie.
+- **Geofence:** Ist `/hook/alarmanlage-geo` schon vergeben, nimmt die zweite Anwesenheit `/hook/alarmanlage-geo-<ID>`.
+- **Personen in beiden Wohnungen:** Das WLAN ist gemeinsam. Wer in beiden Anwesenheiten „Darf bedienen“ hat, blockiert in beiden die Automatik und gibt beide Haustüren frei; die Anwesenheit weist darauf hin. Jede Person nur in ihrer Wohnung eintragen, bedienen per App/Alexa/Taster geht trotzdem.
+- **Klingel:** Felder „VoIP-Instanz“ und „Alarmzentrale“; im VoIP-Skript `AKLG_VoIPRing($id, $_IPS['INSTANCE'])`. Protokoll nur bei der eigenen Alarmzentrale.
+
+Anleitung: INSTALLATION.md, Abschnitt 4b.
+
 ## Öffentliche Funktionen
 
 ```php
@@ -294,6 +307,7 @@ ALARM_GetStatus(int $InstanzID);              // JSON mit Zustand, Sperren, Zäh
 ALARM_TestNotification(int $InstanzID);       // Test-Push auf allen Wegen
 ALARM_Say(int $InstanzID, string $Text);      // Text über die Ansage-Echos sagen
 ALARM_GetVariableID(int $InstanzID, string $Ident); // ID einer Variable, auch im Ordner (ab v1.7)
+ALARM_GetLabel(int $InstanzID);                     // Name der Wohnung, wenn er vorangestellt wird, sonst '' (ab v1.9.6)
 
 APRES_GetPersons(int $InstanzID);             // JSON aller Personen mit Zustand
 APRES_Refresh(int $InstanzID);                // UniFi bzw. FRITZ!Box sofort abfragen
@@ -319,12 +333,13 @@ ACAM_Doorbell(int $InstanzID);                             // Klingel-Bilder sch
 
 AKLG_Ring(int $InstanzID);                                 // Klingeln (Text "bei Skript"), z. B. aus dem VoIP-Skript
 AKLG_RingText(int $InstanzID, string $Text);               // Klingeln mit eigenem Text
+AKLG_VoIPRing(int $InstanzID, int $VoIPInstanz);           // aus dem VoIP-Skript: meldet nur, wenn diese VoIP-Instanz eingetragen ist (ab v1.9.6)
 ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit eigenem Text
 ```
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 80 Szenarien (515 Prüfungen), darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 83 Szenarien (550 Prüfungen), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php
