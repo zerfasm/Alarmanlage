@@ -310,6 +310,7 @@ class Anwesenheit extends IPSModule
                 'mac'         => $p['mac'],
                 'counts'      => $p['counts'],
                 'mayOperate'  => $p['mayOperate'],
+                'doorOnly'    => $p['doorOnly'],
                 'online'      => $s['online'],
                 'away'        => $s['away'],
                 'forgotten'   => $s['forgotten'],
@@ -339,7 +340,8 @@ class Anwesenheit extends IPSModule
         $names = [];
         foreach ($this->GetPersonList() as $p) {
             $s = $state[$p['mac']] ?? $this->EmptyState();
-            if (!$s['away']) {
+            // Gäste ("nur Türfreigabe") blockieren nichts, also auch nicht als vergessen markieren.
+            if (!$s['away'] && !$p['doorOnly']) {
                 $s['forgotten'] = true;
                 $names[] = $p['name'];
             }
@@ -443,7 +445,11 @@ class Anwesenheit extends IPSModule
                     $s['online'] = $online;
                     $s['away'] = !$online;
                     $s['offlineSince'] = $online ? 0 : $now;
-                    $this->AddLog($name . ': Start, ' . ($online ? 'Handy im WLAN, zählt als zuhause' : 'Handy nicht im WLAN, zählt als abwesend'), 'info');
+                    if ($p['doorOnly']) {
+                        $this->AddLog($name . ' (nur Türfreigabe): Start, Handy ' . ($online ? 'im WLAN' : 'nicht im WLAN') . ', zählt nicht zur Anwesenheit', 'info');
+                    } else {
+                        $this->AddLog($name . ': Start, ' . ($online ? 'Handy im WLAN, zählt als zuhause' : 'Handy nicht im WLAN, zählt als abwesend'), 'info');
+                    }
                 } elseif ($online) {
                     if (!$s['online'] && $s['away']) {
                         $gone = (int) ($s['offlineSince'] ?? 0) > 0 ? ', war ' . $this->Duration($now - (int) $s['offlineSince']) . ' weg' : '';
@@ -455,8 +461,10 @@ class Anwesenheit extends IPSModule
                         }
                         $this->SendDebug('Ankunft', $name, 0);
                         $zone = (int) ($s['zoneUntil'] ?? 0) > 0 ? ', ' . $this->Duration(max(0, $now - ((int) $s['zoneUntil'] - $wait))) . ' nach Betreten des Umfelds' : '';
-                        $this->AddLog($name . ' angekommen (Handy im WLAN' . $active . $gone . $zone . ')', 'arrive');
-                        $arrived[] = $p;
+                        $this->AddLog($name . ($p['doorOnly'] ? ' (nur Türfreigabe)' : '') . ' angekommen (Handy im WLAN' . $active . $gone . $zone . ')', 'arrive');
+                        if (!$p['doorOnly']) {
+                            $arrived[] = $p;
+                        }
                     } elseif (!$s['online']) {
                         // Wieder da, bevor die Karenzzeit abgelaufen war: zählte die ganze Zeit als zuhause.
                         $gap = (int) ($s['offlineSince'] ?? 0) > 0 ? $now - (int) $s['offlineSince'] : 0;
@@ -501,7 +509,7 @@ class Anwesenheit extends IPSModule
                             $s['bridging'] = false;
                             $text = $name . ' gegangen (Handy seit ' . date('H:i', $since) . ' nicht im WLAN' . $why . ')';
                             $this->AddLog($text, 'leave');
-                            if (!$wasForgotten) {
+                            if (!$wasForgotten && !$p['doorOnly']) {
                                 $this->ToAlarm($name . ' gegangen (seit ' . date('H:i', $since) . ' nicht im WLAN)');
                             }
                         }
@@ -1347,14 +1355,15 @@ class Anwesenheit extends IPSModule
                 }
                 $p = $mine[$mac];
                 $what = [];
-                if ($p['mayOperate'] && (bool) ($row['MayOperate'] ?? true)) {
+                $otherDoorOnly = (bool) ($row['DoorOnly'] ?? false);
+                if ($p['mayOperate'] && !$otherDoorOnly && (bool) ($row['MayOperate'] ?? true)) {
                     $what[] = '„Darf bedienen“ blockiert dann in beiden Wohnungen das automatische Scharfschalten und gibt beide Haustüren frei';
                 }
-                if ($p['counts'] && (bool) ($row['CountsPresence'] ?? true)) {
+                if ($p['counts'] && !$otherDoorOnly && (bool) ($row['CountsPresence'] ?? true)) {
                     $what[] = '„Zählt zur Anwesenheit“ lässt beide Wohnungen als bewohnt gelten';
                 }
                 if (count($what) > 0) {
-                    $hints[] = 'Hinweis: ' . $p['name'] . ' steht auch in ' . IPS_GetName($id) . ' (#' . $id . '). Das WLAN ist für beide Wohnungen dasselbe. ' . implode('; ', $what) . '. Für die andere Wohnung beide Haken weglassen: Bedienen per App, Alexa oder Taster geht trotzdem.';
+                    $hints[] = 'Hinweis: ' . $p['name'] . ' steht auch in ' . IPS_GetName($id) . ' (#' . $id . '). Das WLAN ist für beide Wohnungen dasselbe. ' . implode('; ', $what) . '. Für die andere Wohnung nur „Nur Türfreigabe“ anhaken (oder die Person dort weglassen): Bedienen per App, Alexa oder Taster geht trotzdem.';
                 }
             }
         }
@@ -1370,11 +1379,15 @@ class Anwesenheit extends IPSModule
             if ($mac === '') {
                 continue;
             }
+            // Ab v1.9.7: "Nur Türfreigabe" (Gast, z. B. aus der anderen Wohnung): zählt nie zur Anwesenheit,
+            // darf nicht bedienen, blockiert nichts. Die Alarmzentrale gibt mit dem Handy nur die Haustür frei.
+            $doorOnly = (bool) ($row['DoorOnly'] ?? false);
             $result[] = [
                 'name'       => trim((string) ($row['Name'] ?? '')) !== '' ? trim((string) $row['Name']) : $mac,
                 'mac'        => $mac,
-                'counts'     => (bool) ($row['CountsPresence'] ?? true),
-                'mayOperate' => (bool) ($row['MayOperate'] ?? true),
+                'counts'     => !$doorOnly && (bool) ($row['CountsPresence'] ?? true),
+                'mayOperate' => !$doorOnly && (bool) ($row['MayOperate'] ?? true),
+                'doorOnly'   => $doorOnly,
                 'geofence'   => (int) ($row['GeofenceID'] ?? 0),
                 'geoDevice'  => trim((string) ($row['GeoDevice'] ?? ''))
             ];

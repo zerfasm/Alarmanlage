@@ -249,6 +249,29 @@ Bedienen per **App, Alexa und Taster** geht für jeden, der Zugriff auf die App 
 
 Deshalb: **Jede Person nur in der Anwesenheit ihrer eigenen Wohnung eintragen.** Soll Papa das Erdgeschoss mitbedienen, gib ihm die Alarmzentrale Erdgeschoss in seiner App (Link) oder den Alexa-Sprachcode. Steht jemand trotzdem in beiden Listen mit „Darf bedienen“ oder „Zählt zur Anwesenheit“, schreibt die Anwesenheit beim Speichern einen Hinweis ins Protokoll und ins Formular.
 
+**Türfreigabe für die Nachbarwohnung (ab v1.9.7):**
+Papa oder Mama sollen die Haustür vom Erdgeschoss aufmachen dürfen (z. B. um ein Paket hineinzustellen), und umgekehrt ihr die Kellertür. Die Anlage bleibt dabei **scharf**, **„Ausgang Abwesend“ bleibt an** (deine Rollläden bleiben also wie gewohnt unten), und die Eltern blockieren kein automatisches Scharfschalten.
+
+1. In der **Anwesenheit Erdgeschoss** Papa und Mama mit ihrer MAC-Adresse eintragen und nur **„Nur Türfreigabe (Gast)“** anhaken. „Zählt zur Anwesenheit“ und „Darf bedienen“ werden dann nicht beachtet (kein Hinweis „steht auch in …“ mehr).
+2. In der **Anwesenheit Keller** genauso dich, deine Frau und euren Sohn mit „Nur Türfreigabe (Gast)“.
+3. In beiden Alarmzentralen unter **„Türfreigabe für Gäste (andere Wohnung)“** einstellen (Standard passt meistens):
+   - **Türfreigabe für Gäste**: an.
+   - **Der Gast gibt die Haustür frei**:
+     - *Wenn sein Handy im Ankunftsfenster ins WLAN kam, sonst per Knopf* (**empfohlen**). Hintergrund: Das WLAN ist für beide Wohnungen dasselbe. Ist Papas Handy seit Stunden im WLAN, sitzt er unten in seiner Wohnung, das sagt nichts darüber, ob er gerade an eurer Tür steht. Automatisch frei ist die Tür deshalb nur, wenn er gerade erst nach Hause gekommen ist (Ankunftsfenster, Standard 5 min), z. B. weil er das Paket gleich mit hochbringt. In allen anderen Fällen tippt er in der App auf **„Haustür freigeben“** (vorher oder während die Eingangsverzögerung läuft).
+     - *Immer, solange sein Handy im WLAN ist*: bequemer, aber dann löst eure Haustür **nie** aus, solange die Eltern zuhause sind, auch nicht bei einem Einbrecher.
+   - **Haustür danach frei für** (Standard 5 min): In dieser Zeit darf die Haustür beliebig oft auf- und zugehen (rein, Paket abstellen, raus).
+   - **Auch im Urlaubsmodus** (Standard an): Gerade im Urlaub nehmen die Nachbarn Pakete an.
+4. Den Eltern die Alarmzentrale Erdgeschoss als **Link** in ihre App hängen, damit sie den Knopf **„Haustür freigeben (bleibt scharf)“** haben (er liegt direkt an der Alarmzentrale, neben „Quittieren“). Wichtig: **nicht „Quittieren“** drücken lassen, das entschärft die Anlage und schaltet „Ausgang Abwesend“ aus.
+
+So wirkt es:
+- Freigegeben wird **nur die Haustür** (Melder mit „Verzögert“). Alle Fenster und andere Türen bleiben scharf und lösen wie gewohnt sofort aus.
+- Läuft gerade die Eingangsverzögerung, endet sie: Hinweislicht aus, Countdown weg, Zustand wieder „Abwesend scharf“ (bzw. Nacht/Urlaub).
+- Kommt jemand aus der eigenen Wohnung (z. B. du) während einer Türfreigabe nach Hause, wird wie immer entschärft.
+- Die Simulation läuft weiter, die Kamera macht wie gewohnt ihre Haustür-Bilder.
+- Protokoll: „Türfreigabe durch Papa (zu Gast, WLAN): Haustür frei bis 10:35, Abwesend scharf bleibt“ bzw. „Türfreigabe (App, Gast im WLAN: Papa, Mama): …“. Dazu ein Hinweis aufs Handy „Papa (zu Gast) hat Haustür geöffnet. Anlage bleibt scharf.“ Kommen und Gehen der Gäste steht nur im Protokoll der Anwesenheit (mit „nur Türfreigabe“), nicht in der Alarmzentrale.
+- Der Knopf wird abgelehnt, wenn gerade ein Alarm läuft (dann „Quittieren“), wenn die Türfreigabe aus ist oder im Urlaub abgeschaltet.
+- „Trotzdem scharf schalten“ markiert Gäste-Handys nicht als vergessen.
+
 **Geofence:** Die erste Anwesenheit nutzt `/hook/alarmanlage-geo`, die zweite bekommt automatisch `/hook/alarmanlage-geo-<ID>` (steht im Formular unter Geofence). In der EgiGeoZone-App der Eltern die Adresse der Keller-Anwesenheit eintragen. Eigene Namen gehen auch (Feld „Name des WebHooks“, z. B. `alarmanlage-geo-kg`).
 
 **Klingel bei zwei Wohnungen (eine Türsprechanlage, zwei Tasten):**
@@ -270,6 +293,11 @@ Deshalb: **Jede Person nur in der Anwesenheit ihrer eigenen Wohnung eintragen.**
 | 5 | Taste Eltern an der Türsprechanlage | Klingel Keller meldet, Protokoll Keller |
 | 6 | Taste Mike | Klingel Erdgeschoss meldet, Bild „Erdgeschoss: …“ |
 | 7 | Beide Alarmzentralen: Störung | „Störung Details“ leer (keine geteilten Melder) |
+| 8 | Erdgeschoss Abwesend scharf, Papas Handy im WLAN: Haustür öffnen | Eingangsverzögerung startet (Papa war schon lange zuhause) |
+| 9 | Papa tippt „Haustür freigeben“ | Countdown weg, „Abwesend scharf“ bleibt, „Ausgang Abwesend“ bleibt an, Rollläden bleiben unten |
+| 10 | Haustür innerhalb von 5 min nochmal auf und zu | kein Countdown, Protokoll „Türfreigabe bis …“ |
+| 11 | Wohnzimmerfenster öffnen (während Türfreigabe) | sofort Alarm (nur die Haustür ist frei) |
+| 12 | Umgekehrt: Keller Abwesend, du öffnest die Kellertür und tippst „Haustür freigeben“ | Keller bleibt scharf |
 
 ## 5. Einstellungen in der App
 

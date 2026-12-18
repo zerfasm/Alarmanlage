@@ -295,6 +295,49 @@
         },
         {
             "type": "ExpansionPanel",
+            "caption": "Türfreigabe für Gäste (andere Wohnung)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Für Personen, die in der Anwesenheit „Nur Türfreigabe (Gast)“ haben, z. B. die Nachbarn aus der anderen Wohnung, die ein Paket hineinstellen. Die Anlage bleibt scharf, „Ausgang Abwesend“ bleibt an (Rollläden bleiben unten), nur die Haustür (Melder „Verzögert“) ist eine Zeit lang frei. Alle anderen Fenster und Türen bleiben scharf."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "DoorRelease",
+                    "caption": "Türfreigabe für Gäste"
+                },
+                {
+                    "type": "Select",
+                    "name": "DoorReleaseMode",
+                    "caption": "Der Gast gibt die Haustür frei",
+                    "options": [
+                        {
+                            "caption": "Wenn sein Handy im Ankunftsfenster ins WLAN kam, sonst per Knopf „Haustür freigeben“ (empfohlen)",
+                            "value": 0
+                        },
+                        {
+                            "caption": "Immer, solange sein Handy im WLAN ist (bequem, aber dann löst die Haustür nie aus, solange er zuhause ist)",
+                            "value": 1
+                        }
+                    ]
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "DoorReleaseMinutes",
+                    "caption": "Haustür danach frei für",
+                    "suffix": "Minuten",
+                    "minimum": 1,
+                    "maximum": 30
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "DoorReleaseVacation",
+                    "caption": "Auch im Urlaubsmodus"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "caption": "Zeiten",
             "items": [
                 {

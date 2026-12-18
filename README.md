@@ -297,12 +297,21 @@ Jedes Modul kann mehrfach angelegt werden, z. B. je eine Alarmzentrale, Anwesenh
 
 Anleitung: INSTALLATION.md, Abschnitt 4b.
 
+## Türfreigabe für Gäste (ab v1.9.7)
+
+Personenliste der Anwesenheit, Spalte **„Nur Türfreigabe (Gast)“**: für Personen der anderen Wohnung. Sie zählen nie zur Anwesenheit, blockieren keine Automatik, werden bei „Trotzdem scharf“ nicht als vergessen markiert und melden Kommen/Gehen nicht an die Alarmzentrale. In der Alarmzentrale (Bereich „Türfreigabe für Gäste“) geben sie nur die Haustür (Melder „Verzögert“) frei, **ohne zu entschärfen**: Zustand und „Ausgang Abwesend“ bleiben, alle anderen Melder bleiben scharf.
+
+- Automatisch: Gast-Handy kam innerhalb des Ankunftsfensters ins WLAN (Standard). Wahlweise „solange Gast-Handy im WLAN“ (unsicher, weil das WLAN gemeinsam ist).
+- Per Knopf **„Haustür freigeben (bleibt scharf)“** (Variable `TuerFreigabe`, direkt an der Alarmzentrale) oder `ALARM_ReleaseDoor`: beendet eine laufende Eingangsverzögerung bzw. gibt die Haustür ab jetzt frei.
+- Danach ist die Haustür „Haustür frei für“ Minuten frei (Standard 5). Scharf-/Unscharfschalten und Alarm beenden die Freigabe. Einstellbar auch „Auch im Urlaubsmodus“ (Standard an).
+
 ## Öffentliche Funktionen
 
 ```php
 ALARM_SetMode(int $InstanzID, int $Modus);   // 0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub
 ALARM_Acknowledge(int $InstanzID);            // Quittieren / Unscharf (wie Taster)
 ALARM_ArmAnyway(int $InstanzID);              // Trotzdem scharf schalten
+ALARM_ReleaseDoor(int $InstanzID);            // Haustür freigeben, Anlage bleibt scharf (ab v1.9.7)
 ALARM_GetStatus(int $InstanzID);              // JSON mit Zustand, Sperren, Zählern
 ALARM_TestNotification(int $InstanzID);       // Test-Push auf allen Wegen
 ALARM_Say(int $InstanzID, string $Text);      // Text über die Ansage-Echos sagen

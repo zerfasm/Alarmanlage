@@ -183,8 +183,21 @@
                     "edit": {
                         "type": "CheckBox"
                     }
+                },
+                {
+                    "caption": "Nur Türfreigabe (Gast)",
+                    "name": "DoorOnly",
+                    "width": "170px",
+                    "add": false,
+                    "edit": {
+                        "type": "CheckBox"
+                    }
                 }
             ]
+        },
+        {
+            "type": "Label",
+            "caption": "„Nur Türfreigabe (Gast)“: für Personen aus der anderen Wohnung, die hier die Haustür aufmachen dürfen (z. B. Pakete). Die Person zählt nie zur Anwesenheit, blockiert kein automatisches Scharfschalten und ändert keine Ausgänge. Die Haken „Zählt zur Anwesenheit“ und „Darf bedienen“ werden dann nicht beachtet. Wie die Haustür freigegeben wird, stellst du in der Alarmzentrale unter „Türfreigabe für Gäste“ ein."
         },
         {
             "type": "NumberSpinner",

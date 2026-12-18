@@ -720,7 +720,7 @@ foreach (['Alarmzentrale' => $w->alarmId, 'Anwesenheit' => $w->presId, 'Simulati
     }
 }
 check($bad === [], 'alle Einstell-Variablen haben Aktion und bedienbare Darstellung' . ($bad ? ': ' . implode('; ', $bad) : ''));
-check($sliders === 38 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
+check($sliders === 39 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
 $w->alarm->RequestAction('CfgExitDelay', 5000);
 check($w->a('CfgExitDelay') === 600, 'zu großer Wert wird auf das Maximum begrenzt');
 $w->sim->RequestAction('CfgSunsetOffset', -30);
@@ -1347,7 +1347,7 @@ $before = [];
 foreach ($direct() as $id) {
     $before[Kernel::$objects[$id]['ident']] = $id;
 }
-check(count($before) === 94 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 94 Variablen direkt unter der Alarmzentrale');
+check(count($before) === 99 && @IPS_GetObjectIDByIdent('OrdnerStatus', $aid) === false, 'vorher: 99 Variablen direkt unter der Alarmzentrale');
 Kernel::$objects[$before['CfgNightStart']]['name'] = 'Einstellung: Nacht ab';
 Kernel::$objects[$before['CfgExitDelay']]['name'] = 'Meine Ausgangszeit';
 Kernel::$objects[$before['CfgUsePushover']]['customAction'] = 77777;
@@ -1358,10 +1358,10 @@ $after = [];
 foreach (array_keys($before) as $ident) {
     $after[$ident] = $w->alarm->_vid($ident);
 }
-check($after === $before, 'alle 94 Variablen haben dieselbe ID wie vorher');
+check($after === $before, 'alle 99 Variablen haben dieselbe ID wie vorher');
 $names = array_map(fn ($id) => Kernel::$objects[$id]['name'], $direct());
 sort($names);
-check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Alarmanlage (Alexa)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 5 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
+check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Alarmanlage (Alexa)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Haustür freigeben (bleibt scharf)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 6 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
 $folderOf = fn (string $ident) => IPS_GetName(IPS_GetParent($after[$ident]));
 check($folderOf('Zustand') === 'Status' && $folderOf('Alarmanruf') === 'Ausgänge' && $folderOf('ProtokollLeeren') === 'Protokoll' && $folderOf('CfgLogSize') === 'Protokoll', 'Status, Ausgänge, Protokoll richtig einsortiert');
 check($folderOf('CfgNightStart') === 'Nacht' && $folderOf('CfgCallNumbers') === 'Alarmanruf' && $folderOf('CfgTextAlarm') === 'Ansagetexte' && $folderOf('CfgMonitorSabotage') === 'Überwachung & Licht', 'Einstellungen in Unterordnern');
@@ -1371,7 +1371,7 @@ $cfgCount = 0;
 foreach ($after as $ident => $id) {
     $cfgCount += strpos($ident, 'Cfg') === 0 ? 1 : 0;
 }
-check($cfgCount === 76, '76 Einstellungen');
+check($cfgCount === 80, '80 Einstellungen');
 check(Kernel::$objects[$after['CfgNightStart']]['name'] === 'Nacht ab' && Kernel::$objects[$after['CfgExitDelay']]['name'] === 'Meine Ausgangszeit', 'Präfix "Einstellung:" entfällt, eigener Name bleibt');
 check(Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777, 'eigene Aktion auf einer Variable bleibt');
 
@@ -1415,7 +1415,7 @@ check($w->a('CfgAlarmDuration') === 300, 'ausgeblendet trotzdem änderbar');
 $restart->_setProperty('UseFolders', false);
 $restart->ApplyChanges();
 $back = array_map(fn ($id) => Kernel::$objects[$id]['ident'], $direct());
-check(count($back) === 94 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
+check(count($back) === 99 && @IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid) === false && @IPS_GetObjectIDByIdent('OrdnerAktion', $aid) === false, 'Ordner abschalten: alles zurück, Ordner und Skript entfernt');
 check(empty(Kernel::$objects[$after['CfgExitDelay']]['customAction']) && Kernel::$objects[$after['CfgUsePushover']]['customAction'] === 77777 && $restart->_vid('CfgExitDelay') === $before['CfgExitDelay'], 'IDs gleich, eigene Aktion bleibt');
 visuAction($after['CfgExitDelay'], 40);
 check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
@@ -2614,6 +2614,138 @@ check(count(json_decode(IPS_GetProperty($wh, 'Hooks'), true)) === 2, 'erneutes S
 check(str_contains($k->pres->_value('Protokoll'), 'Vater steht auch in Anwesenheit') && str_contains($k->pres->_value('Protokoll'), 'blockiert dann in beiden Wohnungen'), 'Person in beiden Wohnungen mit „darf bedienen“: Hinweis im Protokoll');
 // Echo-Lautstärke: Alarmzentrale und Simulation teilen sich einen Echo
 check(count(array_filter(Kernel::$log, fn ($l) => str_starts_with($l, 'SEMAPHORE'))) === 0, 'keine Sperre doppelt betreten');
+
+scenario('84. Türfreigabe für Gäste aus der anderen Wohnung, Anlage bleibt scharf (v1.9.7)');
+$guestRows = function (array $extra = []) {
+    $rows = [];
+    foreach (MAC as $n => $mac) {
+        $guest = in_array($n, ['Mutter', 'Vater'], true);
+        // Gäste absichtlich mit "darf bedienen" und "zählt": "Nur Türfreigabe" muss beides übersteuern.
+        $rows[] = ['Name' => $n, 'MAC' => implode(':', str_split($mac, 2)), 'CountsPresence' => true, 'MayOperate' => true, 'DoorOnly' => $guest];
+    }
+    return json_encode($rows);
+};
+$w = new World('2026-12-18 10:00:00', ['NightAuto' => false], ['Mike', 'Mutter', 'Vater']);
+$w->pres->_setProperty('Persons', $guestRows());
+$w->pres->ApplyChanges();
+$k = new Keller($w, ['NightAuto' => false, 'AutoArmAway' => false]);
+$k->pres->ApplyChanges();
+check(!str_contains($k->pres->_value('Protokoll'), 'Vater steht auch in') && !str_contains($w->pres->_value('Protokoll'), 'Mutter steht auch in'), 'Gast in der anderen Wohnung: kein Hinweis „steht auch in“');
+$list = json_decode($w->pres->GetPersons(), true);
+$mother = array_values(array_filter($list, fn ($p) => $p['name'] === 'Mutter'))[0];
+check($mother['doorOnly'] === true && $mother['counts'] === false && $mother['mayOperate'] === false, 'Nur Türfreigabe übersteuert „zählt“ und „darf bedienen“');
+check($w->p('AnzahlZuhause') === 1, 'nur Mike zählt (Gäste im WLAN zählen nicht)');
+$w->phone('Mike', false);
+Kernel::advance(11 * 60);
+check($w->p('Anwesend') === false && $w->p('BerechtigtImWLAN') === false, 'Mike weg: niemand zuhause, Gäste-Handys blockieren nichts');
+Kernel::advance(61);
+check($w->state() === 'Abwesend scharf' && $w->a('Abwesend') === true, 'automatisch Abwesend scharf, obwohl Mutter und Vater im WLAN sind');
+// Paket: Mutter ist schon lange zuhause (kein neues Ankommen) -> Standard: Haustür startet die Eingangsverzögerung
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung', 'Gast lange im WLAN, Standard: Eingangsverzögerung läuft (Dauer-WLAN gibt nicht frei)');
+Kernel::$notifications = [];
+$w->alarm->RequestAction('TuerFreigabe', 1);
+check($w->state() === 'Abwesend scharf' && $w->a('Abwesend') === true && $w->a('Alarm') === false, 'Knopf „Haustür freigeben“: Eingangsverzögerung beendet, Abwesend bleibt, Ausgang Abwesend bleibt an');
+check(str_contains($w->a('Protokoll'), 'Türfreigabe (App, Gast im WLAN: Mutter, Vater): Eingangsverzögerung beendet') && $w->v($w->hint) === false, 'Protokoll nennt die Gäste im WLAN, Hinweislicht aus');
+check($w->notified('Anlage bleibt scharf') && !$w->notified('unscharf'), 'Mitteilung: Anlage bleibt scharf');
+Kernel::advance(40);
+check($w->state() === 'Abwesend scharf' && $w->a('Alarm') === false, 'kein Alarm nach Ablauf der Eingangsverzögerung');
+$w->close('Haustür');
+Kernel::advance(60);
+$w->open('Haustür');
+check($w->state() === 'Abwesend scharf' && str_contains($w->a('Protokoll'), 'Haustür geöffnet: Türfreigabe bis'), 'Haustür innerhalb der Freigabezeit erneut auf (Gast geht wieder): kein Countdown');
+$w->close('Haustür');
+$w->open('Wohnzimmer');
+check($w->state() === 'Alarm', 'andere Melder bleiben scharf: Wohnzimmerfenster löst sofort aus');
+$w->alarm->RequestAction('TuerFreigabe', 1);
+check($w->state() === 'Alarm' && str_contains($w->a('Protokoll'), 'abgelehnt, Alarm läuft'), 'Türfreigabe während Alarm abgelehnt');
+$w->close('Wohnzimmer');
+$w->alarm->RequestAction('Quittieren', 1);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+// Vorab freigeben (vor dem Öffnen)
+$w->alarm->RequestAction('TuerFreigabe', 1);
+check($w->state() === 'Abwesend scharf' && str_contains($w->a('Protokoll'), 'Haustür frei bis'), 'Knopf vor dem Öffnen: Haustür ab jetzt frei, Anlage bleibt scharf');
+$w->open('Haustür');
+check($w->state() === 'Abwesend scharf', 'Haustür auf: kein Countdown');
+$w->close('Haustür');
+Kernel::advance(6 * 60);
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung', 'nach Ablauf der Freigabezeit: wieder Eingangsverzögerung');
+$w->alarm->RequestAction('Quittieren', 1);
+$w->close('Haustür');
+$w->alarm->RequestAction('Modus', 1);
+// Gast kommt während der Eingangsverzögerung neu ins WLAN (war vorher weg)
+$w->phone('Vater', false);
+Kernel::advance(11 * 60);
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung', 'Vater noch unterwegs: Eingangsverzögerung');
+$w->phone('Vater', true);
+Kernel::advance(3);
+check($w->state() === 'Abwesend scharf' && str_contains($w->a('Protokoll'), 'Türfreigabe durch Vater (zu Gast, WLAN): Eingangsverzögerung beendet'), 'Gast-Handy kommt in der Eingangsverzögerung ins WLAN: Türfreigabe, bleibt scharf');
+$w->close('Haustür');
+$w->alarm->RequestAction('Quittieren', 1);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+// Gast kommt nach Hause (neu im WLAN) und bringt gleich das Paket rüber
+$w->phone('Mutter', false);
+Kernel::advance(11 * 60);
+$w->phone('Mutter', true);
+Kernel::advance(60);
+Kernel::$notifications = [];
+$w->open('Haustür');
+check($w->state() === 'Abwesend scharf' && $w->a('Abwesend') === true && str_contains($w->a('Protokoll'), 'Türfreigabe durch Mutter (zu Gast, WLAN): Haustür frei bis'), 'Gast kam im Ankunftsfenster ins WLAN: Tür frei ohne Countdown, bleibt scharf');
+check($w->notified('Mutter (zu Gast) hat Haustür geöffnet'), 'Mitteilung „Mutter (zu Gast) hat Haustür geöffnet“');
+check(str_contains($w->pres->_value('Protokoll'), 'Mutter (nur Türfreigabe) angekommen'), 'Anwesenheits-Protokoll kennzeichnet den Gast');
+check(str_contains($w->alarm->_value('Protokoll'), 'Mutter angekommen') === false, 'Kommen/Gehen des Gastes steht nicht im Protokoll der Alarmzentrale');
+$w->close('Haustür');
+// Mike kommt während der Freigabe heim: entschärft wie immer
+$w->phone('Mike', true);
+$w->open('Haustür');
+check($w->state() === 'Unscharf', 'Bewohner kommt während einer Türfreigabe: entschärft wie gewohnt');
+$w->close('Haustür');
+// Trotzdem scharf markiert Gäste nicht als vergessen
+$w->alarm->RequestAction('TrotzdemScharf', 1);
+$list = json_decode($w->pres->GetPersons(), true);
+$forgot = array_column($list, 'forgotten', 'name');
+check($forgot['Mike'] === true && $forgot['Mutter'] === false, '„Trotzdem scharf“: Mike vergessen markiert, Gast nicht');
+Kernel::advance(61);
+// Modus 1: Handy im WLAN reicht
+$w->alarm->RequestAction('CfgDoorReleaseMode', 1);
+Kernel::advance(10 * 60);
+$w->open('Haustür');
+check($w->state() === 'Abwesend scharf' && str_contains($w->a('Protokoll'), 'Türfreigabe durch'), 'Einstellung „solange Gast-Handy im WLAN“: Dauer-WLAN gibt frei');
+$w->close('Haustür');
+// Urlaub, Türfreigabe im Urlaub abgeschaltet
+$w->alarm->RequestAction('Quittieren', 1);
+$w->alarm->RequestAction('CfgDoorReleaseVacation', false);
+$w->alarm->RequestAction('Modus', 3);
+Kernel::advance(61);
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung', 'Urlaub mit „auch im Urlaub“ aus: Gast gibt nicht frei');
+$w->alarm->RequestAction('TuerFreigabe', 1);
+check($w->state() === 'Eingangsverzögerung' && str_contains($w->a('Protokoll'), 'im Urlaub abgeschaltet'), 'Knopf im Urlaub abgelehnt');
+$w->alarm->RequestAction('Quittieren', 1);
+$w->close('Haustür');
+// Schalter aus
+$w->alarm->RequestAction('CfgDoorRelease', false);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung', 'Türfreigabe für Gäste aus: Haustür wie bisher');
+$w->alarm->RequestAction('Quittieren', 1);
+$w->close('Haustür');
+// Kellerseite: dieselbe Einstellung andersrum (Mike als Gast im Keller)
+$k->pres->_setProperty('Persons', json_encode([
+    ['Name' => 'Mutter', 'MAC' => implode(':', str_split(MAC['Mutter'], 2)), 'CountsPresence' => true, 'MayOperate' => true],
+    ['Name' => 'Mike', 'MAC' => implode(':', str_split(MAC['Mike'], 2)), 'CountsPresence' => false, 'MayOperate' => false, 'DoorOnly' => true]
+]));
+$k->pres->ApplyChanges();
+$k->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+$w->set($k->door, 1);
+$k->alarm->RequestAction('TuerFreigabe', 1);
+check($k->state() === 'Abwesend scharf' && $k->a('Abwesend') === true && str_contains($k->a('Protokoll'), 'Gast im WLAN: Mike'), 'umgekehrt: Mike öffnet die Kellertür, Keller bleibt Abwesend scharf');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

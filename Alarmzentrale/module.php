@@ -78,6 +78,11 @@ class Alarmzentrale extends IPSModule
         $this->RegisterPropertyBoolean('SabotageAlwaysAlarm', true);
         // Ab v1.9.5: Taster darf entschärfen 0 = immer, 1 = nur mit berechtigtem Handy im WLAN, 2 = nur nachts die Haustür freigeben
         $this->RegisterPropertyInteger('ButtonDisarmMode', 0);
+        // Ab v1.9.7: Türfreigabe für Gäste ("Nur Türfreigabe" in der Anwesenheit), Anlage bleibt scharf.
+        $this->RegisterPropertyBoolean('DoorRelease', true);
+        $this->RegisterPropertyInteger('DoorReleaseMode', 0);
+        $this->RegisterPropertyInteger('DoorReleaseMinutes', 5);
+        $this->RegisterPropertyBoolean('DoorReleaseVacation', true);
         $this->RegisterPropertyBoolean('MonitorInternet', true);
         $this->RegisterPropertyString('InternetHost', 'api.telegram.org');
 
@@ -197,6 +202,7 @@ class Alarmzentrale extends IPSModule
         $this->RegisterAttributeBoolean('NightBySchedule', false);
         $this->RegisterAttributeInteger('AlarmEnd', 0);
         $this->RegisterAttributeInteger('PendingArmEnd', 0);
+        $this->RegisterAttributeInteger('DoorReleaseUntil', 0);
         $this->RegisterAttributeString('MaintMap', '{}');
         $this->RegisterAttributeInteger('InternetFails', 0);
         $this->RegisterAttributeInteger('InternetChecked', 0);
@@ -373,6 +379,8 @@ class Alarmzentrale extends IPSModule
         $this->RegisterVar('bool', 'Gastmodus', 'Gastmodus (keine Automatik)', '~Switch', 100, true);
         $this->RegisterVar('int', 'TrotzdemScharf', 'Trotzdem scharf schalten', 'ALARM.TrotzdemScharf', 110, true);
         $this->RegisterVar('int', 'Quittieren', 'Quittieren', 'ALARM.Quittieren', 120, true);
+        // Ab v1.9.7: Haustür für einen Gast freigeben, ohne zu entschärfen (Ausgang Abwesend bleibt).
+        $this->RegisterVar('int', 'TuerFreigabe', 'Haustür freigeben (bleibt scharf)', 'ALARM.TuerFreigabe', 125, true);
         // Ab v1.9.2: Schloss für den Symcon-Alexa-Skill. Abschließen = scharf, Aufschließen = unscharf
         // (Alexa fragt dafür den Sprach-PIN ab, der in der Alexa-App beim Gerät eingerichtet wird).
         $this->RegisterVar('bool', 'AlexaSchloss', 'Alarmanlage (Alexa)', '~Lock', 130, true);
@@ -477,6 +485,9 @@ class Alarmzentrale extends IPSModule
                 break;
             case 'Quittieren':
                 $this->Acknowledge();
+                break;
+            case 'TuerFreigabe':
+                $this->ReleaseDoor();
                 break;
             case 'AlexaSchloss':
                 $this->OnAlexaLock((bool) $Value);
@@ -599,6 +610,51 @@ class Alarmzentrale extends IPSModule
         return true;
     }
 
+    /**
+     * Ab v1.9.7: Haustür freigeben, ohne zu entschärfen (Knopf "Haustür freigeben", z. B. für den Nachbarn,
+     * der ein Paket hineinstellt). Läuft gerade die Eingangsverzögerung, wird sie beendet; sonst ist die
+     * Haustür ab jetzt für die eingestellte Zeit frei. Zustand und "Ausgang Abwesend" bleiben, wie sie sind.
+     */
+    public function ReleaseDoor(): bool
+    {
+        return $this->WithLock('Zustand', fn () => $this->DoReleaseDoor());
+    }
+
+    private function DoReleaseDoor(): bool
+    {
+        $state = $this->GetVar('Zustand');
+        $base = $state === self::S_ENTRY ? $this->ReadAttributeInteger('ArmedFrom') : $state;
+        if (!$this->Cfg('DoorRelease')) {
+            $this->AddLog('Haustür freigeben (App): abgelehnt, „Türfreigabe für Gäste“ ist aus', 'disarm');
+            $this->Notify('info', 'Türfreigabe abgelehnt', 'Die Türfreigabe für Gäste ist ausgeschaltet.');
+            return false;
+        }
+        if ($state === self::S_ALARM) {
+            $this->AddLog('Haustür freigeben (App): abgelehnt, Alarm läuft (bitte quittieren)', 'disarm');
+            $this->Notify('warn', 'Türfreigabe abgelehnt', 'Alarm läuft. Zum Beenden „Quittieren“ antippen.');
+            return false;
+        }
+        if (!in_array($base, [self::S_AWAY, self::S_NIGHT, self::S_VACATION], true)) {
+            $this->AddLog('Haustür freigeben (App): nicht nötig, Anlage ist ' . self::STATE_NAMES[$state], 'disarm');
+            return true;
+        }
+        if ($base === self::S_VACATION && !$this->Cfg('DoorReleaseVacation')) {
+            $this->AddLog('Haustür freigeben (App): abgelehnt, im Urlaub abgeschaltet', 'disarm');
+            $this->Notify('info', 'Türfreigabe abgelehnt', 'Im Urlaubsmodus ist die Türfreigabe abgeschaltet.');
+            return false;
+        }
+        $guests = $this->GuestsOnline();
+        $how = 'App' . (count($guests) > 0 ? ', Gast im WLAN: ' . implode(', ', $guests) : '');
+        if ($state === self::S_ENTRY) {
+            $this->EndEntryGuest('', $how);
+            return true;
+        }
+        $until = $this->StartDoorRelease();
+        $this->AddLog('Türfreigabe (' . $how . '): Haustür frei bis ' . date('H:i', $until) . ', ' . self::STATE_NAMES[$base] . ' bleibt', 'disarm');
+        $this->Notify('info', 'Haustür freigegeben', 'Haustür frei bis ' . date('H:i', $until) . '. Anlage bleibt scharf.');
+        return true;
+    }
+
     /** Scharf schalten, obwohl noch ein Handy im WLAN ist (vergessenes Handy). */
     public function ArmAnyway(): bool
     {
@@ -696,6 +752,7 @@ class Alarmzentrale extends IPSModule
         // Nur eine vom Zeitplan geschaltete Nacht beendet der Zeitplan am Morgen auch wieder (ab v1.9.5 auch nachträglich).
         $this->WriteAttributeBoolean('NightBySchedule', $mode === self::M_NIGHT && $this->IsScheduled($source));
         $this->WriteAttributeString('Excluded', json_encode(array_column($open, 'vid')));
+        $this->WriteAttributeInteger('DoorReleaseUntil', 0);
         $this->WriteAttributeString('TriggerCounts', '{}');
         $this->WriteAttributeString('Locked', '[]');
         $this->SetVar('GesperrteMelder', '');
@@ -777,6 +834,7 @@ class Alarmzentrale extends IPSModule
         }
         $this->SetPendingArm(0);
         $this->WriteAttributeBoolean('NightBySchedule', false);
+        $this->WriteAttributeInteger('DoorReleaseUntil', 0);
         $this->StopCountdown();
         $this->StopBlink();
         $this->SetAlarmOutput(false);
@@ -856,6 +914,19 @@ class Alarmzentrale extends IPSModule
                     $this->EntryAuthorized($base, $who, 'WLAN');
                     return;
                 }
+            }
+            // Ab v1.9.7: Türfreigabe für Gäste. Anlage bleibt scharf, nur die Haustür ist eine Zeit lang frei.
+            $until = $this->ReadAttributeInteger('DoorReleaseUntil');
+            if ($until > time()) {
+                $this->AddLog($s['name'] . ' geöffnet: Türfreigabe bis ' . date('H:i', $until) . ', ' . self::STATE_NAMES[$base] . ' bleibt', 'disarm');
+                return;
+            }
+            $guest = $this->GuestRelease($base);
+            if ($guest !== '') {
+                $until = $this->StartDoorRelease();
+                $this->AddLog('Türfreigabe durch ' . $guest . ' (zu Gast, WLAN): ' . $s['name'] . ' frei bis ' . date('H:i', $until) . ', ' . self::STATE_NAMES[$base] . ' bleibt', 'disarm');
+                $this->Notify('info', 'Türfreigabe', $guest . ' (zu Gast) hat ' . $s['name'] . ' geöffnet. Anlage bleibt scharf.');
+                return;
             }
             $this->StartEntry($s);
             return;
@@ -991,7 +1062,8 @@ class Alarmzentrale extends IPSModule
             return;
         }
         $from = $this->ReadAttributeInteger('ArmedFrom');
-        if ($from === self::S_VACATION) {
+        $guests = $this->Cfg('DoorRelease') && ($from !== self::S_VACATION || $this->Cfg('DoorReleaseVacation'));
+        if ($from === self::S_VACATION && !$guests) {
             return;
         }
         $pid = $this->ReadPropertyInteger('PresenceInstance');
@@ -999,9 +1071,16 @@ class Alarmzentrale extends IPSModule
         if ($pid > 0 && IPS_InstanceExists($pid) && function_exists('APRES_Refresh') && $this->PresenceValue('Verbindung') !== false) {
             @APRES_Refresh($pid);
         }
-        $who = $this->AuthorizedArrival();
-        if ($who !== '') {
-            $this->EndEntryAuthorized($who, 'WLAN');
+        if ($from !== self::S_VACATION) {
+            $who = $this->AuthorizedArrival();
+            if ($who !== '') {
+                $this->EndEntryAuthorized($who, 'WLAN');
+                return;
+            }
+        }
+        $guest = $this->GuestRelease($from);
+        if ($guest !== '') {
+            $this->EndEntryGuest($guest, 'WLAN');
         }
     }
 
@@ -1057,6 +1136,64 @@ class Alarmzentrale extends IPSModule
         $this->Notify('info', 'Alarmanlage unscharf', 'Unscharf: ' . $label);
     }
 
+    /**
+     * Ab v1.9.7: Gast ("nur Türfreigabe") erkannt oder Knopf "Haustür freigeben" in der Eingangsverzögerung.
+     * Countdown aus, zurück in den scharfen Zustand von vorher, Haustür eine Zeit lang frei. Nicht entschärft.
+     */
+    private function EndEntryGuest(string $who, string $how): void
+    {
+        $from = $this->ReadAttributeInteger('ArmedFrom');
+        $this->SetTimerInterval('EntryDone', 0);
+        $this->SetTimerInterval('EntryPoll', 0);
+        $this->StopCountdown();
+        $this->StopBlink();
+        $this->SetState($from);
+        $until = $this->StartDoorRelease();
+        $label = $who !== '' ? 'durch ' . $who . ' (zu Gast, ' . $how . ')' : '(' . $how . ')';
+        $this->AddLog('Türfreigabe ' . $label . ': Eingangsverzögerung beendet, Haustür frei bis ' . date('H:i', $until) . ', ' . self::STATE_NAMES[$from] . ' bleibt', 'disarm');
+        $this->Notify('info', 'Türfreigabe', ($who !== '' ? $who . ' (zu Gast) ist an der Haustür' : 'Haustür freigegeben per ' . $how) . '. Kein Alarm, Anlage bleibt scharf.');
+    }
+
+    private function StartDoorRelease(): int
+    {
+        $until = time() + max(1, $this->Cfg('DoorReleaseMinutes')) * 60;
+        $this->WriteAttributeInteger('DoorReleaseUntil', $until);
+        return $until;
+    }
+
+    /**
+     * Ab v1.9.7: Gibt ein Gast ("Nur Türfreigabe" in der Anwesenheit) gerade die Haustür frei? Name oder leer.
+     * Standard: nur wenn sein Handy innerhalb des Ankunftsfensters ins WLAN gekommen ist. Das WLAN ist für
+     * beide Wohnungen dasselbe, "im WLAN" heißt also nur "in seiner eigenen Wohnung". Auf Wunsch (Modus 1)
+     * reicht es, dass das Handy im WLAN ist (bequem, aber dann löst die Haustür nie aus, solange er zuhause ist).
+     */
+    private function GuestRelease(int $base): string
+    {
+        if (!$this->Cfg('DoorRelease') || ($base === self::S_VACATION && !$this->Cfg('DoorReleaseVacation'))) {
+            return '';
+        }
+        $since = time() - max(1, $this->Cfg('ArrivalWindow')) * 60;
+        $always = $this->Cfg('DoorReleaseMode') === 1;
+        foreach ($this->GetPersons() as $p) {
+            if (!empty($p['doorOnly']) && $p['online'] && !$p['forgotten'] && ($always || (int) $p['lastArrival'] >= $since)) {
+                return (string) $p['name'];
+            }
+        }
+        return '';
+    }
+
+    /** Namen der Gäste ("Nur Türfreigabe"), deren Handy gerade im WLAN ist. */
+    private function GuestsOnline(): array
+    {
+        $names = [];
+        foreach ($this->GetPersons() as $p) {
+            if (!empty($p['doorOnly']) && $p['online']) {
+                $names[] = (string) $p['name'];
+            }
+        }
+        return $names;
+    }
+
     // ---------------------------------------------------------------- Alarm
 
     private function TriggerAlarm(string $name, int $key): void
@@ -1093,6 +1230,7 @@ class Alarmzentrale extends IPSModule
             $from = $this->ReadAttributeInteger('ArmedFrom');
         }
         $this->WriteAttributeInteger('ArmedFrom', $from);
+        $this->WriteAttributeInteger('DoorReleaseUntil', 0);
         $this->SetState(self::S_ALARM);
         $reason = $name . ', ' . date('H:i');
         $this->SetVar('Ausloesegrund', $reason);
@@ -2320,6 +2458,11 @@ class Alarmzentrale extends IPSModule
         if (IPS_VariableProfileExists('ALARM.Entschaerfen')) {
             @IPS_DeleteVariableProfile('ALARM.Entschaerfen');
         }
+        $this->IntegerProfile('ALARM.TuerFreigabe', '', [[1, 'Haustür freigeben', 'Door', 0x1D2BD8]]);
+        $this->IntegerProfile('ALARM.FreigabeModus', '', [
+            [0, 'Nach WLAN-Ankunft oder per Knopf', 'Network', -1],
+            [1, 'Solange Gast-Handy im WLAN', 'Warning', -1]
+        ]);
         $this->IntegerProfile('ALARM.TrotzdemScharf', '', [[1, 'Trotzdem scharf schalten', 'Lock', 0xFF2E7E]]);
         $this->IntegerProfile('ALARM.ProtokollLeeren', '', [[1, 'Protokoll leeren', 'Close', -1]]);
         $this->IntegerProfile('ALARM.TasterModus', '', [
@@ -2415,6 +2558,10 @@ class Alarmzentrale extends IPSModule
             'CfgAlarmDuration' => 'Scharfschalten',
             'CfgMaxFalseTriggers' => 'Scharfschalten',
             'CfgButtonDisarmMode' => 'Scharfschalten',
+            'CfgDoorRelease' => 'Scharfschalten',
+            'CfgDoorReleaseMode' => 'Scharfschalten',
+            'CfgDoorReleaseMinutes' => 'Scharfschalten',
+            'CfgDoorReleaseVacation' => 'Scharfschalten',
             'CfgNightAuto' => 'Nacht',
             'CfgNightStart' => 'Nacht',
             'CfgNightEnd' => 'Nacht',
@@ -2589,6 +2736,10 @@ class Alarmzentrale extends IPSModule
             'SabotageAlwaysAlarm' => ['bool', 'Sabotage löst auch unscharf Alarm aus', '~Switch'],
             'MonitorInternet'   => ['bool', 'Internet überwachen', '~Switch'],
             'ButtonDisarmMode'  => ['int', 'Taster entschärft', 'ALARM.TasterModus'],
+            'DoorRelease'       => ['bool', 'Türfreigabe für Gäste', '~Switch'],
+            'DoorReleaseMode'   => ['int', 'Gast gibt Haustür frei', 'ALARM.FreigabeModus'],
+            'DoorReleaseMinutes' => ['int', 'Haustür frei für', $this->SettingSlider(1, 30, 1, ' min', 'clock')],
+            'DoorReleaseVacation' => ['bool', 'Türfreigabe auch im Urlaub', '~Switch'],
             'GuestBlocksNight'  => ['bool', 'Gastmodus sperrt auch Nacht-Zeitplan', '~Switch'],
             'LogSize'           => ['int', 'Einträge', $this->SettingSlider(10, 200, 10, '')],
             'LogDetails'        => ['bool', 'Mit Details', '~Switch'],
