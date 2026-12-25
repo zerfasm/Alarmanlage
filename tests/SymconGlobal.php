@@ -1,0 +1,147 @@
+<?php
+
+/**
+ * Modulfunktionen liegen in Symcon im globalen Namensraum (function_exists prüft dort).
+ */
+
+function APRES_GetPersons($id) { return \Sim\Kernel::$modules[$id]->GetPersons(); }
+function APRES_Refresh($id) { return \Sim\Kernel::$modules[$id]->Refresh(); }
+function APRES_MarkForgotten($id) { return \Sim\Kernel::$modules[$id]->MarkForgotten(); }
+function APRES_ClearLog($id) { return \Sim\Kernel::$modules[$id]->ClearLog(); }
+function ASIM_Start($id, $v) { return \Sim\Kernel::$modules[$id]->Start($v); }
+function ASIM_Stop($id) { return \Sim\Kernel::$modules[$id]->Stop(); }
+function ASIM_AllLightsOn($id) { return \Sim\Kernel::$modules[$id]->AllLightsOn(); }
+function ASIM_RestoreLights($id) { return \Sim\Kernel::$modules[$id]->RestoreLights(); }
+function VISU_PostNotificationEx($id, $title, $text, $icon, $sound, $target) { \Sim\Kernel::$notifications[] = $title . ': ' . $text;  \Sim\Kernel::$pushTargets[] = $target; return 1; }
+function WFC_PushNotification($id, $title, $text, $sound, $target) { \Sim\Kernel::$notifications[] = $title . ': ' . $text; return true; }
+function FB_GetSpecificHostEntry($id, $mac)
+{
+    $key = strtoupper(str_replace(':', '', $mac));
+    return ['NewActive' => (\Sim\Kernel::$fritzActive[$key] ?? false) ? 1 : 0];
+}
+
+
+// Echo Remote 2: jeder Aufruf wird protokolliert, SetVolume schreibt die Variable EchoVolume.
+function echo_stub(string $fn, int $id, array $args)
+{
+    \Sim\Kernel::$echo[] = $fn . '(' . $id . ($args ? ', ' . implode(', ', array_map('strval', $args)) : '') . ')';
+    return true;
+}
+function ECHOREMOTE_SetVolume($id, $volume)
+{
+    $vid = @\Sim\IPS_GetObjectIDByIdent('EchoVolume', $id);
+    if ($vid !== false) {
+        \Sim\Kernel::$objects[$vid]['value'] = $volume;
+    }
+    return echo_stub('SetVolume', $id, [$volume]);
+}
+function ECHOREMOTE_TuneIn($id, $station) { return echo_stub('TuneIn', $id, [$station]); }
+function ECHOREMOTE_TuneInPreset($id, $preset) { return echo_stub('TuneInPreset', $id, [$preset]); }
+function ECHOREMOTE_PlayAmazonPrimePlaylist($id, $asin) { return echo_stub('PlayAmazonPrimePlaylist', $id, [$asin]); }
+function ECHOREMOTE_StartAlexaRoutine($id, $utterance) { return echo_stub('StartAlexaRoutine', $id, [$utterance]); }
+function ECHOREMOTE_Pause($id) { return echo_stub('Pause', $id, []); }
+function ECHOREMOTE_TextToSpeech($id, $text) { return echo_stub('TextToSpeech', $id, [$text]); }
+function ECHOREMOTE_Announcement($id, $text) { return echo_stub('Announcement', $id, [$text]); }
+function ASIM_TestBark($id) { return \Sim\Kernel::$modules[$id]->TestBark(); }
+function ALARM_Say($id, $text) { return \Sim\Kernel::$modules[$id]->Say($text); }
+
+function ACAM_Event($id, $kind, $caption, $preset, $source) { return \Sim\Kernel::$modules[$id]->Event($kind, $caption, $preset, $source); }
+function ACAM_Capture($id, $caption, $preset) { return \Sim\Kernel::$modules[$id]->Capture($caption, $preset); }
+function ACAM_Test($id, $preset) { return \Sim\Kernel::$modules[$id]->Test($preset); }
+function ACAM_GotoPreset($id, $p) { return \Sim\Kernel::$modules[$id]->GotoPreset($p); }
+function ALARM_LogEvent($id, $text, $category) { return \Sim\Kernel::$modules[$id]->LogEvent($text, $category); }
+function ACAM_Doorbell($id) { return \Sim\Kernel::$modules[$id]->Doorbell(); }
+function ACAM_DoorbellText($id, $t) { return \Sim\Kernel::$modules[$id]->DoorbellText($t); }
+function ACAM_CleanupArchive($id, $f) { return \Sim\Kernel::$modules[$id]->CleanupArchive($f); }
+
+// ---- VoIP / Text-to-Speech (Alarmanruf)
+final class VoipSim
+{
+    public static array $answer = [];   // Nummer => true (nimmt ab) / false
+    public static array $dialed = [];
+    public static array $conns = [];
+    public static array $plays = [];
+    public static array $tts = [];
+    public static function reset(): void { self::$answer = self::$dialed = self::$conns = self::$plays = self::$tts = []; }
+}
+function VoIP_Connect($id, $number)
+{
+    VoipSim::$dialed[] = $number;
+    $conn = count(VoipSim::$conns) + 1;
+    VoipSim::$conns[$conn] = ['Number' => $number, 'Connected' => false, 'Disconnected' => false];
+    return $conn;
+}
+function VoIP_GetConnection($id, $conn)
+{
+    $c = VoipSim::$conns[$conn];
+    // nimmt beim ersten Nachsehen ab, wenn so geplant
+    if (!$c['Disconnected'] && (VoipSim::$answer[ltrim(preg_replace('/^\*12\d#/', '', $c['Number']))] ?? false)) {
+        VoipSim::$conns[$conn]['Connected'] = $c['Connected'] = true;
+    }
+    return $c;
+}
+function VoIP_PlayWave($id, $conn, $file) { VoipSim::$plays[] = [$conn, $file]; return true; }
+function VoIP_Disconnect($id, $conn) { VoipSim::$conns[$conn]['Disconnected'] = true; return true; }
+function TTS_GenerateFile($id, $text, $file, $format)
+{
+    VoipSim::$tts[] = [$text, $file, $format];
+    // wie Windows-TTS: 22050 Hz, 16 Bit, stereo, fmt mit 18 Byte und Zusatzblock, 2 s Sinus
+    $rate = 22050;
+    $pcm = '';
+    for ($i = 0; $i < 2 * $rate; $i++) {
+        $v = (int) (sin($i / $rate * 2 * M_PI * 440) * 16000);
+        $pcm .= pack('vv', $v & 0xFFFF, $v & 0xFFFF);
+    }
+    $wav = 'RIFF' . pack('V', 4 + 26 + 12 + 8 + strlen($pcm)) . 'WAVE'
+        . 'fmt ' . pack('VvvVVvvv', 18, 1, 2, $rate, $rate * 4, 4, 16, 0)
+        . 'LIST' . pack('V', 4) . 'INFO'
+        . 'data' . pack('V', strlen($pcm)) . $pcm;
+    file_put_contents($file, $wav);
+    return true;
+}
+function IPS_GetKernelDir() { return sys_get_temp_dir() . DIRECTORY_SEPARATOR; }
+function ALARM_TestCall($id) { return \Sim\Kernel::$modules[$id]->TestCall(); }
+function ALARM_VoIPEvent($id, $e, $c, $d) { return \Sim\Kernel::$modules[$id]->VoIPEvent($e, $c, $d); }
+function APRES_TestUniFi($id) { return \Sim\Kernel::$modules[$id]->TestUniFi(); }
+function CC_GetUrl($id) { return "https://abc123.ipmagic.de"; }
+function ALARM_GetLabel($id) { return \Sim\Kernel::$modules[$id]->GetLabel(); }
+function AKLG_VoIPRing($id, $voip) { return \Sim\Kernel::$modules[$id]->VoIPRing($voip); }
+function ALARM_GetStatus($id) { return \Sim\Kernel::$modules[$id]->GetStatus(); }
+
+// ---- Hikvision-Modul "HikvisionPTZ" (externe Kamera, ab v1.9.17): Aufrufe werden protokolliert.
+final class HikSim
+{
+    public static array $calls = [];
+    public static bool $armResult = true;
+    public static string $throw = '';
+    public static int $snapshots = 0;
+    public static bool $snapshotOk = true;
+    public static function reset(): void { self::$calls = []; self::$armResult = true; self::$throw = ''; self::$snapshots = 0; self::$snapshotOk = true; }
+}
+/** Wie im echten Modul: legt das Bild im Medienobjekt mit dem Ident SnapshotMedia ab, bei Fehler bleibt das alte Bild stehen. */
+function HIKPTZ_UpdateSnapshot(int $id): bool
+{
+    HikSim::$snapshots++;
+    $media = @\Sim\IPS_GetObjectIDByIdent('SnapshotMedia', $id);
+    if ($media === false || !HikSim::$snapshotOk) {
+        return false;
+    }
+    \Sim\Kernel::$media[$media] = "\xFF\xD8\xFF\xE0hik" . HikSim::$snapshots;
+    return true;
+}
+function HIKPTZ_SetArmed(int $id, bool $armed): bool
+{
+    HikSim::$calls[] = 'SetArmed(' . $id . ', ' . ($armed ? 'true' : 'false') . ')';
+    if (HikSim::$throw !== '') {
+        throw new \Exception(HikSim::$throw);
+    }
+    return HikSim::$armResult;
+}
+function HIKPTZ_FireTrigger(int $id, string $name, int $preset, bool $onlyArmed, string $folder): bool
+{
+    HikSim::$calls[] = 'FireTrigger(' . $id . ', ' . $name . ', ' . $preset . ', ' . ($onlyArmed ? 'true' : 'false') . ', ' . $folder . ')';
+    if (HikSim::$throw !== '') {
+        throw new \Exception(HikSim::$throw);
+    }
+    return true;
+}

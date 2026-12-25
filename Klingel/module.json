@@ -1,0 +1,11 @@
+{
+    "id": "{CD23C559-729E-44C1-A6DB-2C69C34EEE19}",
+    "name": "Klingel",
+    "type": 3,
+    "vendor": "Alarmanlage",
+    "aliases": ["Klingel (FRITZ!Box-Anrufmonitor)"],
+    "parentRequirements": ["{79827379-F36E-4ADA-8A95-5F8D1DC92FA9}"],
+    "childRequirements": [],
+    "implemented": ["{018EF6B5-AB94-40C6-AA53-46943E824ACF}"],
+    "prefix": "AKLG"
+}
