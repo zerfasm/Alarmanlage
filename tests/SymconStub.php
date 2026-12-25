@@ -219,6 +219,17 @@ class IPSModule
     /** Wie Symcon ab 8.0: $profile ist ein Profilname oder ein Darstellungs-Array; bei vorhandener Variable wird die Darstellung aktualisiert. */
     private function registerVariable(string $ident, string $name, int $type, $default, $profile): int
     {
+        // Wie Symcon: Parameter, die eine Darstellung nicht kennt, sind ein Fehler.
+        $known = [
+            VARIABLE_PRESENTATION_SLIDER    => ['MIN', 'MAX', 'STEP_SIZE', 'GRADIENT_TYPE', 'CUSTOM_GRADIENT', 'USAGE_TYPE', 'PREFIX', 'SUFFIX', 'PERCENTAGE', 'THOUSANDS_SEPARATOR', 'DIGITS', 'DECIMAL_SEPARATOR', 'ICON', 'INTERVALS_ACTIVE', 'INTERVALS'],
+            VARIABLE_PRESENTATION_DATE_TIME => ['DATE', 'MONTH_TEXT', 'DAY_OF_THE_WEEK', 'TIME']
+        ];
+        if (is_array($profile)) {
+            $unknown = array_diff(array_keys($profile), ['PRESENTATION'], $known[$profile['PRESENTATION']]);
+            if ($unknown !== []) {
+                throw new Exception('Der Parameter ' . implode(', ', $unknown) . ' ist für diese Darstellung nicht definiert (' . $ident . ')');
+            }
+        }
         $id = @IPS_GetObjectIDByIdent($ident, $this->InstanceID);
         if ($id === false) {
             $id = Kernel::createVariable($this->InstanceID, $ident, $name, $type, $default, is_string($profile) ? $profile : '');

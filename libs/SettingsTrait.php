@@ -40,7 +40,7 @@ trait SettingsTrait
         return $presentation;
     }
 
-    /** Darstellung für Uhrzeit-Einstellungen: nur Stunden und Minuten, in der Visualisierung wählbar. */
+    /** Darstellung für Uhrzeit-Einstellungen: nur Stunden und Minuten, in der Visualisierung wählbar. Kennt keinen Parameter ICON. */
     protected function SettingTime(): array
     {
         return [
@@ -48,8 +48,7 @@ trait SettingsTrait
             'DATE'            => 0,
             'MONTH_TEXT'      => false,
             'DAY_OF_THE_WEEK' => false,
-            'TIME'            => 1,
-            'ICON'            => 'clock'
+            'TIME'            => 1
         ];
     }
 

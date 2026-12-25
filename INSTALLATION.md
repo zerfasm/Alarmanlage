@@ -527,6 +527,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
 
+**Version 1.9.20: Fehler beim Anlegen behoben.** Die Meldung „Der Parameter ICON ist für diese Darstellung nicht definiert“ kommt nicht mehr. Betroffen waren die Uhrzeit-Einstellungen in Alarmzentrale und Anwesenheitssimulation. Einstellungen bleiben erhalten.
+
 **Version 1.9.19: Neutrale Beispiele.** Namen, Rufnummern und Adressen in Anleitung, Formularen und Tests sind frei erfunden. An der Funktion ändert sich nichts.
 
 **Version 1.9.18: Telegram-Bilder auch bei externer Kamera.** Bei „Extern“ schickt die Alarmzentrale bei Alarm und Haustür Bilder per Telegram (Schalter, Anzahl und Abstand unter Verknüpfungen, Standard an, 5 Bilder, 5 s). Am Hikvision-Modul ist nichts zu ändern.
