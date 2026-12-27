@@ -154,9 +154,85 @@ trait SettingsTrait
         $this->WriteAttributeString('SettingsSeed', json_encode($seed));
     }
 
+    /**
+     * Ab v1.9.21: Texte, die es früher auch als Variable gab und die nur noch im Formular änderbar sind
+     * (Rufnummern, Bildordner): Eigenschaft => früherer Ordner der Variable.
+     */
+    protected function ConsoleSettings(): array
+    {
+        return [];
+    }
+
+    /** Alte Variable einer solchen Einstellung, 0 = schon übernommen. */
+    private function LegacySettingID(string $prop): int
+    {
+        $id = @IPS_GetObjectIDByIdent('Cfg' . $prop, $this->InstanceID);
+        if ($id === false) {
+            $folder = $this->FolderID($this->ConsoleSettings()[$prop]);
+            $id = $folder > 0 ? @IPS_GetObjectIDByIdent('Cfg' . $prop, $folder) : false;
+        }
+        return $id === false ? 0 : $id;
+    }
+
+    /**
+     * Entfernt die alten Variablen. Steht darin ein anderer Wert als im Formular, trägt ihn vorher ein Timer ins
+     * Formular ein (OnConsoleSettings). Bis dahin gilt weiter die Variable, es geht also kein Wert verloren.
+     */
+    protected function MigrateConsoleSettings(): void
+    {
+        $seed = json_decode($this->ReadAttributeString('SettingsSeed'), true);
+        $seed = is_array($seed) ? $seed : [];
+        $ready = IPS_GetKernelRunlevel() === KR_READY;
+        $wait = false;
+        foreach (array_keys($this->ConsoleSettings()) as $prop) {
+            $id = $this->LegacySettingID($prop);
+            if ($id === 0) {
+                continue;
+            }
+            $form = $this->ReadPropertyString($prop);
+            // Formular seit der letzten Übernahme geändert: Dann gilt wie bisher das Formular.
+            $formNewer = array_key_exists($prop, $seed) && $seed[$prop] !== $form;
+            if ($ready && ($formNewer || (string) GetValue($id) === $form)) {
+                IPS_DeleteVariable($id);
+                unset($seed[$prop]);
+            } else {
+                $wait = true;
+            }
+        }
+        $this->WriteAttributeString('SettingsSeed', json_encode($seed));
+        $this->SetTimerInterval('ConsoleSettings', $wait ? 2000 : 0);
+    }
+
+    /** Timer: Werte der alten Variablen ins Formular übernehmen. Muss außerhalb jeder Sperre laufen. */
+    protected function OnConsoleSettings(): void
+    {
+        if (IPS_GetKernelRunlevel() !== KR_READY) {
+            return;
+        }
+        $this->SetTimerInterval('ConsoleSettings', 0);
+        $moved = [];
+        foreach (array_keys($this->ConsoleSettings()) as $prop) {
+            $id = $this->LegacySettingID($prop);
+            if ($id > 0 && (string) GetValue($id) !== $this->ReadPropertyString($prop)) {
+                IPS_SetProperty($this->InstanceID, $prop, (string) GetValue($id));
+                $moved[] = $prop;
+            }
+        }
+        if (count($moved) > 0) {
+            $this->LogMessage('Nur noch im Formular änderbar, Wert aus der Variable übernommen: ' . implode(', ', $moved), KL_NOTIFY);
+            IPS_ApplyChanges($this->InstanceID);
+        } else {
+            $this->MigrateConsoleSettings();
+        }
+    }
+
     /** Aktueller Wert einer Einstellung (Uhrzeiten als Sekunden seit Mitternacht). */
     protected function Cfg(string $prop)
     {
+        if (isset($this->ConsoleSettings()[$prop])) {
+            $id = $this->LegacySettingID($prop);
+            return $id > 0 ? (string) GetValue($id) : $this->ReadPropertyString($prop);
+        }
         $definitions = $this->SettingDefinitions();
         $type = $definitions[$prop][0];
         $value = $this->GetVar('Cfg' . $prop);

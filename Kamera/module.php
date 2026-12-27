@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../libs/SettingsTrait.php';
 require_once __DIR__ . '/../libs/FolderTrait.php';
 require_once __DIR__ . '/../libs/LockTrait.php';
+require_once __DIR__ . '/../libs/CertTrait.php';
 
 /**
  * Alarmkamera: schickt Kamerabilder per Telegram.
@@ -21,6 +22,7 @@ class Kamera extends IPSModule
     use SettingsTrait;
     use FolderTrait;
     use LockTrait;
+    use CertTrait;
 
     public function Create()
     {
@@ -28,7 +30,8 @@ class Kamera extends IPSModule
 
         // Darstellung (Ordner, v1.8)
         $this->RegisterPropertyBoolean('UseFolders', true);
-        $this->RegisterPropertyBoolean('ShowSettings', true);
+        // Ab v1.9.21 bei neuen Instanzen aus: Einstellungen gehören in die Konsole.
+        $this->RegisterPropertyBoolean('ShowSettings', false);
 
         $this->RegisterAttributeString('SettingsSeed', '{}');
         $this->RegisterAttributeString('Job', '{}');
@@ -37,6 +40,7 @@ class Kamera extends IPSModule
         $this->RegisterAttributeString('ArchiveJob', '{}');
         $this->RegisterAttributeString('BellArchiveJob', '{}');
         $this->RegisterAttributeString('LastCleanup', '');
+        $this->RegisterAttributeString('CertPins', '{}');
         $this->RegisterAttributeBoolean('Initialized', false);
 
         // Kamera
@@ -67,7 +71,8 @@ class Kamera extends IPSModule
         $this->RegisterPropertyString('ArchiveFolderFormat', 'Y-m-d');
         $this->RegisterPropertyInteger('ArchiveCount', 3);
         $this->RegisterPropertyInteger('ArchiveInterval', 2);
-        $this->RegisterPropertyInteger('ArchiveKeepDays', 0);
+        $this->RegisterPropertyInteger('ArchiveKeepDays', 3);
+        $this->RegisterAttributeBoolean('KeepDaysChecked', false);
         $this->RegisterPropertyBoolean('BellArchiveEnabled', false);
         $this->RegisterPropertyString('BellArchiveDir', 'D:\\Pictures\\Cams\\Klingel\\');
         $this->RegisterPropertyInteger('BellArchiveCount', 3);
@@ -82,6 +87,7 @@ class Kamera extends IPSModule
 
         $this->RegisterTimer('Snapshot', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Snapshot\', 0);');
         $this->RegisterTimer('Archive', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Archive\', 0);');
+        $this->RegisterTimer('ConsoleSettings', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'T_ConsoleSettings\', 0);');
         $this->RegisterTimer('BellArchive', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'BellArchive\', 0);');
     }
 
@@ -97,11 +103,13 @@ class Kamera extends IPSModule
         if ($rearrange) {
             $this->GatherFromFolders();
         }
+        $this->KeepArchiveOnUpdate();
         $this->MaintainSettings(300);
         if ($rearrange) {
             $this->ArrangeFolders($this->ReadPropertyBoolean('UseFolders'), $this->ReadPropertyBoolean('ShowSettings'));
             $this->FolderLayoutDone($layout);
         }
+        $this->MigrateConsoleSettings();
         // Ab v1.9.5: Nach einem Neustart laufende Bilderserien fortsetzen.
         foreach (['Job' => 'Snapshot', 'ArchiveJob' => 'Archive', 'BellArchiveJob' => 'BellArchive'] as $attribute => $timer) {
             $job = json_decode($this->ReadAttributeString($attribute), true) ?: [];
@@ -118,6 +126,88 @@ class Kamera extends IPSModule
         if ($ready) {
             $this->WarnSharedArchive();
         }
+    }
+
+    /**
+     * Ab v1.9.21 gilt für neue Kameras "3 Tage behalten" statt "nie löschen". Eine vorhandene Kamera behält beim
+     * Update ihren bisherigen Wert, sonst würde die neue Vorgabe ungefragt ältere Bilder löschen.
+     */
+    private function KeepArchiveOnUpdate(): void
+    {
+        if ($this->ReadAttributeBoolean('KeepDaysChecked')) {
+            return;
+        }
+        $this->WriteAttributeBoolean('KeepDaysChecked', true);
+        $seed = json_decode($this->ReadAttributeString('SettingsSeed'), true) ?: [];
+        if (!array_key_exists('ArchiveKeepDays', $seed)) {
+            return; // neue Instanz
+        }
+        // Formularwert als übernommen merken: Die Variable bleibt, wie sie ist.
+        $seed['ArchiveKeepDays'] = $this->ReadPropertyInteger('ArchiveKeepDays');
+        $this->WriteAttributeString('SettingsSeed', json_encode($seed));
+        if ($this->Cfg('ArchiveKeepDays') === 0) {
+            $this->LogMessage('Abgelegte Bilder werden weiterhin nie gelöscht. Empfohlen sind wenige Tage: Einstellung „Bilder behalten“. Achtung: Ältere Tagesordner werden dann gelöscht.', KL_NOTIFY);
+        }
+    }
+
+    private function KeepText(): string
+    {
+        $days = $this->Cfg('ArchiveKeepDays');
+        return ($days > 0
+            ? 'Zurzeit gilt: Tagesordner werden nach ' . $days . ' Tagen gelöscht.'
+            : 'Zurzeit gilt: Bilder werden NIE gelöscht. Bilder von Besuchern solltest du nur so lange behalten, wie du sie brauchst.')
+            . ' Verkürzt du die Zeit, werden ältere Tagesordner beim nächsten Bild gelöscht. Sichere vorher, was du behalten willst.';
+    }
+
+    public function GetConfigurationForm()
+    {
+        $form = json_decode((string) file_get_contents(__DIR__ . '/form.json'), true);
+        $texts = ['%CERT%' => $this->ConnectionText(), '%KEEP%' => $this->KeepText()];
+        array_walk_recursive($form, function (&$value) use ($texts) {
+            if (is_string($value) && isset($texts[$value])) {
+                $value = $texts[$value];
+            }
+        });
+        return json_encode($form);
+    }
+
+    /** Zertifikat der Kamera lesen und seinen Fingerabdruck speichern (Knopf im Formular, nur bei https). */
+    public function SaveCertificate(): string
+    {
+        $text = $this->StoreCertificates($this->CameraUrls());
+        $this->ReloadForm();
+        return $text;
+    }
+
+    /** Gespeicherten Fingerabdruck löschen: Das Zertifikat wird dann nicht mehr geprüft. */
+    public function RemoveCertificate(): string
+    {
+        $this->WriteAttributeString('CertPins', '{}');
+        $this->ReloadForm();
+        return 'Fingerabdruck gelöscht. Das Zertifikat wird nicht mehr geprüft.';
+    }
+
+    /** Adressen, zu denen dieses Modul Verbindungen zur Kamera aufbaut. */
+    private function CameraUrls(): array
+    {
+        return array_values(array_filter([$this->Base(), trim($this->ReadPropertyString('SnapshotURL'))]));
+    }
+
+    /** Hinweis im Formular zur Verbindung mit der Kamera. */
+    private function ConnectionText(): string
+    {
+        $urls = $this->CameraUrls();
+        if (count($urls) === 0) {
+            return 'Tipp: Kann die Kamera https, trag die Adresse mit https:// ein und drücke „Fingerabdruck speichern“.';
+        }
+        $text = $this->CertText($urls);
+        foreach ($urls as $url) {
+            if ($this->CertHost($url) === '') {
+                $text .= ($text !== '' ? "\n\n" : '') . 'Verbindung ohne https: Bilder laufen unverschlüsselt durchs Heimnetz. Das Passwort wird nur mit Digest-Anmeldung benutzt, nie im Klartext (Basic). Kann die Kamera https, trag die Adresse mit https:// ein und drücke „Fingerabdruck speichern“.';
+                break;
+            }
+        }
+        return $text;
     }
 
     /**
@@ -167,6 +257,9 @@ class Kamera extends IPSModule
                     });
                 }
                 $this->SetVar('Status', $Value ? 'aktiv' : 'ausgeschaltet');
+                break;
+            case 'T_ConsoleSettings':
+                $this->OnConsoleSettings();
                 break;
             case 'Snapshot':
                 $this->OnSnapshot();
@@ -541,7 +634,7 @@ class Kamera extends IPSModule
     private function SaveImage(string $kind, string $image, int $start, int $number): bool
     {
         $folder = $this->DayFolder($kind, $start);
-        if ($folder === '' || (!is_dir($folder) && !@mkdir($folder, 0777, true))) {
+        if ($folder === '' || (!is_dir($folder) && !@mkdir($folder, 0750, true))) {
             $this->LogMessage('Bildordner nicht anlegbar: ' . $folder, KL_WARNING);
             $this->SetVar('Status', 'Ordner nicht anlegbar, ' . date('d.m. H:i'));
             return false;
@@ -682,7 +775,7 @@ class Kamera extends IPSModule
             return false;
         }
         $url = $this->Base() . '/ISAPI/PTZCtrl/channels/' . max(1, $this->ReadPropertyInteger('Channel')) . '/presets/' . $preset . '/goto';
-        [$code] = $this->Curl($url, $this->Auth([
+        [$code, , $errno] = $this->Curl($url, $this->Auth($url, [
             CURLOPT_CUSTOMREQUEST  => 'PUT',
             CURLOPT_POSTFIELDS     => '',
             CURLOPT_RETURNTRANSFER => true,
@@ -691,7 +784,7 @@ class Kamera extends IPSModule
         ]));
         if ($code !== 200) {
             $this->LogMessage('PTZ-Preset ' . $preset . ' fehlgeschlagen (HTTP ' . $code . ')', KL_WARNING);
-            $this->Report(0, 'Kamera konnte Preset ' . $preset . ' nicht anfahren (' . $this->HttpText($code) . ')' . ($why !== '' ? ': ' . $why : ''), 'fault');
+            $this->Report(0, 'Kamera konnte Preset ' . $preset . ' nicht anfahren (' . $this->CameraError($url, $code, $errno) . ')' . ($why !== '' ? ': ' . $why : ''), 'fault');
             return false;
         }
         if ($home) {
@@ -713,6 +806,16 @@ class Kamera extends IPSModule
         return 'HTTP ' . $code;
     }
 
+    /** Fehlertext für Aufrufe an die Kamera. */
+    private function CameraError(string $url, int $code, int $errno): string
+    {
+        if ($this->CertMismatch($errno)) {
+            return $this->CertMismatchText();
+        }
+        $text = $this->HttpText($code);
+        return $code === 401 && $this->CertHost($url) === '' ? $text . '. Kann die Kamera nur Basic-Anmeldung, geht das nur über https' : $text;
+    }
+
     /** Holt ein JPEG/PNG aus dem Medienobjekt, von der Snapshot-URL oder von der Hikvision. Leer = kein Bild. */
     private function FetchSnapshot(): string
     {
@@ -731,14 +834,17 @@ class Kamera extends IPSModule
         if ($url === '') {
             return '';
         }
-        [$code, $body] = $this->Curl($url, $this->Auth([
+        [$code, $body, $errno] = $this->Curl($url, $this->Auth($url, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_CONNECTTIMEOUT => 3,
             CURLOPT_TIMEOUT        => 5
         ]));
         if ($code !== 200 || !$this->IsImage($body)) {
-            $this->LogMessage('Kamerabild nicht abrufbar (HTTP ' . $code . ')', KL_WARNING);
+            $this->LogMessage('Kamerabild nicht abrufbar (' . $this->CameraError($url, $code, $errno) . ')', KL_WARNING);
+            if ($this->CertMismatch($errno)) {
+                $this->Report(0, 'Kamerabild nicht abrufbar: ' . $this->CertMismatchText(), 'fault');
+            }
             return '';
         }
         return $body;
@@ -749,10 +855,16 @@ class Kamera extends IPSModule
         return strncmp($data, "\xFF\xD8", 2) === 0 || strncmp($data, "\x89PNG", 4) === 0;
     }
 
-    private function Auth(array $options): array
+    /** Anmeldung und Zertifikatsprüfung. Basic (Passwort im Klartext) ist nur über https erlaubt. */
+    private function Auth(string $url, array $options): array
     {
+        $https = $this->CertHost($url) !== '';
+        $options[CURLOPT_HTTPAUTH] = $https ? CURLAUTH_ANY : CURLAUTH_ANYSAFE;
+        if ($https) {
+            $options[CURLOPT_REDIR_PROTOCOLS] = CURLPROTO_HTTPS;
+            $options += $this->CertOptions($url);
+        }
         if ($this->ReadPropertyString('User') !== '') {
-            $options[CURLOPT_HTTPAUTH] = CURLAUTH_ANY;
             $options[CURLOPT_USERPWD] = $this->ReadPropertyString('User') . ':' . $this->ReadPropertyString('Password');
         }
         $options[CURLOPT_SSL_VERIFYPEER] = false;
@@ -847,15 +959,20 @@ class Kamera extends IPSModule
         }
     }
 
-    /** Ein HTTP-Aufruf mit cURL. Ergebnis: [HTTP-Code, Inhalt]. */
+    /** Ein HTTP-Aufruf mit cURL. Ergebnis: [HTTP-Code, Inhalt, cURL-Fehlernummer]. */
     private function Curl(string $url, array $options): array
     {
         $ch = curl_init($url);
-        curl_setopt_array($ch, $options);
+        if (!curl_setopt_array($ch, $options)) {
+            // Lieber keine Verbindung als eine ohne die gewünschte Prüfung.
+            curl_close($ch);
+            return [0, '', 0];
+        }
         $result = curl_exec($ch);
+        $errno = curl_errno($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
-        return [$code, is_string($result) ? $result : ''];
+        return [$code, is_string($result) ? $result : '', $errno];
     }
 
     // ---------------------------------------------------------------- Ordner (v1.8)
@@ -878,17 +995,14 @@ class Kamera extends IPSModule
             'CfgCount' => 'AlarmTuer',
             'CfgInterval' => 'AlarmTuer',
             'CfgArchiveEnabled' => 'AlarmTuer',
-            'CfgArchiveDir' => 'AlarmTuer',
             'CfgArchiveCount' => 'AlarmTuer',
             'CfgArchiveInterval' => 'AlarmTuer',
             'CfgOnBell' => 'Klingel',
             'CfgBellCount' => 'Klingel',
             'CfgBellInterval' => 'Klingel',
             'CfgBellArchiveEnabled' => 'Klingel',
-            'CfgBellArchiveDir' => 'Klingel',
             'CfgBellArchiveCount' => 'Klingel',
             'CfgBellArchiveInterval' => 'Klingel',
-            'CfgArchiveFolderFormat' => 'Ablage',
             'CfgArchiveKeepDays' => 'Ablage'
         ];
     }
@@ -903,13 +1017,10 @@ class Kamera extends IPSModule
             'CfgBellCount' => [['Einstellung: Bilder beim Klingeln, Anzahl'], 'Anzahl (Telegram)'],
             'CfgBellInterval' => [['Einstellung: Bilder beim Klingeln, Abstand'], 'Abstand (Telegram)'],
             'CfgArchiveEnabled' => [['Einstellung: Haustür-Bilder im Ordner ablegen'], 'Im Ordner ablegen (jedes Öffnen)'],
-            'CfgArchiveDir' => [['Einstellung: Bildordner'], 'Bildordner'],
-            'CfgArchiveFolderFormat' => [['Einstellung: Format Tagesordner'], 'Format Tagesordner'],
             'CfgArchiveCount' => [['Einstellung: Ordner-Bilder pro Öffnen'], 'Bilder pro Öffnen'],
             'CfgArchiveInterval' => [['Einstellung: Ordner-Bilder Abstand'], 'Abstand'],
             'CfgArchiveKeepDays' => [['Einstellung: Bilder behalten (0 = immer)'], 'Bilder behalten (0 = immer)'],
             'CfgBellArchiveEnabled' => [['Einstellung: Klingel-Bilder im Ordner ablegen'], 'Im Ordner ablegen'],
-            'CfgBellArchiveDir' => [['Einstellung: Bildordner Klingel'], 'Bildordner'],
             'CfgBellArchiveCount' => [['Einstellung: Klingel-Ordner-Bilder pro Klingeln'], 'Bilder pro Klingeln'],
             'CfgBellArchiveInterval' => [['Einstellung: Klingel-Ordner-Bilder Abstand'], 'Abstand'],
             'CfgCount' => [['Einstellung: Bilder pro Ereignis'], 'Bilder pro Ereignis'],
@@ -922,6 +1033,12 @@ class Kamera extends IPSModule
         return 'Einstellungen';
     }
 
+    /** Ab v1.9.21: Wohin Bilder geschrieben (und wo sie gelöscht) werden, legt nur noch das Formular fest. */
+    protected function ConsoleSettings(): array
+    {
+        return ['ArchiveDir' => 'AlarmTuer', 'BellArchiveDir' => 'Klingel', 'ArchiveFolderFormat' => 'Ablage'];
+    }
+
     protected function SettingDefinitions(): array
     {
         return [
@@ -931,13 +1048,10 @@ class Kamera extends IPSModule
             'BellCount' => ['int', 'Anzahl (Telegram)', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
             'BellInterval' => ['int', 'Abstand (Telegram)', $this->SettingSlider(1, 30, 1, ' s', 'clock')],
             'ArchiveEnabled' => ['bool', 'Im Ordner ablegen (jedes Öffnen)', '~Switch'],
-            'ArchiveDir'     => ['string', 'Bildordner', ''],
-            'ArchiveFolderFormat' => ['string', 'Format Tagesordner', ''],
             'ArchiveCount'   => ['int', 'Bilder pro Öffnen', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
             'ArchiveInterval' => ['int', 'Abstand', $this->SettingSlider(1, 60, 1, ' s', 'clock'), ['noMax' => true]],
             'ArchiveKeepDays' => ['int', 'Bilder behalten (0 = immer)', $this->SettingSlider(0, 365, 1, ' Tage'), ['noMax' => true]],
             'BellArchiveEnabled' => ['bool', 'Im Ordner ablegen', '~Switch'],
-            'BellArchiveDir'     => ['string', 'Bildordner', ''],
             'BellArchiveCount'   => ['int', 'Bilder pro Klingeln', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
             'BellArchiveInterval' => ['int', 'Abstand', $this->SettingSlider(1, 60, 1, ' s', 'clock'), ['noMax' => true]],
             'Count'    => ['int', 'Bilder pro Ereignis', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],

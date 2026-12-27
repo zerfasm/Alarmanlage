@@ -23,20 +23,25 @@ Updates spielst du später ein, indem du die Dateien auf GitHub ersetzt und im M
 2. Gibt es den Punkt „Integrationen“ nicht (ältere Version): in UniFi einen **lokalen Benutzer** mit Nur-Lesen-Rechten anlegen und in der Anwesenheit „Lokaler Benutzer“ wählen.
 3. Port: **UniFi OS Server 11443** (dein Fall), UniFi-Konsole wie UDM oder Cloud Key 443.
 4. Auf allen Handys für das Heim-WLAN die **zufällige MAC** (Android: WLAN › Netzwerk › Datenschutz › „Geräte-MAC verwenden“) ausschalten.
+5. **Fingerabdruck (ab v1.9.21):** in der Anwesenheit im Bereich UniFi **„Fingerabdruck speichern“** drücken und den angezeigten Wert einmal mit dem Zertifikat vergleichen, das dein Browser beim Öffnen des Controllers zeigt. Danach sendet Symcon den Schlüssel nur noch an genau dieses Gerät. Wechselt der Controller sein Zertifikat (z. B. nach einer Neuinstallation), meldet das Modul eine Störung, dann den Knopf erneut drücken.
+6. **Gäste (ab v1.9.21):** Geräte im Gäste-WLAN zählen nicht. Die Handys der Familie müssen also im normalen WLAN sein.
+7. **„Nur diese WLANs“ (optional, ab v1.9.21):** Namen der WLANs, die zählen sollen, mit Komma getrennt. Das geht nur mit „Lokaler Benutzer“ (Punkt 2), mit API-Schlüssel liefert UniFi keinen WLAN-Namen. Dann zeigt die Instanz einen Fehler.
 
 **Geofence mit EgiGeoZone (Android), ab v1.9.3 direkt in die Anwesenheit:**
 
-Ein Zusatzmodul ist nicht nötig. Die Anwesenheit hat einen eigenen WebHook, und **jeder Aufruf steht im Anwesenheitsprotokoll** (auch abgelehnte, mit Grund und Inhalt). Das offizielle Modul „EgiGeoZone“ kannst du löschen: Es liest nur Daten aus der Adresse (GET), die App schickt aber per POST. Darum wurde dort nie eine Variable angelegt.
+Ein Zusatzmodul ist nicht nötig. Die Anwesenheit hat einen eigenen WebHook, und **jeder Aufruf steht im Anwesenheitsprotokoll** (auch abgelehnte, mit Grund; ab v1.9.21 ohne Standort und Gerätekennung). Das offizielle Modul „EgiGeoZone“ kannst du löschen: Es liest nur Daten aus der Adresse (GET), die App schickt aber per POST. Darum wurde dort nie eine Variable angelegt.
 
-1. Symcon › Anwesenheit › Bereich **Geofence**: „WebHook aktiv“ an, **Benutzer** und **Passwort** ausdenken und eintragen, „Änderungen übernehmen“. Darunter steht die fertige **Adresse für die App**.
+1. Symcon › Anwesenheit › Bereich **Geofence**: „WebHook aktiv“ an, „Änderungen übernehmen“, Formular neu öffnen. Unten im Bereich **„Geofence-Adressen je Person“** steht für jede Person die fertige Adresse mit eigenem Schlüssel (ab v1.9.21). Benutzer und Passwort sind nicht mehr nötig.
 2. Handy, App **EgiGeoZone** › Server/Profil:
-   - **URL Zone betreten:** `https://DEINE-CONNECT-ADRESSE/hook/alarmanlage-geo?person=Max&event=enter`
-   - **URL Zone verlassen:** `https://DEINE-CONNECT-ADRESSE/hook/alarmanlage-geo?person=Max&event=exit`
-   - Methode **POST**, Benutzer und Passwort wie in Symcon.
-   - `person=` ist der Name aus der Personenliste (Max, Frau, Sohn). Auf jedem Handy steht der eigene Name.
+   - **URL Zone betreten:** Adresse dieser Person mit `…&event=enter`, z. B. `https://DEINE-CONNECT-ADRESSE/hook/alarmanlage-geo?key=SCHLÜSSEL&event=enter`
+   - **URL Zone verlassen:** Adresse dieser Person mit `…&event=exit`
+   - Methode **POST**, Benutzer und Passwort leer.
+   - Auf jedes Handy gehört nur die Adresse der eigenen Person. Behandle sie wie ein Passwort. Handy verloren? In Symcon den Schlüssel dieser Person erneuern, die anderen Handys laufen weiter.
 3. Zone **„Zuhause“**: Mittelpunkt dein Haus, **Radius etwa 100 m** (das ist die Entfernung). Ein Alias ist egal. Nur wenn du mehrere Zonen hast, trägst du in Symcon bei „Nur diese Zone“ den Zonennamen ein.
 4. Android: für EgiGeoZone die **Akku-Optimierung ausschalten**, Standort **„Immer zulassen“**.
-5. **Prüfen:** Die Adresse mit `…&event=exit` im Browser öffnen und anmelden. Es erscheint „OK: Max nicht im Umfeld“, und im Protokoll steht „Geo-Aufruf … verlassen“. Danach einmal wirklich rausgehen und zurückkommen. Steht nichts im Protokoll, kommt der Aufruf nicht bei Symcon an (Adresse/Connect prüfen). Steht „abgelehnt“ oder „ohne Zuordnung“ drin, steht der Grund gleich dabei.
+5. **Prüfen:** Die Adresse mit `…&event=exit` im Browser öffnen. Es erscheint „OK: Max nicht im Umfeld“, und im Protokoll steht „Geo-Aufruf … verlassen“. Danach einmal wirklich rausgehen und zurückkommen. Steht nichts im Protokoll, kommt der Aufruf nicht bei Symcon an (Adresse/Connect prüfen). Steht „abgelehnt“ oder „ohne Zuordnung“ drin, steht der Grund gleich dabei.
+
+**Umstellen von v1.9.20 oder älter:** Die bisherige gemeinsame Anmeldung (Benutzer/Passwort, `person=`) geht nach dem Update erst einmal weiter, damit kein Handy ausfällt. Hat dein Passwort weniger als 12 Zeichen, gilt es noch 30 Tage. Stell in dieser Zeit ein Handy nach dem anderen auf seine eigene Adresse um. Das Formular zeigt, wer noch nicht umgestellt ist. Zum Schluss den Haken **„Gemeinsame Anmeldung noch erlauben“** ausschalten.
 
 Alternativ geht weiterhin eine Ja/Nein-Variable aus einem anderen Modul (z. B. OwnTracks), die du bei der Person in „Geofence-Variable“ einträgst. Sie hat Vorrang vor dem WebHook.
 
@@ -48,9 +53,8 @@ Die Anwesenheit hat den Ausgang **„Person nähert sich“** (Ja/Nein) und dane
 1. Neue Zone **„Anreise“** anlegen: Mittelpunkt dein Haus, **Radius etwa 15 000 m** (15 km).
 2. Die App schickt den Zonennamen mit. Darum reicht dasselbe Server-Profil wie für „Zuhause“, wenn die Zone genau „Anreise“ heißt.
 3. Sicherer (falls der Name nicht ankommt): für die Zone ein **eigenes Server-Profil** anlegen:
-   - **URL Zone betreten:** `https://DEINE-CONNECT-ADRESSE/hook/alarmanlage-geo?person=Max&zone=Anreise&event=enter`
-   - **URL Zone verlassen:** `https://DEINE-CONNECT-ADRESSE/hook/alarmanlage-geo?person=Max&zone=Anreise&event=exit`
-   - Methode POST, Benutzer und Passwort wie beim Profil „Zuhause“. Im Keller die Adresse der Keller-Anwesenheit (`/hook/alarmanlage-geo-<ID>`). Die fertige Adresse steht im Formular unter **Geofence**.
+   - **URL Zone betreten** und **URL Zone verlassen:** die beiden Adressen „Anreise-Zone“ dieser Person aus dem Formular (ab v1.9.21 unter „Geofence-Adressen je Person“). Sie enthalten zusätzlich `&zone=Anreise`.
+   - Methode POST, Benutzer und Passwort leer. Im Keller die Adressen der Keller-Anwesenheit nehmen.
 4. Symcon › Anwesenheit › Geofence: **„Name der Anreise-Zone“** steht auf `Anreise` (leer = Funktion aus). **„endet spätestens nach“** Standard **60 min** (0 = ohne Zeitlimit; auch in der App unter Einstellungen).
 5. Steht in „Nur diese Zone“ z. B. `Zuhause`, ist das egal: die Anreise-Zone wird trotzdem erkannt.
 
@@ -91,10 +95,11 @@ Als Reserve taugt die FRITZ!Box nur, wenn sie die Handys zuverlässig als aktiv 
 ### Kamera (optional)
 - Instanz **Kamera** anlegen.
 - **Hikvision:** IP-Adresse (z. B. `192.168.178.50`), Kanal 1, Benutzer und Passwort der Kamera. Wartezeit nach dem Anfahren eines Presets (Standard 3 s) und optional ein Preset, auf das die Kamera danach zurückfährt (z. B. 3 = Haustür).
+- **https (empfohlen, ab v1.9.21):** Kann die Kamera https, die Adresse mit `https://` eintragen, übernehmen und **„Fingerabdruck speichern“** drücken. Eine Kamera, die nur Basic-Anmeldung kann, geht ab v1.9.21 nur noch über https. Hikvision kann Digest, das geht auch weiter über http.
 - **Telegram:** leer lassen, dann gelten Bot-Token und Chat-IDs der Alarmzentrale.
 - Unten Preset eintragen und **Bild per Telegram senden** drücken: Die Kamera fährt hin und schickt ein Bild.
 - In der App kannst du mit **Kamera aktiv** alles ein- und ausschalten.
-- **Bilder im Ordner ablegen (optional):** Haken „Haustür-Bilder im Ordner ablegen“, Ordner z. B. `D:\Pictures\Cams\Eingang_EG\` (Pfad auf dem Rechner, auf dem Symcon läuft; der Dienst braucht dort Schreibrechte), Format Tagesordner z. B. `Y-m-d`, Anzahl Bilder, Abstand und wie viele Tage die Ordner behalten werden (0 = nie löschen). Testen: Haustür öffnen, danach zeigt „Letztes abgelegtes Bild“ den Dateinamen.
+- **Bilder im Ordner ablegen (optional):** Haken „Haustür-Bilder im Ordner ablegen“, Ordner z. B. `D:\Pictures\Cams\Eingang_EG\` (Pfad auf dem Rechner, auf dem Symcon läuft; der Dienst braucht dort Schreibrechte), Format Tagesordner z. B. `Y-m-d`, Anzahl Bilder, Abstand und wie viele Tage die Ordner behalten werden (Standard 3, 0 = nie löschen). Ordner und Format lassen sich ab v1.9.21 nur im Formular ändern. Testen: Haustür öffnen, danach zeigt „Letztes abgelegtes Bild“ den Dateinamen.
 - **Klingel-Bilder im Ordner ablegen (optional, ab v1.5.5):** im selben Bereich unter „Klingel“: Haken „Klingel-Bilder im Ordner ablegen“, eigener Ordner z. B. `D:\Pictures\Cams\Klingel\`, Anzahl Bilder und Abstand. Das ist zusätzlich zu den Telegram-Bildern und dient der Beweissicherung (z. B. für die Polizei). Format der Tagesordner und „Tagesordner behalten“ gelten für beide Ordner.
 - **Klingel:** „Bilder beim Klingeln“ an, Preset für die Haustür (z. B. 3), Anzahl Bilder und Abstand einstellen.
 
@@ -133,6 +138,7 @@ Zuerst die Instanz **Klingel** anlegen (siehe A, Schritt 2) und dort die **Kamer
    - **Rufnummer(n) der Türsprechanlage:** die Nummer bei „Ausgehende Rufe über“ in den Einstellungen der Türsprechanlage (z. B. `03023125001`). Mehrere Nummern mit Komma trennen.
    - Haken **CALL** und **RING** an lassen, **Nebenstelle** leer lassen.
    - **Text: Klingel über Anrufmonitor**, z. B. `Klingel Eltern, {zeit}`.
+   - **Nummer unbekannt?** (ab v1.9.21) Unten **„Einrichtung starten“** drücken und innerhalb von 10 Minuten klingeln. So lange zeigt „Letzter Eintrag Anrufmonitor“ jeden Anruf. Bei `CALL` ist die gesuchte Nummer das 4. Feld nach dem Datum, bei `RING` das 3. Danach speichert das Modul nur noch Zeilen der Türsprechanlage.
 4. **Testen:** Die Klingeltaste drücken. In „Letzter Eintrag Anrufmonitor“ erscheint eine Zeile wie `08.12.26 10:47:00;CALL;1;11;03023125001;03023125002;SIP0;`, die Variable „Klingel“ wird kurz `true`, und die Bilder kommen in Telegram.
 5. **Telefonierst du sonst auch über diese Rufnummer?** Dann löst jeder normale ausgehende Anruf ebenfalls Bilder aus. Trag in diesem Fall bei **Nebenstelle** das 3. Feld aus der `CALL`-Zeile der Türsprechanlage ein, im Beispiel oben `11`.
 
@@ -174,13 +180,13 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
 | Client Socket rot, Meldung „Verbindung verweigert“ (Code -32603) | Anrufmonitor an dieser Box aus | `#96*5*` an einem Telefon **dieser** Box wählen (Weg A, Schritt 1) |
 | Klingel zeigt Fehler „Client Socket gehört auch zu einer anderen Instanz“ | Klingel hängt am Socket des FRITZ!Box-Moduls | eigenen Socket anlegen und über „Gateway ändern“ wählen (Weg A, Schritt 2). Den fremden Socket verstellt das Modul nicht. |
 | Im Debug der Klingel (Käfer-Symbol) kommt beim Klingeln nichts | Socket zeigt auf die falsche Box | Socket muss auf die Box **mit der Türsprechanlage** zeigen |
-| Zeile kommt an, aber kein Bild | Rufnummer passt nicht | Nummer aus „Letzter Eintrag Anrufmonitor“ übernehmen: bei `CALL` das 4. Feld, bei `RING` das 3. Feld |
+| „Letzter Eintrag Anrufmonitor“ bleibt leer, kein Bild | Rufnummer passt nicht | „Einrichtung starten“ drücken, klingeln, Nummer aus „Letzter Eintrag Anrufmonitor“ übernehmen: bei `CALL` das 4. Feld, bei `RING` das 3. Feld |
 | Eine Taste geht, die andere nicht | Taste ruft nur intern eine Rufgruppe an | Weg B |
 | Knopf „Klingeln testen“ schickt kein Bild | Kamera oder Telegram | Kamera-Instanz: Knopf „Bild per Telegram senden“ prüfen, Telegram-Daten in der Alarmzentrale |
 
 ### Anwesenheit
 - **WLAN-Quelle:** „UniFi-Controller“ (ab v1.9) oder „FRITZ!Box“.
-- **UniFi** (Bereich aufklappen): Adresse des Controllers, Port 11443, Anmeldung „API-Schlüssel“, Schlüssel einfügen, Site „default“, Abfrage alle 15 s. Haken **FRITZ!Box als Reserve** an lassen. Dann „Änderungen übernehmen“ und **UniFi jetzt testen**: Es zeigt, wie viele Geräte verbunden sind und welches Handy gefunden wurde.
+- **UniFi** (Bereich aufklappen): Adresse des Controllers, Port 11443, Anmeldung „API-Schlüssel“, Schlüssel einfügen, Site „default“, Abfrage alle 15 s. Haken **FRITZ!Box als Reserve** an lassen. **„Fingerabdruck speichern“** drücken (ab v1.9.21). Dann „Änderungen übernehmen“ und **UniFi jetzt testen**: Es zeigt, wie viele Geräte verbunden sind und welches Handy gefunden wurde.
 - **FRITZ!Box** (Bereich aufklappen): **FRITZ!Box Hosts-Instanz** auswählen. Bei UniFi als Quelle ist das nur die Reserve: Sie zählt erst, wenn UniFi länger als 1 Minute nicht antwortet, und dann allein (nie gemischt).
 - **Personen und Handys:**
 
@@ -208,6 +214,8 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
 - **Zeiten:** Schwellwert Rollladen einstellen. Fahr den Rollladen auf Schlitz, lies den Wert von `LEVEL` ab und trag etwas mehr ein. Zeigt `LEVEL` zum Beispiel 0,12, also 12 %, nimmst du 15 %. Fährt dein Ereignis den Rollladen beim Öffnen des Fensters auf eine Lüftungsposition, reicht ab v1.9.14 die Einstellung „Lüften“ (Standard 30 s): Der Rollladen zählt so lange nach dem Hochfahren noch als unten. Bleibt der Rollladen nach dem Schließen auf der Lüftungsposition stehen (z. B. 20 %), stell den Schwellwert etwas darüber (z. B. 25 %), sonst gibt das nächste Öffnen Alarm.
 - **Automatik:** Nacht ab / bis eintragen, bei Bedarf eigene Wochenendzeiten.
 - **Licht:** Hinweislicht (z. B. Flur EG) und „Bei Alarm alle Lichter an“.
+- **PIN (optional, ab v1.9.21):** ganz unten im Formular unter „PIN für die Visualisierung“. Empfohlen, wenn die App auf einem Wandtablett läuft oder mehrere Leute sie öffnen können. Bedienung siehe README, Abschnitt „So verhält sich die Anlage“.
+- **Darstellung (ab v1.9.21):** „Einstellungen in der App zeigen“ ist bei neuen Instanzen aus. Willst du Zeiten und Schalter in der App ändern, Haken setzen.
 - **Benachrichtigung:**
   - Kachel-Visualisierung auswählen.
   - Für Telegram Bot-Token und Chat-IDs eintragen, für Pushover App-Token und User-Key. Pushover ist optional: ohne Token bleibt es einfach aus.
@@ -227,7 +235,7 @@ Scharf schalten per Sprache ohne Code, ausschalten nur mit **Sprachcode**. Den C
 2. Konsole › Instanz **Alexa** (Amazon Alexa) öffnen › Liste **Schloss** › Hinzufügen: Name **„Alarmanlage“**, Variable = **Alarmanlage (Alexa)** der Alarmzentrale. Übernehmen.
 3. Alexa-App › **Geräte** › „Geräte suchen“ (oder „Alexa, suche Geräte“). Das Schloss „Alarmanlage“ erscheint.
 4. Alexa-App › Geräte › **Alarmanlage** › Einstellungen (Zahnrad) › **„Per Sprache entriegeln“** einschalten und einen **4-stelligen Sprachcode** festlegen. Ohne diesen Schritt lässt Alexa das Ausschalten gar nicht zu.
-5. In der Alarmzentrale unter Einstellungen › **Alexa-Sprachsteuerung**: „Alexa schaltet scharf als“ (Standard: in der Nachtzeit Nacht, sonst Abwesend) und „Ausschalten per Alexa erlauben“ (Standard an).
+5. In der Alarmzentrale unter Einstellungen › **Alexa-Sprachsteuerung**: „Alexa schaltet scharf als“ (Standard: in der Nachtzeit Nacht, sonst Abwesend) und „Ausschalten per Alexa erlauben“ (Standard an). Ist in der Alarmzentrale eine **PIN** gesetzt (ab v1.9.21), sperrt sie auch das Ausschalten per Alexa. Soll der Sprachcode weiter genügen, im Formular „Auch dann per Alexa ausschalten …“ anhaken.
 
 Sprachbefehle:
 - „Alexa, schließe die Alarmanlage ab“ (oder „sperre die Alarmanlage“): scharf. Bei Abwesend läuft die normale Ausgangsverzögerung.
@@ -356,13 +364,15 @@ So wirkt es:
 ## 4c. Bei Ankunft automatisch entschärfen und Erkennung je Person (ab v1.9.9)
 
 ### Bei Ankunft automatisch entschärfen
-Alarmzentrale › Scharfschalten (bzw. App › Einstellungen › Scharfschalten): **„Bei Ankunft automatisch entschärfen“**, Standard **an**.
+Alarmzentrale › Scharfschalten (bzw. App › Einstellungen › Scharfschalten): **„Bei Ankunft automatisch entschärfen“**, ab v1.9.21 Standard **aus**.
 
-Steht die Anlage auf **Abwesend scharf** und kommt das Handy einer Person mit **„Zählt zur Anwesenheit“** frisch ins WLAN (bzw. ihr Geofence bei „Nur Geofence“), wird die Anlage **sofort unscharf, ohne dass eine Tür geöffnet wird**. Protokoll „Unscharf (Ankunft: Mama)“, Mitteilung „Mama ist zuhause, Anlage unscharf.“, Unscharf-Ansage wie gewohnt, „Ausgang Abwesend“ geht aus.
+Steht die Anlage auf **Abwesend scharf** und kommt das Handy einer Person mit **„Zählt zur Anwesenheit“** frisch ins WLAN **und** meldet ihr Geofence „zuhause“ betreten, beides innerhalb des Ankunftsfensters (Standard 5 min), wird die Anlage **sofort unscharf, ohne dass eine Tür geöffnet wird**. Die Reihenfolge ist egal. Die Geofence-Meldung muss mit dem eigenen Schlüssel der Person kommen (oder aus ihrer Geofence-Variable), die alte gemeinsame Anmeldung zählt dafür nicht. Protokoll „Unscharf (Ankunft: Mama)“, Mitteilung „Mama ist zuhause, Anlage unscharf.“, Unscharf-Ansage wie gewohnt, „Ausgang Abwesend“ geht aus.
 
 Entschärft wird **nicht**:
 | Fall | Was passiert |
 | --- | --- |
+| nur WLAN-Ankunft, keine aktuelle Geofence-Meldung (ab v1.9.21) | bleibt scharf, Protokoll „im WLAN, aber keine aktuelle Geofence-Meldung“ |
+| nur Geofence, auch bei Personen mit „Nur Geofence“ (ab v1.9.21) | bleibt scharf, Protokoll |
 | Urlaub scharf | bleibt scharf, Protokoll + Hinweis „Urlaub bleibt scharf“ |
 | Nacht scharf | nichts (nachts ist ohnehin jemand zuhause) |
 | Gastmodus an | bleibt scharf, Protokoll |
@@ -371,9 +381,10 @@ Entschärft wird **nicht**:
 | Handy als „zuhause vergessen“ markiert („Trotzdem scharf“) | nichts, bis es einmal weg war und neu ankommt |
 | keine frische Ankunft (z. B. nach Neustart oder neu eingetragener Person, Handy schon im WLAN) | bleibt scharf, Protokoll |
 
-- Läuft gerade die **Eingangsverzögerung** (Abwesend), entschärft die Ankunft sofort.
+- Läuft gerade die **Eingangsverzögerung** (Abwesend), entschärft die Ankunft von WLAN und Geofence sofort. Kommt nur das WLAN, gilt die normale Regel „Haustür + Handy“.
 - Es zählt nur die **eigene** Anwesenheit-Instanz: Mama/Papa entschärfen den Keller, nicht das Erdgeschoss (dort sind sie „Nur Türfreigabe“).
-- **Nachteil:** Ein Handy im WLAN reicht zum Entschärfen. Wer das Handy einer Bewohnerin hat (und ins WLAN kommt), entschärft. Wer das nicht will, schaltet die Einstellung aus; dann gilt wie bisher Haustür + Handy.
+- **Nachteil:** Wer das entsperrte Handy einer Bewohnerin hat, bringt beide Merkmale mit und entschärft. Wer das nicht will, lässt die Einstellung aus; dann gilt Haustür + Handy.
+- **Nach dem Update auf v1.9.21** bleibt eine bestehende Einstellung so, wie sie war. Stand sie auf „an“, bleibt sie an, verlangt jetzt aber beide Meldungen.
 
 ### Erkennung je Person
 Anwesenheit › Personenliste, neue Spalte **„Erkennung“**:
@@ -387,19 +398,21 @@ Bestehende Einträge stehen automatisch auf „WLAN mit Geofence“, es ändert 
 
 Bei „Nur Geofence“ gilt die Karenzzeit auch für den Geofence („weg“ erst nach z. B. 10 min). Alle Geofence-Wechsel stehen im Anwesenheitsprotokoll (Kategorie Geofence), Ankunft als „Frau angekommen (Geofence „zuhause“ betreten, ohne WLAN)“.
 
-**Achtung:** Ein Geofence ist nur auf etwa **100 m** genau und **trennt die beiden Wohnungen nicht**. Wer „Nur Geofence“ hat und zur Anwesenheit zählt, macht die Wohnung „bewohnt“ (keine Scharf-Automatik) und entschärft mit „Bei Ankunft automatisch entschärfen“, sobald er in die Nähe kommt, auch beim Vorbeifahren oder beim Nachbarn. Und ohne Netz am Handy kommt die Geofence-Meldung zu spät oder gar nicht. Empfehlung: „Nur Geofence“ nur für jemanden, dessen Handy im WLAN unzuverlässig ist.
+**Achtung:** Ein Geofence ist nur auf etwa **100 m** genau und **trennt die beiden Wohnungen nicht**. Wer „Nur Geofence“ hat und zur Anwesenheit zählt, macht die Wohnung „bewohnt“ (keine Scharf-Automatik), sobald er in die Nähe kommt, auch beim Vorbeifahren oder beim Nachbarn. Entschärft wird dadurch ab v1.9.21 nichts mehr: Diese Person muss quittieren. Und ohne Netz am Handy kommt die Geofence-Meldung zu spät oder gar nicht. Empfehlung: „Nur Geofence“ nur für jemanden, dessen Handy im WLAN unzuverlässig ist.
 
 ### Probelauf
 | # | Test | Erwartet |
 | --- | --- | --- |
-| 1 | Keller Abwesend scharf, Mamas Handy WLAN aus, Mama ins Haus, WLAN an | Keller „Unscharf (Ankunft: Mama)“, Push; Erdgeschoss bleibt scharf |
-| 2 | Erdgeschoss Abwesend scharf, Max kommt ins WLAN | EG unscharf ohne Türöffnen |
+| 1 | Einstellung an, Keller Abwesend scharf, Mama kommt wirklich nach Hause (Geofence und WLAN) | Keller „Unscharf (Ankunft: Mama)“, Push; Erdgeschoss bleibt scharf |
+| 2 | Einstellung an, Erdgeschoss Abwesend scharf, Max schaltet nur das WLAN 15 min aus und wieder ein | bleibt scharf, Protokoll „im WLAN, aber keine aktuelle Geofence-Meldung“ |
 | 3 | Urlaub scharf, Handy kommt | bleibt Urlaub scharf |
 | 4 | Einstellung aus, Handy kommt | bleibt scharf, Haustür + Handy entschärft wie bisher |
 
 ## 5. Einstellungen in der App
 
 Jede Instanz legt zusätzlich Einstellungs-Variablen an, z. B. Karenzzeit, Ein- und Ausgangsverzögerung, Nachtzeiten, Rollladen-Schwellwert, Sperre, Alarmwege, Hinweislicht und Automatik. In der Alarmzentrale liegen sie ab v1.7 im Ordner **Einstellungen** mit Unterordnern (Scharfschalten, Nacht, Überwachung & Licht, Benachrichtigung, Alarmanruf, Alexa-Ansagen, Ansagetexte). Status, Ausgänge und Protokoll haben eigene Ordner. In der App wird jeder Ordner zu einer Kachel.
+
+Ab v1.9.21 ist der Ordner **Einstellungen** bei neuen Instanzen von Alarmzentrale und Kamera in der App ausgeblendet (Formular › Darstellung › „Einstellungen in der App zeigen“). Rufnummern und Bildordner lassen sich nur noch im Formular ändern.
 
 - Ein Wert aus der App hat Vorrang.
 - Änderst du später den Wert im Formular und speicherst, wird der Formularwert übernommen.
@@ -488,6 +501,7 @@ Leg die Instanz **Alarmzentrale** in deiner Kachel-Visualisierung an. Wichtig si
 - **Modus:** Unscharf, Abwesend, Nacht, Urlaub.
 - **Zustand** und **Countdown**.
 - **Trotzdem scharf schalten** und **Quittieren**.
+- **PIN eingeben**, wenn du eine PIN gesetzt hast (ab v1.9.21): Knopf antippen, dann PIN eingeben. Die PIN allein quittiert.
 - **Gastmodus:** sperrt die Automatik, solange Gäste ohne erfasstes Handy da sind. Den Nacht-Zeitplan sperrt er nur, wenn „Gastmodus sperrt auch Nacht-Zeitplan“ an ist (ab v1.9.5).
 - Die Ordner **Status** (Offene Melder, Gesperrte Melder, Störung, Letztes Ereignis …), **Ausgänge**, **Protokoll** und **Einstellungen** erscheinen als eigene Kacheln (ab v1.7).
 
@@ -526,6 +540,29 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 26 | Abwesend scharf, Haustür öffnen, in der Eingangsverzögerung Symcon-Dienst neu starten | Nach dem Start läuft der Countdown mit Restzeit weiter, danach Alarm (oder vorher quittieren) |
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
+
+**Version 1.9.21: Sicherheit und Datenschutz.** Nach dem Update in jeder Instanz einmal „Änderungen übernehmen“ und diese Punkte durchgehen:
+
+1. **Bei Ankunft automatisch entschärfen** (Alarmzentrale): Braucht jetzt WLAN und Geofence derselben Person. Für neue Instanzen ab Werk aus, bei dir bleibt der bisherige Wert. Wer die Funktion nicht braucht, schaltet sie aus.
+2. **Geofence** (Anwesenheit): Jedes Handy auf seine eigene Adresse umstellen (Abschnitt 3a), danach „Gemeinsame Anmeldung noch erlauben“ aus. Ein Passwort mit weniger als 12 Zeichen gilt noch 30 Tage.
+3. **UniFi:** „Fingerabdruck speichern“ drücken. Gäste-WLAN zählt nicht mehr.
+4. **Kamera:** nach Möglichkeit `https://` eintragen und „Fingerabdruck speichern“. Nur-Basic-Kameras gehen nicht mehr über http. „Tagesordner behalten“ prüfen: Dein bisheriger Wert bleibt, auch „nie löschen“. Vor dem Verkürzen Bilder sichern, ältere Tagesordner werden dann gelöscht.
+5. **Alarmzentrale:** bei Bedarf PIN setzen, „Sperre aufheben nach“ (30 min) prüfen, „Einstellungen in der App zeigen“ ausschalten, wenn andere die App benutzen. Zielnummern und Bildordner stehen nur noch im Formular, deine Werte werden übernommen. Bitte einmal kontrollieren.
+6. **Protokolle:** Einträge über 14 Tage werden gelöscht („Einträge löschen nach“, 0 = nur nach Anzahl). Standort und Gerätekennung werden aus alten Einträgen entfernt.
+7. **Klingel:** speichert nur noch Zeilen der Türsprechanlage. Hast du „Letzter Eintrag Anrufmonitor“ im Symcon-Archiv aufgezeichnet, lösch die alten Werte dort selbst.
+
+Probelauf für 1.9.21:
+
+| # | Test | Erwartet |
+| --- | --- | --- |
+| A | Handy-Browser (WLAN aus): eigene Geofence-Adresse mit `event=exit` öffnen | „OK“, im Anwesenheitsprotokoll stehen nur Person, Zone und Richtung |
+| B | Handy 15 min ins Gäste-WLAN | Person gilt nach der Karenzzeit als gegangen |
+| C | „UniFi jetzt testen“ und „Bild per Telegram senden“ nach dem Speichern der Fingerabdrücke | beides klappt weiter |
+| D | „Bei Ankunft automatisch entschärfen“ an, Abwesend scharf, WLAN am Handy 15 min aus und wieder an | bleibt scharf, Protokoll nennt die fehlende Geofence-Meldung |
+| E | PIN gesetzt, Nacht scharf, „Quittieren“ antippen | bleibt scharf; nach PIN-Eingabe unscharf |
+| F | Nacht, Alarmdauer kurz, ein Fenster viermal öffnen | nach dem 3. Alarm „gesperrt bis …“, nach 30 min wieder überwacht |
+| G | Normales Telefonat führen | „Letzter Eintrag Anrufmonitor“ ändert sich nicht |
+| H | Klingeln | Eintrag erscheint, Bilder kommen |
 
 **Version 1.9.20: Fehler beim Anlegen behoben.** Die Meldung „Der Parameter ICON ist für diese Darstellung nicht definiert“ kommt nicht mehr. Betroffen waren die Uhrzeit-Einstellungen in Alarmzentrale und Anwesenheitssimulation. Einstellungen bleiben erhalten.
 

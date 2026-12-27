@@ -724,7 +724,7 @@ foreach (['Alarmzentrale' => $w->alarmId, 'Anwesenheit' => $w->presId, 'Simulati
     }
 }
 check($bad === [], 'alle Einstell-Variablen haben Aktion und bedienbare Darstellung' . ($bad ? ': ' . implode('; ', $bad) : ''));
-check($sliders === 46 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
+check($sliders === 49 && $times === 6, "Zahlen als Schieberegler ($sliders), Uhrzeiten als Uhrzeit-Auswahl ($times)");
 $w->alarm->RequestAction('CfgExitDelay', 5000);
 check($w->a('CfgExitDelay') === 600, 'zu großer Wert wird auf das Maximum begrenzt');
 $w->sim->RequestAction('CfgSunsetOffset', -30);
@@ -1057,7 +1057,7 @@ $bell->ApplyChanges();
 $cm = fn (string $line) => $bell->ReceiveData(json_encode(['DataID' => '{018EF6B5-AB94-40C6-AA53-46943E824ACF}', 'Buffer' => $line]));
 Kernel::$http = [];
 $cm("08.12.26 10:47:00;DISCONNECT;0;0;\n");
-check($bell->_value('LetzterAnruf') === '08.12.26 10:47:00;DISCONNECT;0;0;', 'jede Zeile des Anrufmonitors wird angezeigt');
+check($bell->_value('LetzterAnruf') === '', 'andere Zeilen des Anrufmonitors werden nicht gespeichert (ab v1.9.21)');
 $cm("08.12.26 10:47:05;RING;1;**12;03023125002;SIP0;\n");
 Kernel::advance(1);
 check($bell->_value('Klingel') === true && count(telegramPhotos()) === 2, 'Anrufer "**12" (Klingeltaste 12) erkannt');
@@ -1139,7 +1139,8 @@ check(count($files) === 3 && basename($files[0]) === 'Haustuer_14-15-00_1.jpg' &
 check(count(telegramPhotos()) === 0, 'unscharf: kein Telegram (wie bisher nur Abwesend/Urlaub)');
 check(!is_dir($dir . '/2026-10-01') && is_file($dir . '/Eigene Sachen/foto.jpg'), 'Aufräumen: Tagesordner älter als 30 Tage gelöscht, fremder Ordner bleibt');
 $w->close('Haustür');
-$w->cam->RequestAction('CfgArchiveFolderFormat', 'd.m.Y');
+$w->cam->_setProperty('ArchiveFolderFormat', 'd.m.Y');
+$w->cam->ApplyChanges();
 Kernel::advance(20);
 $w->open('Haustür');
 Kernel::advance(6);
@@ -1152,7 +1153,8 @@ Kernel::advance(6);
 check(count(glob($dir . '/08.12.2026/*.jpg')) === 3, 'Schalter aus: nichts abgelegt');
 $w->close('Haustür');
 $w->cam->RequestAction('CfgArchiveEnabled', true);
-$w->cam->RequestAction('CfgArchiveFolderFormat', 'Y-m-d');
+$w->cam->_setProperty('ArchiveFolderFormat', 'Y-m-d');
+$w->cam->ApplyChanges();
 $w->alarm->RequestAction('Modus', 1);
 Kernel::advance(61);
 Kernel::$http = [];
@@ -1274,7 +1276,8 @@ check(!$w->notified('ALARM'), 'Benachrichtigung aus: keine Alarm-Nachricht');
 check($w->a('Alarm') === true && $w->a('Alarmanruf') === false, 'Ausgang Alarm true, Ausgang Alarmanruf false');
 $w->press();
 $w->alarm->RequestAction('CfgAlarmCall', true);
-$w->alarm->RequestAction('CfgCallNumbers', 'Sohn 0152 111222');
+$w->alarm->_setProperty('CallNumbers', 'Sohn 0152 111222');
+$w->alarm->ApplyChanges();
 $msg = $w->alarm->TestCall();
 check(\VoipSim::$dialed === ['*122#0152111222'] && str_contains($msg, 'Sohn'), 'Testanruf nutzt Zielnummer aus der Variable: ' . $msg);
 check(str_contains(\VoipSim::$tts[0][0], 'TEST'), 'Testansage');
@@ -1316,13 +1319,15 @@ check(str_contains($w->alarm->_value('Protokoll'), 'abgelehnt oder besetzt'), 'A
 scenario('50. Eigene Rufnummer im Vorwahl-Feld wird ignoriert (v1.6.2)');
 \VoipSim::reset();
 $w = callWorld();
-$w->alarm->RequestAction('CfgCallPrefix', '03023125003');
+$w->alarm->_setProperty('CallPrefix', '03023125003');
+$w->alarm->ApplyChanges();
 $msg = $w->alarm->TestCall();
 check(\VoipSim::$dialed === ['01711234567'], 'wählt nur die Zielnummer: ' . implode(',', \VoipSim::$dialed));
 check(str_contains($msg, 'keine Rufnummer'), 'Popup warnt vor Rufnummer im Vorwahl-Feld');
 Kernel::advance(60);
 \VoipSim::reset();
-$w->alarm->RequestAction('CfgCallPrefix', '*122#');
+$w->alarm->_setProperty('CallPrefix', '*122#');
+$w->alarm->ApplyChanges();
 $msg = $w->alarm->TestCall();
 check(\VoipSim::$dialed === ['*122#01711234567'] && !str_contains($msg, 'keine Rufnummer'), 'Vorwahl-Code *122# bleibt');
 
@@ -1377,7 +1382,7 @@ sort($names);
 check($names === ['Aktion für Ordner-Variablen (nicht löschen)', 'Alarmanlage (Alexa)', 'Ausgänge', 'Einstellungen', 'Gastmodus (keine Automatik)', 'Haustür freigeben (bleibt scharf)', 'Modus', 'Protokoll', 'Quittieren', 'Status', 'Trotzdem scharf schalten'], 'direkt an der Alarmzentrale: 6 Bedienelemente, 4 Ordner, Aktionsskript: ' . implode(', ', $names));
 $folderOf = fn (string $ident) => IPS_GetName(IPS_GetParent($after[$ident]));
 check($folderOf('Zustand') === 'Status' && $folderOf('Alarmanruf') === 'Ausgänge' && $folderOf('ProtokollLeeren') === 'Protokoll' && $folderOf('CfgLogSize') === 'Protokoll', 'Status, Ausgänge, Protokoll richtig einsortiert');
-check($folderOf('CfgNightStart') === 'Nacht' && $folderOf('CfgCallNumbers') === 'Alarmanruf' && $folderOf('CfgTextAlarm') === 'Ansagetexte' && $folderOf('CfgMonitorSabotage') === 'Überwachung & Licht', 'Einstellungen in Unterordnern');
+check($folderOf('CfgNightStart') === 'Nacht' && $folderOf('CfgCallRounds') === 'Alarmanruf' && $folderOf('CfgTextAlarm') === 'Ansagetexte' && $folderOf('CfgMonitorSabotage') === 'Überwachung & Licht', 'Einstellungen in Unterordnern');
 $settings = IPS_GetObjectIDByIdent('OrdnerEinstellungen', $aid);
 check(Kernel::$objects[$settings]['type'] === OBJECTTYPE_INSTANCE && count(IPS_GetChildrenIDs($settings)) === 9, 'Einstellungen ist ein Dummy-Ordner mit 9 Unterordnern (Kachel-Visu zeigt keine Kategorie unter einer Instanz)');
 $cfgCount = 0;
@@ -1438,7 +1443,7 @@ check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
 scenario('53. Simulation und Kamera: Einstellungen in Ordnern (v1.8)');
 $w = cameraWorld('2026-12-08 16:00:00');
 foreach (['Simulation' => [$w->sim, $w->simId, 27, ['Aktiv', 'Urlaub', 'Status'], ['CfgSunsetOffset' => 'Zeiten', 'CfgMusicVolume' => 'Musik', 'CfgBarkValue' => 'Hundebellen', 'CfgAudioVacationOnly' => 'Urlaub', 'CfgMaxOff' => 'Lichter'], 'CfgMusicVolume', 'Einstellung: Musik Lautstärke', 'Lautstärke'],
-          'Kamera' => [$w->cam, $w->cam->_id(), 17, ['Aktiv', 'Status', 'LetztesArchivbild'], ['CfgCount' => 'Alarm & Haustür', 'CfgBellArchiveDir' => 'Klingel', 'CfgArchiveKeepDays' => 'Ablage allgemein'], 'CfgBellArchiveDir', 'Einstellung: Bildordner Klingel', 'Bildordner']] as $label => [$mod, $iid, $nCfg, $directIdents, $expect, $renIdent, $oldName, $newName]) {
+          'Kamera' => [$w->cam, $w->cam->_id(), 14, ['Aktiv', 'Status', 'LetztesArchivbild'], ['CfgCount' => 'Alarm & Haustür', 'CfgBellArchiveCount' => 'Klingel', 'CfgArchiveKeepDays' => 'Ablage allgemein'], 'CfgBellArchiveCount', 'Einstellung: Klingel-Ordner-Bilder pro Klingeln', 'Bilder pro Klingeln']] as $label => [$mod, $iid, $nCfg, $directIdents, $expect, $renIdent, $oldName, $newName]) {
     // Ausgangslage wie bis v1.7: Ordner aus, alter Name
     $mod->_setProperty('UseFolders', false);
     $mod->ApplyChanges();
@@ -1508,7 +1513,8 @@ check(str_contains($w->cam->TestArchive('door'), 'Schalter "Im Ordner ablegen (j
 $w->cam->RequestAction('CfgArchiveEnabled', true);
 $msg = $w->cam->TestArchive('door');
 check(str_starts_with($msg, 'Testbild gespeichert') && count(glob($dir . '/2026-12-08/Haustuer_*.jpg')) === 1, 'Test-Knopf legt ein Haustür-Bild ab: ' . $msg);
-$w->cam->RequestAction('CfgArchiveDir', '');
+$w->cam->_setProperty('ArchiveDir', '');
+$w->cam->ApplyChanges();
 $w->open('Haustür');
 Kernel::advance(3);
 check(str_contains($w->cam->_value('Status'), 'kein Bildordner'), 'Schalter an, aber kein Ordner: Grund im Status der Kamera');
@@ -1695,11 +1701,12 @@ unset(Kernel::$httpReplies['https://api.telegram.org/']);
 // PTZ-Fehler
 Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/PTZCtrl/' => [401, ''], 'http://192.168.178.60/ISAPI/' => [200, JPEG]];
 ACAM_GotoPreset($w->cam->_id(), 1);
-check(str_contains($log(), 'Kamera konnte Preset 1 nicht anfahren (HTTP 401, Benutzer/Passwort prüfen)'), 'fehlgeschlagener Schwenk im Protokoll');
+check(str_contains($log(), 'Kamera konnte Preset 1 nicht anfahren (HTTP 401, Benutzer/Passwort prüfen'), 'fehlgeschlagener Schwenk im Protokoll');
 Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/' => [200, JPEG]];
 // Ablage im Ordner
 $dir = sys_get_temp_dir() . '/alarm-log60-' . getmypid();
-$w->cam->RequestAction('CfgArchiveDir', $dir);
+$w->cam->_setProperty('ArchiveDir', $dir);
+$w->cam->ApplyChanges();
 $w->cam->RequestAction('CfgArchiveEnabled', true);
 $w->cam->RequestAction('CfgArchiveCount', 2);
 $w->alarm->RequestAction('Quittieren', 1);
@@ -1749,7 +1756,7 @@ function unifiOnline(array $names, int $extra = 3, int $code = 200): void
 {
     $clients = [];
     foreach ($names as $n) {
-        $clients[] = ['type' => 'WIRELESS', 'id' => 'c-' . $n, 'name' => $n, 'macAddress' => strtolower(implode(':', str_split(MAC[$n], 2)))];
+        $clients[] = ['type' => 'WIRELESS', 'id' => 'c-' . $n, 'name' => $n, 'macAddress' => strtolower(implode(':', str_split(MAC[$n], 2))), 'access' => ['type' => 'DEFAULT']];
     }
     for ($i = 0; $i < $extra; $i++) {
         $clients[] = ['type' => 'WIRED', 'id' => 'x' . $i, 'name' => 'Gerät ' . $i, 'macAddress' => sprintf('02:00:00:00:00:%02x', $i)];
@@ -2054,10 +2061,14 @@ $w->alarm->RequestAction('AlexaSchloss', true);
 check($w->state() === 'Ausgangsverzögerung', 'Modus fest auf Abwesend: auch nachts Abwesend');
 
 scenario('67. Eigener Geofence-WebHook: EgiGeoZone ruft die Anwesenheit direkt auf, alles im Protokoll (v1.9.3)');
-function hook(World $w, array $post, array $get = [], ?string $user = 'geo', ?string $pw = 'geheim'): string
+function hook(World $w, array $post, array $get = [], ?string $user = 'geo', ?string $pw = 'geheim-geheim', string $remote = '192.168.10.20', ?string $forwarded = null): string
 {
     $_SERVER['REQUEST_METHOD'] = 'POST';
-    unset($_SERVER['PHP_AUTH_USER'], $_SERVER['PHP_AUTH_PW']);
+    unset($_SERVER['PHP_AUTH_USER'], $_SERVER['PHP_AUTH_PW'], $_SERVER['HTTP_X_FORWARDED_FOR']);
+    $_SERVER['REMOTE_ADDR'] = $remote;
+    if ($forwarded !== null) {
+        $_SERVER['HTTP_X_FORWARDED_FOR'] = $forwarded;
+    }
     if ($user !== null) {
         $_SERVER['PHP_AUTH_USER'] = $user;
         $_SERVER['PHP_AUTH_PW'] = $pw;
@@ -2077,27 +2088,27 @@ check(count($hooks) === 2 && $hooks[1] === ['Hook' => '/hook/alarmanlage-geo', '
 $w->pres->ApplyChanges();
 check(count(json_decode(IPS_GetProperty($wh, 'Hooks'), true)) === 2, 'kein doppelter Eintrag');
 $pl = fn () => $w->p('Protokoll');
-$egi = fn (int $entry) => ['name' => 'Zuhause', 'id' => '1', 'device' => 'a1b2c3d4e5', 'entry' => (string) $entry, 'date' => '2026-12-10T13:00:00 0000', 'latitude' => '50.1', 'longitude' => '7.6'];
+$egi = fn (int $entry) => ['name' => 'Zuhause', 'id' => '1', 'device' => 'a1b2c3d4e5', 'entry' => (string) $entry, 'date' => date('Y-m-d\TH:i:s') . ' 0000', 'latitude' => '50.1', 'longitude' => '7.6'];
 // ohne Benutzer/Passwort im Modul
 $out = hook($w, $egi(0), ['person' => 'Max']);
-check(str_contains($pl(), 'Geofence-Aufruf abgelehnt: im Modul sind Benutzer/Passwort nicht eingetragen') && str_contains($pl(), 'device=a1b2c3d4e5'), 'ohne Zugangsdaten im Modul: abgelehnt, mit Inhalt im Protokoll');
+check(str_contains($pl(), 'Geofence-Aufruf abgelehnt: Die gemeinsame Anmeldung ist nicht eingerichtet') && !str_contains($pl(), 'a1b2c3d4e5'), 'ohne Zugangsdaten im Modul: abgelehnt, ohne Gerätekennung im Protokoll');
 $w->pres->_setProperty('GeoUser', 'geo');
-$w->pres->_setProperty('GeoPassword', 'geheim');
+$w->pres->_setProperty('GeoPassword', 'geheim-geheim');
 $w->pres->ApplyChanges();
 // falsches Passwort
 hook($w, $egi(0), ['person' => 'Max'], 'geo', 'falsch');
-check(str_contains($pl(), 'Geofence-Aufruf abgelehnt: Benutzer „geo“ oder Passwort falsch'), 'falsches Passwort im Protokoll');
+check(str_contains($pl(), 'Geofence-Aufruf abgelehnt: Benutzer oder Passwort falsch'), 'falsches Passwort im Protokoll');
 hook($w, $egi(0), ['person' => 'Max'], null);
-check(str_contains($pl(), 'abgelehnt: ohne Anmeldung'), 'ohne Anmeldung im Protokoll');
+check(str_contains($pl(), 'abgelehnt: ohne Schlüssel und ohne Anmeldung'), 'ohne Anmeldung im Protokoll');
 // nicht zuordenbar
 hook($w, $egi(0));
-check(str_contains($pl(), 'Geofence-Aufruf ohne Zuordnung (Gerät „a1b2c3d4e5“ keiner Person zugeordnet)'), 'unbekanntes Gerät: Geräte-ID steht im Protokoll');
+check(str_contains($pl(), 'Geofence-Aufruf ohne Zuordnung (Gerät keiner Person zugeordnet') && !str_contains($pl(), 'a1b2c3d4e5') && str_contains(implode("\n", Kernel::$log), 'a1b2c3d4e5'), 'unbekanntes Gerät: Geräte-ID nur im Debug, nicht im Protokoll');
 hook($w, $egi(0), ['person' => 'Mieke']);
-check(str_contains($pl(), 'Person „Mieke“ unbekannt'), 'falscher Name im Protokoll');
+check(str_contains($pl(), 'Name nicht in der Personenliste'), 'falscher Name im Protokoll');
 check(@IPS_GetObjectIDByIdent('U' . MAC['Max'], $w->presId) === false, 'noch keine Umfeld-Variable');
 // richtig: Max verlässt die Zone (POST-Daten wie EgiGeoZone, Person in der Adresse)
 $out = hook($w, $egi(0), ['person' => 'Max']);
-check(str_starts_with($out, 'OK: Max nicht im Umfeld') && str_contains($pl(), 'Geofence-Aufruf Max: Zone „Zuhause“ verlassen (POST name=Zuhause'), 'Zone verlassen erkannt (entry=0 im POST), Antwort sichtbar');
+check(str_starts_with($out, 'OK: Max nicht im Umfeld') && str_contains($pl(), 'Geofence-Aufruf Max: Zone „Zuhause“ verlassen') && !str_contains($pl(), '50.1') && !str_contains($pl(), 'latitude'), 'Zone verlassen erkannt (entry=0 im POST), im Protokoll nur Person, Zone und Richtung');
 check($w->p('U' . MAC['Max']) === false, 'Umfeld-Variable angelegt: nicht im Umfeld');
 unifiOnline([]);
 Kernel::advance(11 * 60);
@@ -2124,6 +2135,7 @@ unset($row);
 $w->pres->_setProperty('Persons', json_encode($persons));
 $w->pres->_setProperty('GeoZone', 'Zuhause');
 $w->pres->ApplyChanges();
+Kernel::advance(5);
 $out = hook($w, $egi(0));
 check(str_starts_with($out, 'OK: Max') && str_contains($pl(), 'Geofence-Aufruf Max: Zone „Zuhause“ verlassen'), 'Zuordnung über Geräte-ID (ohne person=)');
 hook($w, array_merge($egi(1), ['name' => 'Büro']));
@@ -2137,10 +2149,10 @@ $geo = geofence($w, ['Max']);
 check($w->p('U' . MAC['Max']) === true, 'eingetragene Variable hat Vorrang vor dem WebHook');
 // Formular zeigt die Adresse
 $form = json_encode(json_decode($w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-check(str_contains($form, '/hook/alarmanlage-geo?person=NAME&event=enter') && !str_contains($form, '%HOOKURL%'), 'Formular zeigt die Hook-Adresse');
+check(str_contains($form, '/hook/alarmanlage-geo?key=') && str_contains($form, '&event=enter') && !str_contains($form, '%HOOKURL%'), 'Formular zeigt die Hook-Adresse');
 $cc = Kernel::createInstance(0, 'Connect', '{9486D575-BE8C-4ED8-B5B5-20930E26DE6F}');
 $form = json_encode(json_decode($w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-check(str_contains($form, 'https://abc123.ipmagic.de/hook/alarmanlage-geo?person=NAME&event=enter'), 'mit Connect: volle Adresse');
+check(str_contains($form, 'https://abc123.ipmagic.de/hook/alarmanlage-geo?key='), 'mit Connect: volle Adresse');
 // Hook abschalten
 $w->pres->_setProperty('GeoHookEnabled', false);
 $w->pres->ApplyChanges();
@@ -2365,13 +2377,13 @@ scenario('77. Geofence-WebHook: Sperre nach Fehlversuchen, Wartezeit begrenzt (v
 $w = unifiWorld('2026-12-10 13:00:00', ['Max']);
 Kernel::createInstance(0, 'WebHook Control', '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}', ['Hooks' => '[]']);
 $w->pres->_setProperty('GeoUser', 'geo');
-$w->pres->_setProperty('GeoPassword', 'geheim');
+$w->pres->_setProperty('GeoPassword', 'geheim-geheim');
 $w->pres->ApplyChanges();
 for ($i = 0; $i < 5; $i++) {
     hook($w, ['entry' => '1'], ['person' => 'Max'], 'geo', 'falsch' . $i);
 }
 $pl = $w->p('Protokoll');
-check(substr_count($pl, 'Geofence-Aufruf abgelehnt') === 2 && str_contains($pl, 'WebHook 15 min gesperrt'), 'nur die ersten 2 Fehlversuche einzeln, nach 5 gesperrt');
+check(substr_count($pl, 'Geofence-Aufruf abgelehnt') === 2 && str_contains($pl, 'nach 5 Fehlversuchen in 10 min für 15 min gesperrt'), 'nur die ersten 2 Fehlversuche einzeln, nach 5 gesperrt');
 $out = hook($w, ['entry' => '0'], ['person' => 'Max']);
 check(str_contains($out, 'Zu viele Fehlversuche'), 'gesperrt: auch richtige Anmeldung wird 15 min abgewiesen');
 Kernel::advance(901);
@@ -2406,7 +2418,8 @@ Kernel::advance(181); // Alarmdauer vorbei, wieder Nacht scharf
 $w->set($w->maint['Küche']['SABOTAGE'], false);
 $w->set($w->maint['Küche']['SABOTAGE'], true);
 check(str_contains($w->a('GesperrteMelder'), 'Sabotage Küche'), 'gesperrter Sabotage-Melder steht in „Gesperrte Melder“: ' . $w->a('GesperrteMelder'));
-$w->alarm->RequestAction('CfgCallNumbers', 'Max2 0171 1234567, 0160 7654321, Oma: 030 12345');
+$w->alarm->_setProperty('CallNumbers', 'Max2 0171 1234567, 0160 7654321, Oma: 030 12345');
+$w->alarm->ApplyChanges();
 $numbers = (fn () => $this->CallNumbers())->call($w->alarm);
 check($numbers === [['name' => 'Max2', 'number' => '01711234567'], ['name' => '01607654321', 'number' => '01607654321'], ['name' => 'Oma', 'number' => '03012345']], 'Name mit Ziffer und Nummer mit Leerzeichen richtig getrennt');
 $dir = sys_get_temp_dir() . '/alarm-archiv-c4-' . getmypid();
@@ -2790,27 +2803,38 @@ $k->pres->ApplyChanges();
 $kp = (string) $k->pres->_value('Protokoll');
 check(str_contains($kp, 'Max steht in dieser Anwesenheit') && str_contains($kp, '#' . $k->presId) && str_contains($kp, '#' . $w->presId) && str_contains($kp, 'Nicht in beiden ändern'), 'Hinweis „steht auch in“ nennt beide Instanzen und warnt, nicht in beiden zu ändern');
 
+/** Handy ins WLAN bzw. aus dem WLAN, der Geofence der Person meldet dasselbe (Heimkehr und Gehen wie im Alltag). */
+function phoneAndGeo(World $w, array $geo, string $name, bool $home): void
+{
+    if (isset($geo[$name])) {
+        $w->set($geo[$name], $home);
+    }
+    $w->phone($name, $home);
+}
+
 scenario('86. Bei Ankunft automatisch entschärfen, ohne Türöffnen (v1.9.9)');
 $w = new World('2026-12-18 10:00:00', ['NightAuto' => false], ['Max', 'Frau']);
+check($w->alarm->_value('CfgAutoDisarmArrival') === false, 'Einstellung „Bei Ankunft automatisch entschärfen“ ist ab Werk aus (ab v1.9.21)');
+$w->alarm->RequestAction('CfgAutoDisarmArrival', true);
+$geo = geofence($w, ['Max', 'Frau', 'Sohn']);
 $log = fn () => (string) $w->a('Protokoll');
-$leaveAll = function () use ($w) {
+$leaveAll = function () use ($w, $geo) {
     foreach (['Max', 'Frau', 'Sohn', 'Mutter', 'Vater'] as $n) {
-        $w->phone($n, false);
+        phoneAndGeo($w, $geo, $n, false);
     }
     Kernel::advance(11 * 60);
     Kernel::advance(61);
 };
-check($w->alarm->_value('CfgAutoDisarmArrival') === true, 'Einstellung „Bei Ankunft automatisch entschärfen“ ist standardmäßig an');
 $leaveAll();
 check($w->state() === 'Abwesend scharf', 'alle weg: Abwesend scharf');
 Kernel::$notifications = [];
 Kernel::advance(3600);
-$w->phone('Frau', true);
+phoneAndGeo($w, $geo, 'Frau', true);
 Kernel::advance(20);
 check($w->state() === 'Unscharf' && $w->a('Abwesend') === false, 'Frau kommt ins WLAN (schon im Haus, keine Tür): unscharf, Ausgang Abwesend false');
 check(str_contains($log(), 'Unscharf (Ankunft: Frau)'), 'Protokoll: „Unscharf (Ankunft: Frau)“');
 check($w->notified('Frau ist zuhause'), 'Mitteilung wie beim WLAN-Entschärfen');
-$w->phone('Max', true);
+phoneAndGeo($w, $geo, 'Max', true);
 Kernel::advance(20);
 check($w->state() === 'Unscharf', 'zweite Person: bleibt unscharf');
 
@@ -2826,7 +2850,7 @@ Kernel::advance(11 * 60);
 // Eingangsverzögerung läuft, Handy kommt
 $w->open('Haustür');
 check($w->state() === 'Eingangsverzögerung', 'Haustür auf: Eingangsverzögerung');
-$w->phone('Sohn', true);
+phoneAndGeo($w, $geo, 'Sohn', true);
 Kernel::advance(2);
 check($w->state() === 'Unscharf' && $w->a('Alarm') === false, 'Sohn kommt während der Eingangsverzögerung ins WLAN: unscharf, kein Alarm');
 $w->close('Haustür');
@@ -2836,7 +2860,7 @@ $leaveAll();
 $w->open('Wohnzimmer');
 check($w->state() === 'Alarm', 'Wohnzimmerfenster: Alarm');
 Kernel::$notifications = [];
-$w->phone('Max', true);
+phoneAndGeo($w, $geo, 'Max', true);
 Kernel::advance(20);
 check($w->state() === 'Alarm' && $w->a('Alarm') === true, 'Max kommt während des Alarms: Alarm läuft weiter');
 check(str_contains($log(), 'Max angekommen, Alarm läuft: nicht automatisch entschärft') && $w->notified('bitte „Quittieren“'), 'Protokoll und Mitteilung: bitte quittieren');
@@ -2849,7 +2873,7 @@ $w->alarm->RequestAction('Modus', 0);
 $w->alarm->RequestAction('Modus', 3);
 Kernel::advance(61);
 check($w->state() === 'Urlaub scharf', 'Urlaub scharf');
-$w->phone('Frau', true);
+phoneAndGeo($w, $geo, 'Frau', true);
 Kernel::advance(20);
 check($w->state() === 'Urlaub scharf' && str_contains($log(), 'Frau angekommen, Urlaubsmodus: nicht automatisch entschärft'), 'Urlaub: Ankunft entschärft nicht automatisch');
 $w->alarm->RequestAction('Quittieren', 1);
@@ -2859,16 +2883,16 @@ $leaveAll();
 $w->alarm->RequestAction('Modus', 1);
 Kernel::advance(61);
 $w->alarm->RequestAction('Gastmodus', true);
-$w->phone('Max', true);
+phoneAndGeo($w, $geo, 'Max', true);
 Kernel::advance(20);
 check($w->state() === 'Abwesend scharf' && str_contains($log(), 'Max angekommen, Gastmodus an'), 'Gastmodus an: keine Automatik, bleibt scharf');
 $w->alarm->RequestAction('Gastmodus', false);
 $w->alarm->RequestAction('Quittieren', 1);
 
 // Vergessenes Handy (Trotzdem scharf) entschärft nicht
-$w->phone('Max', false);
+phoneAndGeo($w, $geo, 'Max', false);
 Kernel::advance(11 * 60);
-$w->phone('Sohn', true);
+phoneAndGeo($w, $geo, 'Sohn', true);
 Kernel::advance(20);
 $w->alarm->RequestAction('Modus', 0);
 $w->alarm->RequestAction('TrotzdemScharf', 1);
@@ -2878,13 +2902,13 @@ check($w->state() === 'Abwesend scharf', 'Trotzdem scharf mit Sohns Handy im WLA
 $w->alarm->RequestAction('Quittieren', 1);
 
 // Einstellung aus: wie bisher (erst Tür + Handy)
-$w->phone('Sohn', false);
+phoneAndGeo($w, $geo, 'Sohn', false);
 Kernel::advance(11 * 60);
 $w->alarm->RequestAction('CfgAutoDisarmArrival', false);
 $w->alarm->RequestAction('Modus', 1);
 Kernel::advance(61);
 check($w->state() === 'Abwesend scharf', 'Abwesend scharf, Einstellung aus');
-$w->phone('Max', true);
+phoneAndGeo($w, $geo, 'Max', true);
 Kernel::advance(20);
 check($w->state() === 'Abwesend scharf', 'Einstellung aus: Ankunft allein entschärft nicht');
 $w->open('Haustür');
@@ -2897,6 +2921,20 @@ $w->pres->_setProperty('Persons', json_encode(array_map(fn ($n) => ['Name' => $n
     + [2 => ['Name' => 'Mutter', 'MAC' => implode(':', str_split(MAC['Mutter'], 2)), 'CountsPresence' => false, 'MayOperate' => false, 'DoorOnly' => true]]));
 $w->pres->ApplyChanges();
 $k = new Keller($w, ['NightAuto' => false]);
+$w->alarm->RequestAction('CfgAutoDisarmArrival', true);
+$k->alarm->RequestAction('CfgAutoDisarmArrival', true);
+$geo = [];
+foreach ([$w->pres, $k->pres] as $pres) {
+    $rows = json_decode($pres->_getProperty('Persons'), true);
+    foreach ($rows as &$row) {
+        $geo[$row['Name']] ??= Kernel::createVariable(0, '', 'Geofence ' . $row['Name'], VARIABLETYPE_BOOLEAN, false);
+        $row['GeofenceID'] = $geo[$row['Name']];
+    }
+    unset($row);
+    $pres->_setProperty('Persons', json_encode($rows));
+    $pres->ApplyChanges();
+}
+Kernel::flush();
 foreach (['Max', 'Frau', 'Mutter', 'Vater'] as $n) {
     $w->phone($n, false);
 }
@@ -2905,19 +2943,20 @@ $k->alarm->RequestAction('Modus', 1); // Eltern waren schon weg, als die KG-Inst
 Kernel::advance(61);
 check($w->state() === 'Abwesend scharf' && $k->state() === 'Abwesend scharf', 'EG und KG Abwesend scharf');
 Kernel::advance(3600);
-$w->phone('Mutter', true);
+phoneAndGeo($w, $geo, 'Mutter', true);
 Kernel::advance(20);
 check($k->state() === 'Unscharf' && str_contains((string) $k->a('Protokoll'), 'Unscharf (Ankunft: Mutter)'), 'Mama kommt heim: KG unscharf');
 check($w->state() === 'Abwesend scharf', 'EG bleibt Abwesend scharf (Mama ist dort nur Gast)');
-$w->phone('Vater', true);
+phoneAndGeo($w, $geo, 'Vater', true);
 Kernel::advance(20);
 check($k->state() === 'Unscharf' && $w->state() === 'Abwesend scharf', 'Papa danach: KG bleibt unscharf, EG bleibt scharf');
-$w->phone('Max', true);
+phoneAndGeo($w, $geo, 'Max', true);
 Kernel::advance(20);
 check($w->state() === 'Unscharf' && str_contains((string) $w->a('Protokoll'), 'Unscharf (Ankunft: Max)'), 'Max kommt heim: EG unscharf');
 
 scenario('87. Erkennung je Person: WLAN mit Geofence, nur WLAN, nur Geofence ohne WLAN (v1.9.9)');
 $w = new World('2026-12-18 10:00:00', ['NightAuto' => false], ['Max', 'Sohn']);
+$w->alarm->RequestAction('CfgAutoDisarmArrival', true);
 $geoDev = Kernel::createInstance(0, 'Frau', '{EGIGEOZONE-DEVICE}');
 $frauGeo = Kernel::createVariable($geoDev, 'Zuhause', 'Zuhause', VARIABLETYPE_BOOLEAN, false);
 $sohnDev = Kernel::createInstance(0, 'Sohn', '{EGIGEOZONE-DEVICE}');
@@ -2953,7 +2992,13 @@ Kernel::advance(20);
 check($w->p('P' . $frauKey) === true && $w->p('Anwesend') === true, 'Geofence „zuhause“: Frau zuhause, ohne WLAN');
 check(str_contains($pl(), 'Frau angekommen (Geofence „zuhause“ betreten, ohne WLAN'), 'Protokoll Anwesenheit: Ankunft per Geofence');
 check(str_contains($pl(), 'Frau (nur Geofence): Geofence „zuhause“ betreten'), 'Geofence-Wechsel als Kategorie geo im Protokoll');
-check($w->state() === 'Unscharf' && str_contains((string) $w->a('Protokoll'), 'Unscharf (Ankunft: Frau)'), 'zusammen mit „Bei Ankunft automatisch entschärfen“: unscharf');
+check($w->state() === 'Abwesend scharf' && str_contains((string) $w->a('Protokoll'), 'Frau angekommen (nur Geofence): entschärft nicht allein'), '„Nur Geofence“ entschärft nie allein: bleibt scharf, Protokoll nennt den Grund');
+$w->open('Haustür');
+check($w->state() === 'Eingangsverzögerung', '„Nur Geofence“ gibt auch die Haustür nicht frei');
+Kernel::advance(31);
+check($w->state() === 'Alarm', '„Nur Geofence“ zuhause unterdrückt den Haustür-Alarm nicht');
+$w->close('Haustür');
+$w->alarm->RequestAction('Quittieren', 1);
 // Frau geht: Karenzzeit gilt auch für den Geofence
 $w->set($frauGeo, false);
 Kernel::advance(5 * 60);
@@ -2969,7 +3014,7 @@ check($w->state() === 'Abwesend scharf', 'danach wieder automatisch Abwesend sch
 // Standard (WLAN mit Geofence) wie bisher: Max kommt per WLAN
 $w->phone('Max', true);
 Kernel::advance(20);
-check($w->state() === 'Unscharf' && str_contains((string) $w->a('Protokoll'), 'Unscharf (Ankunft: Max)'), 'Standard-Erkennung per WLAN unverändert');
+check($w->p('P' . MAC['Max']) === true, 'Standard-Erkennung per WLAN unverändert');
 check(str_contains(json_encode(json_decode((string) $w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_UNICODE), 'nur auf etwa 100 m genau'), 'Formular warnt: Geofence ca. 100 m, trennt die Wohnungen nicht');
 
 scenario('88. Nach UniFi-Ausfall: fehlende Handys sofort gegangen, Reserve nur für bekannte Hosts (v1.9.10)');
@@ -3037,13 +3082,13 @@ $w->pres->_setProperty('Persons', json_encode([
     ['Name' => 'Mutter', 'MAC' => $m('Mutter'), 'CountsPresence' => false, 'MayOperate' => true, 'DoorOnly' => true]
 ]));
 $w->pres->_setProperty('GeoUser', 'geo');
-$w->pres->_setProperty('GeoPassword', 'geheim');
+$w->pres->_setProperty('GeoPassword', 'geheim-geheim');
 $w->pres->ApplyChanges();
 Kernel::flush();
 $pl = fn () => (string) $w->p('Protokoll');
 check(@IPS_GetObjectIDByIdent('NaehertSich', $w->presId) !== false && $w->p('NaehertSich') === false && $w->p('NaehertSichWer') === '', 'Ausgang „Person nähert sich“ angelegt, aus');
 $form = json_encode(json_decode((string) $w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-check(str_contains($form, 'Anreise-Zone „Anreise“') && str_contains($form, '/hook/alarmanlage-geo?person=NAME&zone=Anreise&event=enter'), 'Formular zeigt die Adresse für die Anreise-Zone');
+check(str_contains($form, 'Anreise-Zone „Anreise“') && preg_match('~/hook/alarmanlage-geo\?key=[0-9a-f]{48}&zone=Anreise&event=enter~', $form) === 1, 'Formular zeigt die Adresse für die Anreise-Zone');
 // Max ist zuhause: Anreise-Zone (z. B. beim ersten Einrichten) wird ignoriert
 $out = hook($w, ['name' => 'Anreise', 'entry' => '1', 'device' => 'a1'], ['person' => 'Max']);
 check($w->p('NaehertSich') === false && str_contains($out, 'ist zuhause') && str_contains($pl(), 'Max in der Anreise-Zone, ist aber schon zuhause: ignoriert'), 'wer zuhause ist, nähert sich nicht');
@@ -3115,17 +3160,18 @@ $sz1 = $w->shutter['Schlafzimmer 1'];
 $sz2 = $w->shutter['Schlafzimmer 2'];
 $w->alarm->_setProperty('AwayShutters', json_encode([['Name' => '', 'LevelID' => $sz1], ['Name' => 'SZ 2', 'LevelID' => $sz2]]));
 $w->alarm->ApplyChanges();
-Kernel::flush();
+$w->alarm->RequestAction('CfgAutoDisarmArrival', true);
+$geo = geofence($w, ['Max', 'Frau', 'Sohn']);
 $log = fn () => (string) $w->a('Protokoll');
-$leaveAll = function () use ($w) {
+$leaveAll = function () use ($w, $geo) {
     foreach (['Max', 'Frau', 'Sohn', 'Mutter', 'Vater'] as $n) {
-        $w->phone($n, false);
+        phoneAndGeo($w, $geo, $n, false);
     }
     Kernel::advance(11 * 60);
     Kernel::advance(61);
 };
-$back = function (string $who = 'Frau') use ($w) {
-    $w->phone($who, true);
+$back = function (string $who = 'Frau') use ($w, $geo) {
+    phoneAndGeo($w, $geo, $who, true);
     Kernel::advance(20);
 };
 check($w->alarm->_value('CfgShutterOpenArrival') === true && $w->alarm->_value('CfgShutterCloseAway') === false, 'Standard: hochfahren an, selbst schließen aus');
@@ -3652,6 +3698,504 @@ $arm();
 $w->open('Wohnzimmer');
 Kernel::advance(20);
 check(str_contains($w->a('Protokoll'), 'Schnappschuss-Bild anlegen'), 'Schnappschuss im Hikvision-Modul aus: Hinweis nennt die Einstellung');
+
+// ---------------------------------------------------------------- v1.9.21: Sicherheit und Datenschutz
+scenario('99. Automatisch entschärfen nur mit WLAN und Geofence derselben Person (v1.9.21)');
+$armed = function (array $names = ['Max', 'Frau', 'Sohn']) use (&$w, &$geo): void {
+    $w = new World('2026-12-18 10:00:00', ['NightAuto' => false]);
+    $w->alarm->RequestAction('CfgAutoDisarmArrival', true);
+    $geo = geofence($w, $names);
+    foreach (['Max', 'Frau', 'Sohn', 'Mutter', 'Vater'] as $n) {
+        phoneAndGeo($w, $geo, $n, false);
+    }
+    Kernel::advance(11 * 60);
+    Kernel::advance(61);
+    Kernel::advance(3600);
+};
+$log = function () use (&$w): string { return (string) $w->a('Protokoll'); };
+$armed();
+check($w->state() === 'Abwesend scharf', 'alle weg: Abwesend scharf');
+$w->phone('Max', true);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf' && $w->a('Abwesend') === true, 'nur WLAN: bleibt scharf');
+check(str_contains($log(), 'Max im WLAN, aber keine aktuelle Geofence-Meldung „zuhause“: bleibt scharf'), 'Protokoll nennt die fehlende Geofence-Meldung');
+$w->set($geo['Frau'], true);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf', 'Geofence einer anderen Person zählt nicht');
+$w->set($geo['Max'], true);
+Kernel::advance(6);
+check($w->state() === 'Unscharf' && str_contains($log(), 'Unscharf (Ankunft: Max)'), 'Geofence derselben Person kommt etwas später: unscharf');
+$armed();
+$w->set($geo['Max'], true);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf' && $w->p('AnkunftErwartet') === true, 'nur Geofence: bleibt scharf');
+$w->phone('Max', true);
+Kernel::advance(6);
+check($w->state() === 'Unscharf', 'erst Geofence, dann WLAN: unscharf');
+$armed();
+$w->set($geo['Max'], true);
+Kernel::advance(6 * 60);
+$w->phone('Max', true);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf', 'Geofence-Meldung älter als das Ankunftsfenster: bleibt scharf');
+$armed();
+$w->phone('Max', true);
+Kernel::advance(5 * 60 + 10);
+check(str_contains($log(), 'Ankunftsfenster vorbei, keine Geofence-Meldung'), 'Fenster ohne Geofence vorbei: Protokolleintrag');
+$w->set($geo['Max'], true);
+Kernel::advance(60);
+check($w->state() === 'Abwesend scharf', 'danach entschärft auch der Geofence nicht mehr');
+phoneAndGeo($w, $geo, 'Frau', true);
+Kernel::advance(6);
+check($w->state() === 'Unscharf' && str_contains($log(), 'Unscharf (Ankunft: Frau)'), 'zweite Person mit WLAN und Geofence entschärft, obwohl „Jemand zuhause“ schon an war');
+$armed(['Frau']);
+$w->phone('Max', true);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf' && str_contains($log(), 'Max im WLAN, aber keine aktuelle Geofence-Meldung'), 'Person ganz ohne Geofence: bleibt scharf');
+$armed();
+$w->pres->RequestAction('CfgUseGeofence', false);
+phoneAndGeo($w, $geo, 'Max', true);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf', '„Geofence nutzen“ aus: bleibt scharf');
+// Bestehende Installation: Einstellungs-Variable gibt es schon (an), neue Vorgabe im Formular ändert sie nicht von selbst
+$w = new World('2026-12-18 10:00:00', ['AutoDisarmArrival' => true]);
+$w->alarm->ApplyChanges();
+check($w->alarm->_value('CfgAutoDisarmArrival') === true, 'bestehende Installation mit gespeichertem „an“: bleibt an');
+
+scenario('100. UniFi: Geräte im Gäste-WLAN zählen nicht, „Nur diese WLANs“ (v1.9.21)');
+/** Antwort der offiziellen API: $guests sind über das Gäste-WLAN verbunden. */
+function unifiGuests(array $names, array $guests, bool $access = true): void
+{
+    unifiOnline(array_merge($names, $guests));
+    $key = UNI . '/sites/site-1/clients';
+    $json = json_decode(Kernel::$httpReplies[$key][1], true);
+    foreach ($json['data'] as &$c) {
+        if (in_array($c['name'], $guests, true)) {
+            $c['access'] = ['type' => 'GUEST', 'authorized' => true];
+        }
+        if (!$access) {
+            unset($c['access']);
+        }
+    }
+    unset($c);
+    Kernel::$httpReplies[$key][1] = json_encode($json);
+}
+$formText = fn (World $w) => json_encode(json_decode((string) $w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+$w = unifiWorld('2026-12-18 10:00:00', ['Max', 'Frau']);
+$pl = fn () => (string) $w->p('Protokoll');
+check($w->p('AnzahlZuhause') === 2 && !str_contains($formText($w), '%UNIFIFILTER%') && !str_contains($formText($w), 'ACHTUNG: Der Controller'), 'normales WLAN zählt, Formular ohne Warnung');
+unifiGuests(['Max'], ['Frau']);
+Kernel::advance(20);
+check(str_contains($pl(), 'Frau: Handy ist verbunden, zählt aber nicht (Gäste-WLAN)'), 'Handy wechselt ins Gäste-WLAN: Protokoll nennt den Grund');
+Kernel::advance(11 * 60);
+check($w->p('P' . MAC['Frau']) === false && $w->p('P' . MAC['Max']) === true, 'API-Schlüssel: Gäste-WLAN zählt nicht als zuhause');
+check(substr_count($pl(), 'Frau: Handy ist verbunden, zählt aber nicht') === 1, 'Hinweis nur einmal');
+$out = APRES_TestUniFi($w->presId);
+check(str_contains($out, 'davon 1 nicht gezählt') && str_contains($out, 'verbunden, zählt aber nicht: Gäste-WLAN'), 'Test-Knopf zeigt den Grund');
+unifiGuests(['Max'], [], false);
+Kernel::advance(20);
+check(str_contains($formText($w), 'ACHTUNG: Der Controller liefert keine Angabe, welche Geräte Gäste sind') && str_contains($pl(), 'keine Angabe, welche Geräte Gäste sind'), 'keine Gast-Angabe in der Antwort: Warnung im Formular und Protokoll');
+// "Nur diese WLANs" mit API-Schlüssel: nicht still alles zulassen
+unifiOnline(['Max', 'Frau']);
+$w->pres->_setProperty('UniFiSSIDs', 'Heimnetz');
+$w->pres->ApplyChanges();
+Kernel::advance(60);
+check($w->pres->_status() === 203 && $w->p('Verbindung') === false, 'WLAN-Filter mit API-Schlüssel: Fehlerstatus, Quelle gilt als gestört');
+check(str_contains($formText($w), 'ACHTUNG: „Nur diese WLANs“ geht nicht mit API-Schlüssel') && $w->p('P' . MAC['Frau']) === false, 'Formular erklärt es, niemand kommt dadurch an');
+// lokaler Benutzer: Gäste und fremde WLANs
+$base = 'https://192.168.10.10:11443';
+$row = fn (string $n, array $x) => ['mac' => strtolower(implode(':', str_split(MAC[$n], 2)))] + $x;
+$w = new World('2026-12-18 10:00:00', [], ['Max']);
+Kernel::$httpReplies = [
+    $base . '/api/auth/login' => [200, '{}', ['HTTP/1.1 200 OK', 'Set-Cookie: TOKEN=abc123; path=/; HttpOnly']],
+    $base . '/proxy/network/api/s/default/stat/sta' => [200, json_encode(['data' => [
+        $row('Max', ['essid' => 'Heimnetz', 'is_guest' => false]),
+        $row('Frau', ['essid' => 'Gast', 'is_guest' => true]),
+        $row('Sohn', ['essid' => 'Werkstatt', 'is_guest' => false]),
+        $row('Mutter', ['essid' => 'Gast', 'is_guest' => false, '_is_guest_by_uap' => true]),
+        $row('Vater', ['is_wired' => true, 'is_guest' => false])
+    ]])]
+];
+foreach (['Source' => 1, 'UniFiHost' => '192.168.10.10', 'UniFiAuth' => 1, 'UniFiUser' => 'symcon', 'UniFiPassword' => 'pw'] as $k => $v) {
+    $w->pres->_setProperty($k, $v);
+}
+$w->pres->_setAttribute('PersonState', '{}');
+$w->pres->ApplyChanges();
+$home = fn () => array_values(array_filter(array_keys(MAC), fn ($n) => $w->p('P' . MAC[$n]) === true));
+check($home() === ['Max', 'Sohn', 'Vater'], 'lokaler Benutzer: Gäste (is_guest, _is_guest_by_uap) zählen nicht');
+$w->pres->_setProperty('UniFiSSIDs', 'Heimnetz, Garten');
+$w->pres->_setAttribute('PersonState', '{}');
+$w->pres->ApplyChanges();
+check($w->pres->_status() === 102 && $home() === ['Max'], '„Nur diese WLANs“: nur das eingetragene WLAN zählt');
+$out = APRES_TestUniFi($w->presId);
+check(str_contains($out, 'anderes WLAN „Werkstatt“') && str_contains($out, 'kein WLAN-Name'), 'Test-Knopf nennt das andere WLAN');
+
+scenario('101. Geofence: eigener Schlüssel je Person, alte und wiederholte Meldungen, Übergang (v1.9.21)');
+/** Schlüssel einer Person aus der Adresse im Formular lesen, wie beim Kopieren in die App. */
+function geoKey(World $w, string $name): string
+{
+    foreach (json_decode((string) $w->pres->GetConfigurationForm(), true)['actions'][0]['items'] as $item) {
+        if (str_starts_with($item['caption'] ?? '', $name . ': ') && preg_match('/key=([0-9a-f]+)/', $item['value'] ?? '', $m)) {
+            return $m[1];
+        }
+    }
+    return '';
+}
+function hookWorld(array $props = []): World
+{
+    $w = unifiWorld('2026-12-18 10:00:00', ['Max', 'Frau']);
+    Kernel::createInstance(0, 'WebHook Control', '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}', ['Hooks' => '[]']);
+    foreach ($props as $k => $v) {
+        $w->pres->_setProperty($k, $v);
+    }
+    $w->pres->ApplyChanges();
+    Kernel::flush();
+    return $w;
+}
+$geoState = fn (World $w, string $n) => json_decode($w->pres->_getAttribute('HookGeo'), true)[MAC[$n]][0] ?? null;
+$w = hookWorld();
+$pl = fn () => (string) $w->p('Protokoll');
+$max = geoKey($w, 'Max');
+$frau = geoKey($w, 'Frau');
+check(strlen($max) === 48 && strlen($frau) === 48 && $max !== $frau, 'jede Person hat einen eigenen zufälligen Schlüssel im Formular');
+$out = hook($w, [], ['key' => $max, 'event' => 'exit'], null);
+check(str_starts_with($out, 'OK: Max') && $geoState($w, 'Max') === false, 'Adresse mit Schlüssel reicht, ohne Benutzer und Passwort');
+$out = hook($w, [], ['key' => $max, 'person' => 'Frau', 'event' => 'exit'], null);
+check(str_contains($out, 'gilt nicht für') && $geoState($w, 'Frau') === null, 'Schlüssel von Max gilt nicht für Frau');
+$out = hook($w, [], ['key' => str_repeat('0', 48), 'person' => 'Max', 'event' => 'enter'], null);
+check(str_contains($out, 'Schlüssel unbekannt') && $geoState($w, 'Max') === false, 'falscher Schlüssel wird abgelehnt');
+check(!str_contains($pl(), $max), 'Schlüssel steht nicht im Protokoll');
+$w->pres->ApplyChanges();
+check(geoKey($w, 'Max') === $max, 'Schlüssel bleibt beim Übernehmen gleich');
+APRES_RenewGeoKey($w->presId, 'Max');
+$new = geoKey($w, 'Max');
+check($new !== $max && $new !== '' && geoKey($w, 'Frau') === $frau, 'neuer Schlüssel nur für Max');
+check(str_contains(hook($w, [], ['key' => $max, 'event' => 'enter'], null), 'Schlüssel unbekannt'), 'alter Schlüssel gilt sofort nicht mehr');
+// Zeitstempel
+Kernel::advance(1000);
+$send = fn (string $event, string $field, $value) => hook($w, [$field => (string) $value], ['key' => $new, 'event' => $event], null);
+check(str_contains($send('enter', 'timestamp', time() - 601), 'zu alt') && $geoState($w, 'Max') === false, 'Meldung älter als 10 min wird verworfen');
+check(str_contains($pl(), 'ist zu alt'), 'und steht im Protokoll');
+$t0 = time() - 60;
+check(str_starts_with($send('enter', 'timestamp', $t0), 'OK') && $geoState($w, 'Max') === true, 'aktuelle Meldung gilt');
+check(str_starts_with($send('exit', 'tst', $t0 + 30), 'OK') && $geoState($w, 'Max') === false, 'neuere Meldung gilt');
+check(str_contains($send('enter', 'timestamp', $t0), 'schon verarbeitet') && $geoState($w, 'Max') === false, 'wiederholte Meldung wird ignoriert');
+check(str_starts_with($send('enter', 'timestamp', ($t0 + 40) . '000'), 'OK'), 'Millisekunden werden erkannt');
+Kernel::advance(60);
+check(str_starts_with($send('exit', 'date', date('Y-m-d\\TH:i:s') . ' 0000'), 'OK'), 'ISO-Zeit als Ortszeit (Plus als Leerzeichen angekommen)');
+Kernel::advance(60);
+check(str_starts_with($send('enter', 'date', \gmdate('Y-m-d\\TH:i:s\\Z', time())), 'OK'), 'ISO-Zeit in UTC');
+Kernel::advance(60);
+check(str_starts_with($send('exit', 'date', date('Y-m-d\\TH:i:s') . '+01:00'), 'OK'), 'ISO-Zeit mit Zeitzone');
+check(str_contains($send('enter', 'date', date('Y-m-d\\TH:i:s') . '-05:00'), 'zu alt'), 'andere Zeitzone wird umgerechnet');
+Kernel::advance(60);
+check(str_starts_with($send('enter', 'date', date('d.m.Y H:i:s')), 'OK'), 'deutsches Datum');
+check(str_starts_with($send('exit', 'time', '10:15'), 'OK') && str_starts_with($send('enter', 'time', ''), 'OK'), 'nicht lesbarer Zeitstempel: Meldung gilt wie ohne');
+// neue Instanz: kurzes gemeinsames Passwort wird nicht angenommen
+$short = ['GeoUser' => 'geo', 'GeoPassword' => 'geheim'];
+$w = hookWorld($short);
+$out = hook($w, ['entry' => '0'], ['person' => 'Max'], 'geo', 'geheim');
+check(str_contains($out, 'kürzer als 12 Zeichen') && $geoState($w, 'Max') === null, 'neue Instanz: Passwort unter 12 Zeichen gilt nicht');
+// Update einer vorhandenen Installation mit kurzem Passwort: 30 Tage Übergang
+$w = new World('2026-12-18 10:00:00');
+Kernel::createInstance(0, 'WebHook Control', '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}', ['Hooks' => '[]']);
+$pl = fn () => (string) $w->p('Protokoll');
+foreach ($short as $k => $v) {
+    $w->pres->_setProperty($k, $v);
+}
+$w->pres->_setAttribute('GeoShortUntil', -1);
+$w->pres->ApplyChanges();
+$form = fn () => json_encode(json_decode((string) $w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+check(str_contains($pl(), 'gilt nur noch bis 17.01.2027') && str_contains($form(), 'gilt nur noch bis 17.01.2027'), 'Update: kurzes Passwort gilt noch 30 Tage, Datum im Protokoll und Formular');
+$out = hook($w, ['entry' => '1'], ['person' => 'Max'], 'geo', 'geheim');
+check(str_starts_with($out, 'OK: Max') && str_contains($pl(), 'Max: Handy benutzt noch die gemeinsame Geofence-Anmeldung') && str_contains($form(), 'Noch nicht umgestellt: Max'), 'Übergang: altes Handy geht weiter, mit Hinweis');
+$persons = array_column(json_decode(APRES_GetPersons($w->presId), true), null, 'name');
+check($persons['Max']['geofence'] === true && $persons['Max']['geofenceAt'] === 0, 'gemeinsame Anmeldung zählt nicht als Nachweis zum Entschärfen');
+hook($w, ['entry' => '1'], ['key' => geoKey($w, 'Max')], null);
+$persons = array_column(json_decode(APRES_GetPersons($w->presId), true), null, 'name');
+check($persons['Max']['geofenceAt'] === time() && !str_contains($form(), 'Noch nicht umgestellt'), 'eigener Schlüssel zählt, Hinweis verschwindet');
+Kernel::$now += 30 * 86400 + 1;
+check(str_contains(hook($w, ['entry' => '1'], ['person' => 'Max'], 'geo', 'geheim'), 'kürzer als 12 Zeichen'), 'nach 30 Tagen gilt das kurze Passwort nicht mehr');
+check(str_starts_with(hook($w, ['entry' => '1'], ['key' => geoKey($w, 'Max')], null), 'OK'), 'der eigene Schlüssel schon');
+$w = hookWorld(['GeoUser' => 'geo', 'GeoPassword' => 'geheim-geheim', 'GeoSharedLogin' => false]);
+check(!str_starts_with(hook($w, ['entry' => '1'], ['person' => 'Max']), 'OK'), 'gemeinsame Anmeldung abgeschaltet: abgelehnt');
+
+scenario('102. Geofence: Sperre je Absender (v1.9.21)');
+$w = hookWorld(['GeoUser' => 'geo', 'GeoPassword' => 'geheim-geheim']);
+$pl = fn () => (string) $w->p('Protokoll');
+$fails = fn () => json_decode($w->pres->_getAttribute('HookFails'), true);
+$bad = fn (string $remote, ?string $fwd = null) => hook($w, ['entry' => '1'], ['person' => 'Max'], 'geo', 'falsch', $remote, $fwd);
+$good = fn (string $remote, ?string $fwd = null) => hook($w, ['entry' => '1'], ['person' => 'Max'], 'geo', 'geheim-geheim', $remote, $fwd);
+for ($i = 0; $i < 20; $i++) {
+    hook($w, ['entry' => '1'], ['person' => 'Max'], null);
+}
+check($fails() === [] && substr_count($pl(), 'ohne Schlüssel und ohne Anmeldung') === 1, 'Aufrufe ohne Anmeldung zählen nicht und stehen nur einmal pro Stunde im Protokoll');
+check(str_starts_with($good('192.168.10.20'), 'OK'), 'danach geht der Aufruf mit Anmeldung');
+for ($i = 0; $i < 5; $i++) {
+    $bad('198.51.100.7');
+}
+check(str_contains($good('198.51.100.7'), 'Zu viele Fehlversuche'), 'dieser Absender ist gesperrt');
+check(str_starts_with($good('192.168.10.20'), 'OK'), 'andere Absender sind nicht gesperrt');
+check(str_starts_with(hook($w, ['entry' => '1'], ['key' => geoKey($w, 'Max')], null, null, '198.51.100.7'), 'OK'), 'gültiger Schlüssel geht auch beim gesperrten Absender');
+Kernel::advance(901);
+check(str_starts_with($good('198.51.100.7'), 'OK'), 'nach 15 min ist die Sperre vorbei');
+// Symcon Connect: Loopback, der letzte Eintrag in X-Forwarded-For zählt
+for ($i = 0; $i < 5; $i++) {
+    $bad('127.0.0.1', '10.0.0.' . $i . ', 203.0.113.9');
+}
+check(array_keys($fails()) === ['203.0.113.9'], 'über Connect zählt der letzte Eintrag der Kopfzeile');
+check(str_contains($good('127.0.0.1', '203.0.113.9'), 'Zu viele') && str_starts_with($good('::1', '203.0.113.10'), 'OK'), 'über Connect ist nur dieser Absender gesperrt');
+for ($i = 0; $i < 5; $i++) {
+    $bad('198.51.100.8', '203.0.113.' . (100 + $i));
+}
+check(isset($fails()['198.51.100.8']) && !isset($fails()['203.0.113.100']), 'Kopfzeile von anderen Adressen wird nicht beachtet');
+$bad('127.0.0.1', 'unsinn');
+check(isset($fails()['127.0.0.1']), 'ungültiger Eintrag: Absender bleibt die Verbindung selbst');
+$bad('2001:db8:1:2:aaaa::1');
+$bad('2001:db8:1:2:bbbb::1');
+check(($fails()['2001:db8:1:2::/64'][0] ?? 0) === 2, 'IPv6 wird je Netz (/64) gezählt');
+for ($i = 1; $i <= 80; $i++) {
+    $bad('198.51.101.' . $i);
+}
+check(count($fails()) === 50 && isset($fails()['203.0.113.9']), 'höchstens 50 Absender gespeichert, gesperrte bleiben erhalten');
+$w->pres->_setAttribute('HookFails', '{"n":5,"first":1,"until":9999999999}');
+check(str_starts_with($good('192.168.10.20'), 'OK'), 'alte gemeinsame Sperre aus v1.9.20 wird ignoriert');
+
+scenario('103. Kamera: Fingerabdruck und Basic nur über https (v1.9.21)');
+$w = cameraWorld('2026-12-27 12:00:00', ['SnapshotURL' => '', 'Host' => '192.168.10.60', 'User' => 'cam', 'Password' => 'test']);
+ACAM_GotoPreset($w->cam->_id(), 1);
+$last = fn () => end(Kernel::$http)['options'];
+check($last()[CURLOPT_HTTPAUTH] === CURLAUTH_ANYSAFE && ($last()[CURLOPT_HTTPAUTH] & CURLAUTH_BASIC) === 0, 'http: Basic ist ausgeschlossen');
+$w->cam->_setProperty('Host', 'https://192.168.10.60');
+$w->cam->ApplyChanges();
+ACAM_GotoPreset($w->cam->_id(), 1);
+check(($last()[CURLOPT_HTTPAUTH] & CURLAUTH_BASIC) !== 0 && !isset($last()[CURLOPT_PINNEDPUBLICKEY]), 'https ohne Fingerabdruck: Basic erlaubt, nichts zu vergleichen');
+check(str_contains($w->cam->GetConfigurationForm(), 'Fingerabdruck'), 'Warnung im Formular');
+$w->cam->_setAttribute('CertPins', json_encode(['192.168.10.60:443' => ['AAAA', 'AABB', time()]]));
+ACAM_GotoPreset($w->cam->_id(), 1);
+check(($last()[CURLOPT_PINNEDPUBLICKEY] ?? '') === 'sha256//AAAA', 'mit Fingerabdruck wird bei jeder Verbindung verglichen');
+Kernel::$httpReplies = ['https://192.168.10.60/' => [0, '', null, 90]];
+ACAM_GotoPreset($w->cam->_id(), 1);
+check(str_contains($w->a('Protokoll'), 'Zertifikat'), 'anderes Zertifikat: Grund steht im Protokoll');
+
+scenario('104. PIN für Entschärfen und Quittieren (v1.9.21)');
+$w = new World('2026-12-27 12:00:00', ['EntryDelay' => 30, 'ExitDelay' => 10], []);
+$tap = function (string $ident, $value) use (&$w) { visuAction($w->alarm->_vid($ident), $value); };
+check(@IPS_GetObjectIDByIdent('PinEingabe', $w->alarmId) === false, 'ohne PIN: kein Eingabefeld');
+check(str_contains($w->alarm->SetPin('123'), 'Nicht gespeichert') && str_contains($w->alarm->SetPin('12a4'), 'Nicht gespeichert'), 'zu kurz oder keine Ziffern: abgelehnt');
+$w->alarm->SetPin('48151');
+check(!str_contains((string) $w->alarm->_getAttribute('PinHash'), '48151') && password_verify('48151', $w->alarm->_getAttribute('PinHash')), 'nur ein Hash ist gespeichert');
+$tap('CfgExitDelay', 10);
+$tap('Modus', 1);
+check($w->state() === 'Ausgangsverzögerung', 'scharf schalten geht ohne PIN');
+$tap('Modus', 0);
+check($w->state() === 'Unscharf', 'Abbrechen in der Ausgangsverzögerung geht ohne PIN');
+$tap('Modus', 1);
+Kernel::advance(11);
+$tap('Quittieren', 1);
+$tap('Modus', 0);
+$tap('TuerFreigabe', 1);
+check($w->state() === 'Abwesend scharf' && $w->alarm->_getAttribute('DoorReleaseUntil') === 0, 'scharf: Quittieren, Unscharf und Türfreigabe warten auf die PIN');
+$tap('CfgEntryDelay', 300);
+$tap('ProtokollLeeren', 1);
+check($w->a('CfgEntryDelay') === 30 && str_contains($w->a('Protokoll'), 'Mit PIN erst entschärfen'), 'Einstellungen und Protokoll sind im scharfen Zustand gesperrt');
+$tap('AlexaSchloss', false);
+check($w->state() === 'Abwesend scharf' && $w->a('AlexaSchloss') === true, 'Alexa-Schloss entschärft mit PIN nicht');
+Kernel::advance(61);
+$tap('Modus', 2);
+$tap('PinEingabe', '48151');
+check($w->state() === 'Nacht scharf', 'PIN führt den zuletzt gedrückten Knopf aus');
+$tap('PinEingabe', ' 48151 ');
+check($w->state() === 'Unscharf' && $w->a('PinEingabe') === '', 'PIN allein quittiert, das Feld bleibt leer');
+$tap('Modus', 1);
+Kernel::advance(11);
+for ($i = 0; $i < 5; $i++) {
+    $tap('PinEingabe', '0000');
+}
+$tap('PinEingabe', '48151');
+check($w->state() === 'Abwesend scharf' && str_contains($w->a('Protokoll'), 'Eingabe 5 min gesperrt'), 'nach 5 falschen Eingaben gesperrt, auch für die richtige PIN');
+check(!str_contains(json_encode(Kernel::$log) . $w->a('Protokoll'), '48151') && !str_contains($w->a('Protokoll'), '0000'), 'Eingaben stehen in keinem Protokoll');
+Kernel::advance(301);
+$tap('PinEingabe', '48151');
+check($w->state() === 'Unscharf', 'nach 5 min geht es wieder');
+$tap('Modus', 1);
+Kernel::advance(11);
+$w->alarm->SetMode(0);
+check($w->state() === 'Unscharf', 'eigene Skripte (ALARM_SetMode) brauchen keine PIN');
+$w->alarm->RemovePin();
+$tap('Modus', 1);
+Kernel::advance(11);
+$tap('Quittieren', 1);
+check($w->state() === 'Unscharf' && @IPS_GetObjectIDByIdent('PinEingabe', $w->alarmId) === false, 'PIN gelöscht: wieder wie vorher');
+
+scenario('105. Rufnummern und Bildordner nur in der Konsole, Werte bleiben beim Update (v1.9.21)');
+$w = cameraWorld('2026-12-27 12:00:00', ['ArchiveDir' => 'D:\\Alt\\']);
+$w->alarm->_setProperty('CallNumbers', 'Max 0171 1234567');
+$w->alarm->ApplyChanges();
+check($w->alarm->GetVariableID('CfgCallNumbers') === 0 && @IPS_GetObjectIDByIdent('CfgArchiveDir', $w->cam->_id()) === false, 'keine Variablen mehr für Nummern und Ordner');
+// Stand bis v1.9.20 nachstellen: Variable mit anderem Wert als im Formular, im Ordner bzw. direkt an der Instanz
+$legacy = function (int $iid, string $folder, string $prop, string $value, string $seed) {
+    $vid = Kernel::newId();
+    Kernel::$objects[$vid] = ['type' => OBJECTTYPE_VARIABLE, 'parent' => $folder === '' ? $iid : IPS_GetObjectIDByIdent($folder, IPS_GetObjectIDByIdent('OrdnerEinstellungen', $iid)),
+        'ident' => 'Cfg' . $prop, 'name' => $prop, 'value' => $value, 'vtype' => 3, 'profile' => '', 'custom' => '', 'updated' => 0];
+    $mod = Kernel::$modules[$iid];
+    $mod->_setAttribute('SettingsSeed', json_encode([$prop => $seed] + json_decode($mod->_getAttribute('SettingsSeed'), true)));
+    return $vid;
+};
+$old = $legacy($w->alarmId, 'OrdnerAlarmanruf', 'CallNumbers', 'Oma 030 12345', 'Max 0171 1234567');
+$dir = $legacy($w->cam->_id(), '', 'ArchiveDir', 'D:\\Neu\\', 'D:\\Alt\\');
+$w->alarm->ApplyChanges();
+$w->cam->ApplyChanges();
+$numbers = fn () => (fn () => $this->Cfg('CallNumbers'))->call($w->alarm);
+check($numbers() === 'Oma 030 12345', 'bis zur Übernahme gilt die alte Variable');
+Kernel::advance(3);
+check(IPS_GetProperty($w->alarmId, 'CallNumbers') === 'Oma 030 12345' && IPS_GetProperty($w->cam->_id(), 'ArchiveDir') === 'D:\\Neu\\', 'Werte stehen jetzt im Formular');
+check(!IPS_VariableExists($old) && !IPS_VariableExists($dir) && $numbers() === 'Oma 030 12345', 'alte Variablen sind weg, die Werte gelten weiter');
+$thrown = false;
+try {
+    $w->alarm->RequestAction('CfgCallNumbers', '0900 1');
+} catch (\Throwable $e) {
+    $thrown = true;
+}
+check($thrown && $numbers() === 'Oma 030 12345', 'Bedienung per RequestAction wird abgelehnt');
+
+/** Drei Alarme und ein vierter Versuch: Danach ist der Melder gesperrt (Nacht scharf, 23:00). */
+function lockedWorld(array $props = []): World
+{
+    $w = new World('2026-12-07 22:59:30', ['AlarmDuration' => 10] + $props);
+    Kernel::advance(60);
+    for ($i = 0; $i < 3; $i++) {
+        $w->open('Wohnzimmer');
+        Kernel::advance(11);
+        $w->close('Wohnzimmer');
+    }
+    $w->open('Wohnzimmer');
+    return $w;
+}
+
+scenario('106. Melder-Sperre endet nach einstellbarer Zeit (v1.9.21)');
+$w = lockedWorld();
+check(IPS_GetProperty($w->alarmId, 'LockMinutes') === 30 && $w->a('GesperrteMelder') === 'Wohnzimmer', 'Vorgabe 30 min, Melder ist gesperrt');
+check($w->notified('ignoriert') && str_contains($w->a('Protokoll'), 'gesperrt bis 23:'), 'Mitteilung und Protokoll nennen das Ende der Sperre');
+$w->close('Wohnzimmer');
+Kernel::advance(29 * 60);
+$w->open('Wohnzimmer');
+check($w->state() === 'Nacht scharf', 'nach 29 min noch gesperrt');
+$w->close('Wohnzimmer');
+Kernel::advance(120);
+check($w->a('GesperrteMelder') === '' && str_contains($w->a('Protokoll'), 'Sperre nach 30 min beendet'), 'nach 30 min von selbst aufgehoben');
+$w->open('Wohnzimmer');
+check($w->state() === 'Alarm', 'Melder löst wieder Alarm aus');
+Kernel::advance(11);
+check(json_decode($w->alarm->GetStatus(), true)['counts'][(string) $w->sensor['Wohnzimmer']] === 1, 'die Zählung beginnt neu');
+
+$w = lockedWorld();
+Kernel::advance(31 * 60);
+check($w->state() === 'Nacht scharf' && $w->notified('steht aber offen'), 'steht der Melder am Ende der Sperre offen, kommt eine Warnung');
+
+$w = lockedWorld(['LockMinutes' => 0]);
+Kernel::advance(3 * 3600);
+$w->close('Wohnzimmer');
+$w->open('Wohnzimmer');
+check($w->state() === 'Nacht scharf' && $w->a('GesperrteMelder') === 'Wohnzimmer', '0 = wie bisher gesperrt bis zum Entschärfen');
+
+$w = lockedWorld();
+$w->alarm->_setAttribute('LockedAt', '{}');
+Kernel::advance(60);
+check($w->a('GesperrteMelder') === 'Wohnzimmer', 'Sperre aus v1.9.20 (ohne Beginn) zählt ab dem Update');
+Kernel::advance(31 * 60);
+check($w->a('GesperrteMelder') === '', 'und endet dann ebenfalls');
+
+scenario('107. Protokolle: alte Geofence-Angaben entfernen, nach Tagen löschen (v1.9.21)');
+$w = hookWorld(['GeoUser' => 'geo', 'GeoPassword' => 'geheim-geheim']);
+$old = 'POST device=a1b2c3d4e5, latitude=50.1, longitude=7.6';
+$w->pres->_setAttribute('LogCleaned', false);
+$w->pres->_setAttribute('Log', json_encode([
+    [time() - 60, 'Geofence-Aufruf Max: Zone „Zuhause“ betreten (' . $old . ')', 'hook'],
+    [time() - 90, 'Geofence-Aufruf ohne Zuordnung (Gerät „a1b2c3d4e5“ keiner Person zugeordnet): ' . $old, 'fault'],
+    [time() - 120, 'Max kommt', 'arrive'],
+    [time() - 15 * 86400, 'Frau geht', 'leave']
+]));
+$w->pres->ApplyChanges();
+$log = $w->pres->_getAttribute('Log');
+check(!str_contains($log, 'a1b2c3d4e5') && !str_contains($log, '50.1'), 'Gerätekennung und Standort sind aus alten Einträgen entfernt');
+$texts = array_column(json_decode($log, true), 1);
+check(in_array('Geofence-Aufruf Max: Zone „Zuhause“ betreten', $texts, true) && in_array('Geofence-Aufruf ohne Zuordnung (Gerät keiner Person zugeordnet)', $texts, true) && in_array('Max kommt', $texts, true), 'Person, Zone und Richtung bleiben');
+check(!in_array('Frau geht', $texts, true) && IPS_GetProperty($w->presId, 'LogDays') === 14, 'Vorgabe 14 Tage: ältere Einträge sind gelöscht');
+hook($w, ['entry' => '1', 'device' => 'a1b2c3d4e5', 'latitude' => '50.1'], ['key' => geoKey($w, 'Max')], null);
+check(!str_contains($w->pres->_getAttribute('Log'), 'a1b2c3d4e5') && !str_contains($w->pres->_getAttribute('Log'), '50.1') && !str_contains($w->pres->_getAttribute('Log'), geoKey($w, 'Max')), 'neue Aufrufe ohne Standort, Gerätekennung und Schlüssel');
+$w->alarm->LogEvent('Alter Eintrag', 'info');
+Kernel::$now += 14 * 86400 + 3600;
+Kernel::advance(60);
+check(!str_contains($w->alarm->_getAttribute('Log'), 'Alter Eintrag') && !str_contains($w->a('Protokoll'), 'Alter Eintrag'), 'auch die Alarmzentrale löscht nach 14 Tagen, ohne dass etwas passieren muss');
+check(!str_contains($w->pres->_getAttribute('Log'), 'Max kommt'), 'die Anwesenheit ebenso');
+$w->alarm->RequestAction('CfgLogDays', 0);
+$w->alarm->LogEvent('Bleibt', 'info');
+Kernel::$now += 40 * 86400;
+Kernel::advance(60);
+check(str_contains($w->alarm->_getAttribute('Log'), 'Bleibt'), '0 = nur nach Anzahl');
+
+scenario('108. Klingel speichert nur Anrufe der Türsprechanlage, Einrichtung zeitlich begrenzt (v1.9.21)');
+$w = cameraWorld('2026-12-27 10:00:00', ['Count' => 1, 'BellCount' => 1]);
+$bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
+$bell = new Klingel($bellId);
+$bell->Create();
+$bell->ApplyChanges();
+$cm = fn (string $line) => $bell->ReceiveData(json_encode(['DataID' => '{018EF6B5-AB94-40C6-AA53-46943E824ACF}', 'Buffer' => $line . "\n"]));
+$last = fn () => $bell->_value('LetzterAnruf');
+Kernel::$log = [];
+$cm('27.12.26 10:00:01;CALL;0;10;03023125002;01701234567;SIP0;');
+$cm('27.12.26 10:00:02;RING;1;040987654321;03023125002;SIP0;');
+$cm('27.12.26 10:00:03;CONNECT;1;10;040987654321;');
+check($last() === '', 'Telefonate des Haushalts werden nicht gespeichert');
+$debug = json_encode(Kernel::$log, JSON_UNESCAPED_UNICODE);
+check(!str_contains($debug, '1701234567') && !str_contains($debug, '987654321') && str_contains($debug, '017…'), 'Debug-Ausgabe: fremde Nummern gekürzt');
+check(str_contains($bell->StartSetup(), '10:10') && str_contains($last(), 'jetzt klingeln'), 'Einrichtung läuft 10 Minuten');
+$cm('27.12.26 10:01:00;CALL;0;12;03023125001;01701234567;SIP0;');
+$cm('27.12.26 10:01:05;DISCONNECT;0;0;');
+check($last() === '27.12.26 10:01:00;CALL;0;12;03023125001;017…;SIP0;', 'Einrichtung zeigt die eigene Nummer der Türsprechanlage, die gewählte gekürzt');
+$cm('27.12.26 10:02:00;RING;1;**12;03023125001;SIP0;');
+check(str_contains($last(), 'RING;1;**12;'), 'und den Anrufer, falls die Türsprechanlage hier anruft');
+Kernel::advance(601);
+check($last() === '', 'nach der Einrichtung ist der Eintrag gelöscht');
+$cm('27.12.26 10:12:00;CALL;0;10;03023125002;01701234567;SIP0;');
+check($last() === '', 'danach wird wieder nichts gespeichert');
+$bell->_setProperty('Number', '03023125001');
+$bell->ApplyChanges();
+$cm('27.12.26 10:13:00;CALL;0;12;03023125001;01701234567;SIP0;');
+check(str_contains($last(), '03023125001') && $bell->_value('Klingel') === true, 'passende Zeile wird gespeichert und klingelt');
+$bell->ApplyChanges();
+check($last() !== '', 'passender Eintrag bleibt beim Übernehmen');
+SetValue($bell->_vid('LetzterAnruf'), '26.12.26 09:00:00;RING;1;040987654321;03023125002;SIP0;');
+$bell->ApplyChanges();
+check($last() === '', 'fremder Eintrag aus v1.9.20 wird beim Update gelöscht');
+
+scenario('109. Bilder: 3 Tage behalten, bestehende Einstellung bleibt beim Update (v1.9.21)');
+$dir = sys_get_temp_dir() . '/keep' . getmypid();
+$w = cameraWorld('2026-12-27 12:00:00', ['ArchiveEnabled' => true, 'ArchiveDir' => $dir, 'ArchiveCount' => 1]);
+Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+check($w->cam->_value('CfgArchiveKeepDays') === 3, 'neue Kamera: 3 Tage');
+$w->open('Haustür');
+Kernel::advance(3);
+check(is_dir($dir . '/2026-12-27') && (fileperms($dir . '/2026-12-27') & 0777 & ~0750) === 0, 'Tagesordner ohne Rechte für andere');
+// Stand v1.9.20: Vorgabe 0, alter Tagesordner vorhanden; $var = Wert der Variable
+foreach ([0, 30] as $var) {
+    @mkdir($dir . '/2026-12-10');
+    $w->cam->_setAttribute('KeepDaysChecked', false);
+    $w->cam->_setAttribute('SettingsSeed', json_encode(['ArchiveKeepDays' => 0] + json_decode($w->cam->_getAttribute('SettingsSeed'), true)));
+    SetValue($w->cam->_vid('CfgArchiveKeepDays'), $var);
+    $w->cam->ApplyChanges();
+    $w->cam->ApplyChanges();
+    ACAM_CleanupArchive($w->cam->_id(), true);
+    check($w->cam->_value('CfgArchiveKeepDays') === $var && is_dir($dir . '/2026-12-10'), 'Update: Wert ' . $var . ' bleibt, vorhandene Bilder bleiben');
+    check($var > 0 || str_contains($w->cam->GetConfigurationForm(), 'NIE'), 'Formular warnt bei "nie löschen"');
+}
+$w->cam->_setProperty('ArchiveKeepDays', 5);
+$w->cam->ApplyChanges();
+check($w->cam->_value('CfgArchiveKeepDays') === 5, 'danach gilt ein neuer Formularwert wie gewohnt');
+array_map('unlink', glob($dir . '/*/*'));
+array_map('rmdir', glob($dir . '/*'));
+rmdir($dir);
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

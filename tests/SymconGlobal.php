@@ -103,6 +103,7 @@ function IPS_GetKernelDir() { return sys_get_temp_dir() . DIRECTORY_SEPARATOR; }
 function ALARM_TestCall($id) { return \Sim\Kernel::$modules[$id]->TestCall(); }
 function ALARM_VoIPEvent($id, $e, $c, $d) { return \Sim\Kernel::$modules[$id]->VoIPEvent($e, $c, $d); }
 function APRES_TestUniFi($id) { return \Sim\Kernel::$modules[$id]->TestUniFi(); }
+function APRES_RenewGeoKey($id, $person) { return \Sim\Kernel::$modules[$id]->RenewGeoKey($person); }
 function CC_GetUrl($id) { return "https://abc123.ipmagic.de"; }
 function ALARM_GetLabel($id) { return \Sim\Kernel::$modules[$id]->GetLabel(); }
 function AKLG_VoIPRing($id, $voip) { return \Sim\Kernel::$modules[$id]->VoIPRing($voip); }

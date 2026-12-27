@@ -63,7 +63,16 @@ Die Variable **Modus** (0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub) ist in der Ap
 - Sonst läuft die Eingangsverzögerung. Erscheint das Handy oder wird der Taster gedrückt, gilt dasselbe. Ohne beides löst nach 30 s der Alarm aus.
 - **Taster entschärft** (ab v1.9.5): „Immer“ (Standard, wie bisher), „Nur mit berechtigtem Handy im WLAN“ oder „Nur nachts die Haustür freigeben“. Hängt der Taster innen an der Haustür, empfiehlt sich „Nur mit Handy im WLAN“: Sonst kann auch ein Einbrecher in der Eingangsverzögerung entschärfen. Ein abgelehnter Tastendruck steht im Protokoll und kommt als Warnung aufs Handy.
 
-**Sperre:** Löst ein Melder in einer Scharf-Phase öfter als eingestellt aus (Standard 3), wird er bis zum Entschärfen ignoriert. Du bekommst einen Push, und der Melder erscheint in „Gesperrte Melder“.
+**Sperre:** Löst ein Melder in einer Scharf-Phase öfter als eingestellt aus (Standard 3), wird er ignoriert, damit ein defekter Melder nicht ständig Alarm gibt. Ab v1.9.21 endet die Sperre nach einer einstellbaren Zeit von selbst (Einstellung „Sperre aufheben nach“, Standard 30 min, 0 = erst beim Entschärfen). Du bekommst einen Push, und der Melder erscheint in „Gesperrte Melder“. Steht er am Ende der Sperre offen, kommt eine Warnung. Beachte: Solange ein Melder gesperrt ist, schützt er nicht, und eine Sperre lässt sich auch absichtlich herbeiführen. Sind deine Melder zuverlässig, stell „Sperre nach Auslösungen“ auf 0 (nie sperren).
+
+**PIN für die Visualisierung (ab v1.9.21, optional):** Im Formular der Alarmzentrale unten lässt sich eine PIN setzen (4 bis 12 Ziffern). Dann gibt es an der Alarmzentrale das Feld **„PIN eingeben“** (`PinEingabe`).
+
+- Solange die Anlage scharf ist, brauchen Quittieren, Unscharf, ein anderer Modus, „Trotzdem scharf schalten“ und „Haustür freigeben“ die PIN: Knopf antippen, dann innerhalb von 60 s die PIN eingeben. Die PIN allein quittiert. Scharf schalten und Abbrechen in der Ausgangsverzögerung gehen ohne PIN.
+- Einstellungen und „Protokoll leeren“ sind mit PIN gesperrt, solange die Anlage scharf ist.
+- Nach 5 falschen Eingaben ist das Feld 5 min gesperrt, und es kommt eine Warnung aufs Handy.
+- Gespeichert wird nur ein Prüfwert (Hash), die Eingabe steht in keiner Variable und keinem Protokoll.
+- Taster, automatisches Entschärfen, Haustür mit Handy und deine Skripte (`ALARM_SetMode`, `ALARM_Acknowledge` …) brauchen keine PIN. Aufschließen per Alexa ist mit PIN gesperrt, außer du erlaubst es im Formular.
+- Ohne PIN ändert sich nichts.
 
 **Störungen:** Die Anlage meldet leere Batterien (`LOW_BAT`/`LOWBAT`), nicht erreichbare Geräte (`UNREACH`) und Sabotage (`SABOTAGE`, `ERROR_SABOTAGE` oder `ERROR` = 7). Sabotage löst ab v1.4 auch im unscharfen Zustand Alarm aus (Schalter „Sabotage löst auch unscharf Alarm aus“). Während der Ausgangsverzögerung gibt es ebenfalls Alarm, danach wird die Anlage fertig scharf. Beim Scharfschalten warnt die Anlage per Push, wenn gerade eine Störung besteht (z. B. „Batterie leer: Küche“); scharf wird sie trotzdem. Diese Warnung kommt auch, wenn „Hinweise senden“ aus ist. Sie meldet auch, wenn die RaspberryMatic (HomeMatic Socket) oder die FRITZ!Box nicht erreichbar ist. Die Wartungsvariablen werden automatisch gefunden, auch im Kanal 0 des Geräts (ab v1.9.5 einmal beim Übernehmen, danach gemerkt). Ab v1.9.5 prüft die Anlage alle 2 Minuten das Internet (Prüfadresse Standard `api.telegram.org`, Schalter „Internet überwachen“) und meldet nach zwei Fehlversuchen „Internet nicht erreichbar“. Funk- und Internetstörungen kommen höchstens einmal pro Stunde als Mitteilung, auch wenn die Verbindung flattert (im Protokoll steht jeder Wechsel). Ab v1.9.13 ist „Batterie leer“ entprellt: Die Störung kommt erst, wenn `LOWBAT` eine einstellbare Zeit ununterbrochen true ist (Einstellung „Batterie leer melden nach“, Standard 60 min, 0 = sofort). Kurze Ausreißer, wie sie klassische Homematic-Geräte mit schwacher Batterie beim Senden oder bei Kälte melden, erscheinen dann gar nicht. Dieselbe leere Batterie kommt höchstens einmal pro Tag als Mitteilung.
 
@@ -84,32 +93,34 @@ Die Variable **Modus** (0 Unscharf, 1 Abwesend, 2 Nacht, 3 Urlaub) ist in der Ap
 
 Alle Zeiten und Schalter gibt es zusätzlich als Variablen unter der jeweiligen Instanz. Ihr Ident beginnt mit `Cfg`. Du kannst sie in der App, per Skript oder in der Konsole ändern.
 
-**Ordner in der Alarmzentrale (ab v1.7):** Damit die Alarmzentrale übersichtlich bleibt, liegen ihre Variablen in Ordnern. Direkt an der Instanz bleiben nur Modus, Gastmodus, Trotzdem scharf und Quittieren.
+**Nur in der Konsole (ab v1.9.21):** Zielnummern und Vorwahl des Alarmanrufs, die Bildordner und das Format der Tagesordner. Ihre früheren Variablen (`CfgCallNumbers`, `CfgCallPrefix`, `CfgArchiveDir`, `CfgBellArchiveDir`, `CfgArchiveFolderFormat`) werden beim Update entfernt, ihr letzter Wert wird ins Formular übernommen. Empfänger von Telegram und Pushover standen schon immer nur im Formular.
+
+**Ordner in der Alarmzentrale (ab v1.7):** Damit die Alarmzentrale übersichtlich bleibt, liegen ihre Variablen in Ordnern. Direkt an der Instanz bleiben nur Modus, Gastmodus, Trotzdem scharf, Quittieren und, wenn eine PIN gesetzt ist, „PIN eingeben“.
 
 | Ordner | Inhalt |
 | --- | --- |
 | Status | Zustand, Countdown, Auslösegrund, Offene Melder, Gesperrte Melder, Störung, Störung Details, Letztes Ereignis |
 | Ausgänge | Ausgang Alarm, Ausgang Alarmanruf, Ausgang Abwesend |
-| Protokoll | Protokoll, Protokoll leeren, Einträge, Mit Details |
-| Einstellungen › Scharfschalten | Automatik, Handy blockiert, vergessenes Handy, Haustür-Ausnahme, Aus- und Eingangsverzögerung, Ankunftsfenster, Fenster offen, Alarmdauer, Sperre |
+| Protokoll | Protokoll, Protokoll leeren, Einträge, Einträge löschen nach, Mit Details |
+| Einstellungen › Scharfschalten | Automatik, Handy blockiert, vergessenes Handy, Haustür-Ausnahme, Aus- und Eingangsverzögerung, Ankunftsfenster, Fenster offen, Alarmdauer, Sperre, Sperre aufheben nach |
 | Einstellungen › Nacht | Nacht nach Uhrzeit, Nachtzeiten, Wochenendzeiten, Hinweis vorher, Rollladen-Schwelle |
 | Einstellungen › Rollläden bei Abwesend | Nach Ankunft hochfahren, Hochfahren auf, Bei Abwesend schließen, Schließen auf |
 | Einstellungen › Überwachung & Licht | Sabotage, Batterie, Funk, Warnung beim Scharfschalten, Sabotage unscharf, Hinweislicht, alle Lichter, Kameraanbindung |
 | Einstellungen › Benachrichtigung | bei Alarm, Hinweise, Push, Telegram, Pushover |
-| Einstellungen › Alarmanruf | Schalter, Zielnummern, Vorwahl, Ansagetext, Taste, Durchgänge, Klingelzeit, Wiederholung |
+| Einstellungen › Alarmanruf | Schalter, Ansagetext, Taste, Durchgänge, Klingelzeit, Wiederholung |
 | Einstellungen › Alexa-Ansagen | Ein/Aus, Lautstärken, welche Ereignisse angesagt werden |
 | Einstellungen › Ansagetexte | die sechs Ansagetexte |
 
 - Die Variablen werden **verschoben, nicht neu angelegt**. IDs, Ereignisse und Links bleiben.
 - Bedienbar bleiben sie über ein kleines, verstecktes Skript „Aktion für Ordner-Variablen“ an der Alarmzentrale. Bitte nicht löschen; es wird beim Übernehmen neu angelegt. Hast du einer Variable selbst eine Aktion gegeben, bleibt deine.
-- Formular › Darstellung: **„Einstellungen in der App zeigen“** blendet den Einstellungsordner aus (per Skript weiter änderbar). **„Variablen in Ordnern bündeln“** aus: alles wieder direkt an der Instanz wie bis v1.6.
+- Formular › Darstellung: **„Einstellungen in der App zeigen“** blendet den Einstellungsordner ein oder aus (per Skript bleibt alles änderbar). Ab v1.9.21 ist das bei neuen Instanzen von Alarmzentrale und Kamera aus. **„Variablen in Ordnern bündeln“** aus: alles wieder direkt an der Instanz wie bis v1.6.
 
 **Ordner in Simulation und Kamera (ab v1.8):** Auch hier liegen die Einstellungen im Ordner „Einstellungen“. Direkt an der Instanz bleiben nur die Bedienung und der Status.
 
 | Instanz | direkt an der Instanz | Einstellungen › Unterordner |
 | --- | --- | --- |
 | Anwesenheitssimulation | Simulation aktiv, Urlaubsmodus, Status | Zeiten, Lichter, Urlaub (mit „Musik und Hund nur im Urlaub“), Musik, Hundebellen |
-| Kamera | Kamera aktiv, Status, Letztes abgelegtes Bild | Alarm & Haustür (Telegram und Ablage), Klingel (Telegram und Ablage), Ablage allgemein (Format Tagesordner, Bilder behalten) |
+| Kamera | Kamera aktiv, Status, Letztes abgelegtes Bild | Alarm & Haustür (Telegram und Ablage), Klingel (Telegram und Ablage), Ablage allgemein (Bilder behalten) |
 
 Die Schalter unter „Darstellung“ im Formular und das versteckte Aktionsskript gibt es dort genauso.
 
@@ -129,7 +140,8 @@ Die Schalter unter „Darstellung“ im Formular und das versteckte Aktionsskrip
 | Alarmzentrale | `CfgOpenWindowWait` | Fenster offen: scharf ohne Fenster nach | min |
 | Alarmzentrale | `CfgShutterThreshold` | Rollladen gilt als unten bis | % |
 | Alarmzentrale | `CfgShutterGrace` | Lüften: Rollladen zählt nach dem Hochfahren noch als unten (ab v1.9.14, Standard 30 s, 0 = aus) | 0–300 s |
-| Alarmzentrale | `CfgMaxFalseTriggers` | Sperre nach Auslösungen in Folge | Anzahl |
+| Alarmzentrale | `CfgMaxFalseTriggers` | Sperre nach Auslösungen (0 = nie) | Anzahl |
+| Alarmzentrale | `CfgLockMinutes` | Sperre aufheben nach (ab v1.9.21, Standard 30, 0 = erst beim Entschärfen) | 0–240 min |
 | Alarmzentrale | `CfgNightStart` / `CfgNightEnd` | Nacht ab / bis | Uhrzeit |
 | Alarmzentrale | `CfgWeekendSeparate`, `CfgWeekendStart` / `CfgWeekendEnd` | Wochenendzeiten | Schalter, Uhrzeit |
 | Alarmzentrale | `CfgAutoArmAway`, `CfgNightAuto` | Automatik Abwesend, Nacht nach Uhrzeit | Schalter |
@@ -145,12 +157,13 @@ Die Schalter unter „Darstellung“ im Formular und das versteckte Aktionsskrip
 | Kamera | `CfgOnAlarm`, `CfgOnDoor` | Bilder bei Alarm, bei Haustür (Abwesend/Urlaub) | Schalter |
 | Kamera | `CfgCount`, `CfgInterval` | Bilder pro Ereignis (ohne Obergrenze), Abstand (1–30 s) | Schieberegler |
 | Kamera | `CfgOnBell`, `CfgBellCount`, `CfgBellInterval` | Bilder beim Klingeln, Anzahl (ohne Obergrenze), Abstand (1–30 s) | Schalter, Schieberegler |
-| Kamera | `CfgArchiveEnabled`, `CfgArchiveDir`, `CfgArchiveFolderFormat` | Haustür-Bilder im Ordner ablegen, Ordner, Format der Tagesordner (z. B. `Y-m-d`) | Schalter, Text |
-| Kamera | `CfgArchiveCount`, `CfgArchiveInterval`, `CfgArchiveKeepDays` | Bilder pro Öffnen, Abstand (beides ohne Obergrenze), Tagesordner behalten (0 = immer, gilt für Haustür und Klingel) | Schieberegler |
-| Kamera | `CfgBellArchiveEnabled`, `CfgBellArchiveDir`, `CfgBellArchiveCount`, `CfgBellArchiveInterval` | Klingel-Bilder im eigenen Ordner ablegen, Ordner, Anzahl, Abstand | Schalter, Text, Schieberegler |
+| Kamera | `CfgArchiveEnabled` | Haustür-Bilder im Ordner ablegen | Schalter |
+| Kamera | `CfgArchiveCount`, `CfgArchiveInterval`, `CfgArchiveKeepDays` | Bilder pro Öffnen, Abstand (beides ohne Obergrenze), Tagesordner behalten (Standard ab v1.9.21: 3 Tage, 0 = immer, gilt für Haustür und Klingel) | Schieberegler |
+| Kamera | `CfgBellArchiveEnabled`, `CfgBellArchiveCount`, `CfgBellArchiveInterval` | Klingel-Bilder im eigenen Ordner ablegen, Anzahl, Abstand | Schalter, Schieberegler |
 | Klingel | `CfgLockout` | Sperrzeit nach dem Klingeln (0–300 s) | Schieberegler |
 | Klingel | `CfgTextMonitor`, `CfgTextScript` | Telegram-Text bei Erkennung über Anrufmonitor bzw. über `AKLG_Ring` aus einem Skript, `{zeit}` = Uhrzeit | Text |
 | Alarmzentrale | `CfgLogSize`, `CfgLogDetails` | Protokoll: Anzahl Einträge, mit Details | Schieberegler, Schalter |
+| Alarmzentrale, Anwesenheit | `CfgLogDays` | Protokoll: Einträge löschen nach (ab v1.9.21, Standard 14, 0 = nur nach Anzahl) | 0–365 Tage |
 | Alarmzentrale | `CfgUsePush`, `CfgUseTelegram`, `CfgUsePushover`, `CfgNotifyInfo` | Alarmwege, Hinweise senden | Schalter |
 | Alarmzentrale | `CfgPushAlarm`, `CfgPushInfo`, `CfgTelegramAlarm`, `CfgTelegramInfo`, `CfgPushoverAlarm`, `CfgPushoverInfo` | je Weg: bei Alarm / bei Hinweisen | Schalter |
 | Simulation | `CfgStartMode`, `CfgStartTime`, `CfgEndTime` | Beginn (Uhrzeit, Sonnenuntergang oder Dunkelheit), Ende | Auswahl, Uhrzeit |
@@ -172,14 +185,14 @@ Per Skript, zum Beispiel Eingangsverzögerung auf 20 Sekunden:
 IPS_RequestAction(12345, 'CfgEntryDelay', 20); // 12345 = ID der Alarmzentrale
 ```
 
-Nicht als Variable gibt es nur die Verknüpfungen, die Listen der Melder, Taster, Personen und Lichter sowie die Zugangsdaten für Telegram und Pushover. Die bleiben im Formular.
+Nicht als Variable gibt es nur die Verknüpfungen, die Listen der Melder, Taster, Personen und Lichter sowie Rufnummern, Bildordner und die Zugangsdaten für Telegram und Pushover. Die bleiben im Formular.
 
 ## Alarmanruf (ab v1.6)
 
 Bei Alarm ruft die Alarmzentrale über eine **Symcon-VoIP-Instanz** an. Diese ist als IP-Telefon an der FRITZ!Box angemeldet.
 
 - **Anruf und Benachrichtigung getrennt schaltbar:** „Alarmanruf“ und „Bei Alarm benachrichtigen“ (Ordner Einstellungen) (App oder Formular).
-- **Zielnummern:** beliebig viele, in Reihenfolge, mit Namen, z. B. `Max 0171 1234567, Frau 0160 7654321`. Auch als Variable „Alarmanruf: Zielnummern“ in der App änderbar.
+- **Zielnummern:** beliebig viele, in Reihenfolge, mit Namen, z. B. `Max 0171 1234567, Frau 0160 7654321`. Ab v1.9.21 nur noch im Formular änderbar.
 - **Ausgehende Rufnummer:** Vorwahl der FRITZ!Box für diesen Anruf, z. B. `*122#` (FRITZ!Box › Telefonie › Eigene Rufnummern, Spalte „Vorwahl“). Leer = Standardnummer des IP-Telefons.
 - **Anrufkette:** Nummer 1 klingelt (Standard 30 s), sonst Nummer 2 usw. Danach weitere Durchgänge (Standard 2).
 - **Ansage:** per Text-to-Speech, z. B. „Achtung, Alarm! Auslöser: Küche, 02:14. Zum Bestätigen die Taste 1 drücken.“ Oder eine eigene WAV-Datei. Wird wiederholt (Standard 3-mal).
@@ -203,13 +216,15 @@ Das macht die eigene Instanz **Kamera** (wie die Anwesenheitssimulation in der A
 
 Bei Alarm und beim Öffnen der Haustür im Modus Abwesend oder Urlaub schickt sie Bilder an die Telegram-Chats, standardmäßig 3 Bilder im Abstand von 5 s. Bei der Haustür kommen die Bilder auch dann, wenn die Tür über dein Handy im WLAN freigegeben wird, so siehst du, wer kommt.
 
-**Hikvision-PTZ:** IP-Adresse, Kanal, Benutzer und Passwort eintragen. In der Alarmzentrale bekommt jeder Melder in der Spalte **Kamera-Preset** die Nummer des Presets, das ihn zeigt (z. B. 1 = Wohnen, 2 = Schlafen, 3 = Haustür, 0 = nicht fahren). Bei Auslösung fährt die Kamera das Preset an (`PUT /ISAPI/PTZCtrl/channels/1/presets/<Nr>/goto`), wartet die eingestellte Zeit (Standard 3 s) und holt dann das Bild (`/ISAPI/Streaming/channels/101/picture`). Optional fährt sie danach auf ein Grund-Preset zurück. Anmeldung per Digest oder Basic.
+**Hikvision-PTZ:** IP-Adresse, Kanal, Benutzer und Passwort eintragen. In der Alarmzentrale bekommt jeder Melder in der Spalte **Kamera-Preset** die Nummer des Presets, das ihn zeigt (z. B. 1 = Wohnen, 2 = Schlafen, 3 = Haustür, 0 = nicht fahren). Bei Auslösung fährt die Kamera das Preset an (`PUT /ISAPI/PTZCtrl/channels/1/presets/<Nr>/goto`), wartet die eingestellte Zeit (Standard 3 s) und holt dann das Bild (`/ISAPI/Streaming/channels/101/picture`). Optional fährt sie danach auf ein Grund-Preset zurück. Anmeldung per Digest, über `https://` auch per Basic. Ab v1.9.21 schickt das Modul das Passwort über unverschlüsseltes `http://` nie mehr als Basic, also nie im Klartext.
+
+**Zertifikat prüfen (ab v1.9.21):** Kann die Kamera `https`, trag die Adresse mit `https://` ein und drücke **„Fingerabdruck speichern“**. Das Modul vergleicht das Zertifikat dann bei jeder Verbindung, bevor es Zugangsdaten sendet. Passt es nicht, wird nichts gesendet, und der Grund steht im Protokoll. Ohne gespeicherten Fingerabdruck warnt das Formular.
 
 **Bilder nur von Meldern im Blick der Kamera (ab v1.9.15):** Bei Alarm (auch Sabotage) gibt es nur Bilder, wenn die Kamera den auslösenden Melder sieht. Das steuert in der Alarmzentrale unter Melder die Spalte **Bilder bei Alarm**: „Automatisch“ (Standard) heißt Bilder bei Meldern mit Kamera-Preset und bei der Haustür (Haken „Verzögert“), „Ja“ immer, „Nein“ nie. Bei allen anderen Meldern bleibt die Kamera stehen, im Protokoll steht „Keine Kamerabilder: Kind ist nicht im Blick der Kamera“. Feste Kamera ohne Presets: bei den Meldern, die sie sieht, „Ja“ wählen.
 
-**Klingel (ab v1.5):** Die Instanz **Klingel** hängt an einem Client Socket zum Anrufmonitor (Port 1012) der FRITZ!Box, an der die Türsprechanlage eingerichtet ist. Klingelt jemand, ruft die Türsprechanlage über ihre ausgehende Rufnummer an. Diese Zeile (`CALL;…;Nebenstelle;Rufnummer;…`) erkennt das Modul und die Kamera schickt Bilder, unabhängig davon, ob die Anlage scharf ist: standardmäßig 3 Bilder im Abstand von 3 s, optional nach dem Anfahren eines eigenen Klingel-Presets. Rufnummern werden nur nach Ziffern verglichen, `+49 30 1234567` und `0301234567` sind gleich. Nach einem Klingeln gilt eine Sperrzeit (Standard 30 s). Interne Klingeltasten, die nur eine Rufgruppe anrufen, meldet die FRITZ!Box nicht im Anrufmonitor. Dafür meldest du Symcon als IP-Telefon an der Box an (Instanz **VoIP**), nimmst es in die Rufgruppe auf und rufst im Verarbeitungsskript der VoIP-Instanz bei `$_IPS['EVENT'] == 'Incoming'` die Funktion `AKLG_Ring` auf. Die Schritt-für-Schritt-Anleitung für beide Wege steht in INSTALLATION.md im Abschnitt „Klingel“. Ab v1.5.2 hat jeder Weg seinen eigenen Telegram-Text („Text: Klingel über Anrufmonitor“, „Text: Klingel über Skript“), z. B. „Klingel Eltern“ und „Klingel Max“. Die Variable **Klingel** ist 10 s lang `true`, damit kannst du auch eigene Ereignisse auslösen.
+**Klingel (ab v1.5):** Die Instanz **Klingel** hängt an einem Client Socket zum Anrufmonitor (Port 1012) der FRITZ!Box, an der die Türsprechanlage eingerichtet ist. Klingelt jemand, ruft die Türsprechanlage über ihre ausgehende Rufnummer an. Diese Zeile (`CALL;…;Nebenstelle;Rufnummer;…`) erkennt das Modul und die Kamera schickt Bilder, unabhängig davon, ob die Anlage scharf ist: standardmäßig 3 Bilder im Abstand von 3 s, optional nach dem Anfahren eines eigenen Klingel-Presets. Rufnummern werden nur nach Ziffern verglichen, `+49 30 1234567` und `0301234567` sind gleich. Nach einem Klingeln gilt eine Sperrzeit (Standard 30 s). Interne Klingeltasten, die nur eine Rufgruppe anrufen, meldet die FRITZ!Box nicht im Anrufmonitor. Dafür meldest du Symcon als IP-Telefon an der Box an (Instanz **VoIP**), nimmst es in die Rufgruppe auf und rufst im Verarbeitungsskript der VoIP-Instanz bei `$_IPS['EVENT'] == 'Incoming'` die Funktion `AKLG_Ring` auf. Die Schritt-für-Schritt-Anleitung für beide Wege steht in INSTALLATION.md im Abschnitt „Klingel“. Ab v1.5.2 hat jeder Weg seinen eigenen Telegram-Text („Text: Klingel über Anrufmonitor“, „Text: Klingel über Skript“), z. B. „Klingel Eltern“ und „Klingel Max“. Gespeichert werden ab v1.9.21 nur Zeilen, die zur Türsprechanlage passen, nicht mehr alle Telefonate des Haushalts. Zum Finden der Rufnummer gibt es den Knopf **„Einrichtung starten“**: 10 Minuten lang zeigt „Letzter Eintrag Anrufmonitor“ dann jeden Anruf. Im Debug sind fremde Rufnummern gekürzt. Die Variable **Klingel** ist 10 s lang `true`, damit kannst du auch eigene Ereignisse auslösen.
 
-**Bilder im Ordner ablegen (ab v1.5.4):** Bei **jedem** Öffnen der Haustür (Melder mit Haken „Verzögert“), auch unscharf, legt die Kamera Bilder auf dem Symcon-Rechner ab: `<Ordner>\<Tagesordner>\Haustuer_<HH-MM-SS>_<Nr>.jpg`, z. B. `D:\Pictures\Cams\Eingang_EG\2026-12-08\Haustuer_14-15-00_1.jpg`. Ordner, Format des Tagesordners (PHP-Datumsformat: `Y-m-d`, `d.m.Y`, `Y\m` …), Anzahl und Abstand sind einstellbar, auch in der App. Mit „Tagesordner behalten“ werden ältere Tagesordner einmal am Tag gelöscht (0 = nie). Gelöscht werden nur Ordner, deren Name genau zum Format passt, und darin nur jpg/png-Dateien. Ab v1.5.5 gibt es das Gleiche für die **Klingel** mit eigenem Schalter, eigenem Ordner (z. B. `D:\Pictures\Cams\Klingel\`), eigener Anzahl und eigenem Abstand. Die Dateien heißen `Klingel_<HH-MM-SS>_<Nr>.jpg`. Das Schicken per Telegram beim Klingeln läuft unabhängig davon weiter. Tagesordner-Format und Aufräumen gelten für beide Ordner. Unabhängig davon schickt Telegram bei der Haustür weiterhin nur im Modus Abwesend/Urlaub. Der Schalter „Kamera aktiv“ schaltet auch das Ablegen ab.
+**Bilder im Ordner ablegen (ab v1.5.4):** Bei **jedem** Öffnen der Haustür (Melder mit Haken „Verzögert“), auch unscharf, legt die Kamera Bilder auf dem Symcon-Rechner ab: `<Ordner>\<Tagesordner>\Haustuer_<HH-MM-SS>_<Nr>.jpg`, z. B. `D:\Pictures\Cams\Eingang_EG\2026-12-08\Haustuer_14-15-00_1.jpg`. Ordner, Format des Tagesordners (PHP-Datumsformat: `Y-m-d`, `d.m.Y`, `Y\m` …), Anzahl und Abstand sind einstellbar (Ordner und Format ab v1.9.21 nur im Formular). Mit „Tagesordner behalten“ werden ältere Tagesordner einmal am Tag gelöscht (Standard ab v1.9.21: 3 Tage, 0 = nie). Bestehende Kameras behalten beim Update ihren bisherigen Wert. Neue Ordner legt das Modul so an, dass andere Benutzer des Rechners sie nicht öffnen können (Rechte 0750, wirkt unter Linux und macOS; unter Windows gelten die Rechte des übergeordneten Ordners). Gelöscht werden nur Ordner, deren Name genau zum Format passt, und darin nur jpg/png-Dateien. Ab v1.5.5 gibt es das Gleiche für die **Klingel** mit eigenem Schalter, eigenem Ordner (z. B. `D:\Pictures\Cams\Klingel\`), eigener Anzahl und eigenem Abstand. Die Dateien heißen `Klingel_<HH-MM-SS>_<Nr>.jpg`. Das Schicken per Telegram beim Klingeln läuft unabhängig davon weiter. Tagesordner-Format und Aufräumen gelten für beide Ordner. Unabhängig davon schickt Telegram bei der Haustür weiterhin nur im Modus Abwesend/Urlaub. Der Schalter „Kamera aktiv“ schaltet auch das Ablegen ab.
 
 **Andere Kameras:** Snapshot-URL (JPEG) oder ein **Medienobjekt** in Symcon (z. B. vom Image Grabber), ohne Schwenken.
 
@@ -241,7 +256,7 @@ Fehlt die Instanz oder antwortet die Kamera nicht, laufen Alarm, Anruf und Mitte
 
 ### Ereignisprotokoll (ab v1.4)
 
-Die Variable **Protokoll** zeigt die letzten Ereignisse mit Datum, Uhrzeit und farbiger Art: Alarm (rot), Scharf (blau), Unscharf (grün), Störung (orange), Kamera (lila), Anwesenheit (türkis, ab v1.8.7) und Info (grau). Bei scharf und unscharf steht dabei, wer oder was es war: „App“, „Taster Diele“, „Max (WLAN)“, „Zeitplan“ oder „Automatik“. Welche Person die App bedient hat, verrät Symcon dem Modul leider nicht. Der Schalter „Protokoll mit Details“ blendet Info-Einträge wie Einstellungsänderungen aus. **Letztes Ereignis** zeigt den neuesten wichtigen Eintrag in einer Zeile, **Protokoll leeren** löscht die Liste.
+Die Variable **Protokoll** zeigt die letzten Ereignisse mit Datum, Uhrzeit und farbiger Art: Alarm (rot), Scharf (blau), Unscharf (grün), Störung (orange), Kamera (lila), Anwesenheit (türkis, ab v1.8.7) und Info (grau). Bei scharf und unscharf steht dabei, wer oder was es war: „App“, „Taster Diele“, „Max (WLAN)“, „Zeitplan“ oder „Automatik“. Welche Person die App bedient hat, verrät Symcon dem Modul leider nicht. Der Schalter „Protokoll mit Details“ blendet Info-Einträge wie Einstellungsänderungen aus. Einträge werden ab v1.9.21 nach 14 Tagen gelöscht (einstellbar, 0 = nur nach Anzahl). **Letztes Ereignis** zeigt den neuesten wichtigen Eintrag in einer Zeile, **Protokoll leeren** löscht die Liste.
 
 ### Was zusätzlich im Protokoll steht (ab v1.8.8)
 
@@ -257,13 +272,17 @@ Immer drin, ohne Schalter: Störungen, **Behoben** (grün, „Störung behoben: 
 
 ### Anwesenheit über UniFi und Geofence (ab v1.9)
 
-**Quelle UniFi:** Die Anwesenheit fragt den UniFi-Controller alle 15 s (einstellbar) nach den verbundenen Geräten, über die offizielle Network-API mit API-Schlüssel (`X-API-KEY`, `/proxy/network/integration/v1/sites/{site}/clients`, ab UniFi Network 10.1) oder ersatzweise mit einem lokalen Benutzer (`/api/auth/login`, `stat/sta`). Eigene Zertifikate im Heimnetz werden akzeptiert. Antwortet UniFi länger als 3 Abfragen (mindestens 60 s) nicht, springt die FRITZ!Box als **Reserve** ein, wenn eingetragen und eingeschaltet. Es zählt immer nur eine Quelle, nie beide gemischt. Ohne Reserve friert die Anwesenheit wie bisher ein und die Alarmzentrale meldet „UniFi nicht erreichbar“ und schaltet nicht automatisch.
+**Quelle UniFi:** Die Anwesenheit fragt den UniFi-Controller alle 15 s (einstellbar) nach den verbundenen Geräten, über die offizielle Network-API mit API-Schlüssel (`X-API-KEY`, `/proxy/network/integration/v1/sites/{site}/clients`, ab UniFi Network 10.1) oder ersatzweise mit einem lokalen Benutzer (`/api/auth/login`, `stat/sta`). Eigene Zertifikate im Heimnetz werden akzeptiert. Ab v1.9.21 lässt sich ihr **Fingerabdruck speichern** (Knopf im Formular): Das Modul vergleicht ihn dann bei jeder Verbindung, bevor es Schlüssel oder Passwort sendet. Nach einem Zertifikatswechsel am Controller den Knopf erneut drücken, bis dahin gilt UniFi als nicht erreichbar.
 
-**Geofence:** Ab v1.9.3 über den eigenen WebHook der Anwesenheit (`/hook/alarmanlage-geo`, Basic-Auth mit Benutzer/Passwort aus dem Modul, GET oder POST, Formular oder JSON). Person über `person=Name` in der Adresse oder über die Geräte-ID (`device`, Spalte „Geofence-Gerät“). Richtung über `event=enter|exit` in der Adresse oder `entry=1|0` von EgiGeoZone. Optional nur eine bestimmte Zone (`name`). Jeder Aufruf, auch abgelehnte und nicht zuordenbare, steht mit Uhrzeit und Inhalt im Anwesenheitsprotokoll (Kategorie „Geo-Aufruf“). Alternativ pro Person eine Ja/Nein-Variable „zuhause“ aus einem anderen Modul (hat Vorrang). Regeln:
+**Gäste und WLAN-Namen (ab v1.9.21):** Geräte im Gäste-WLAN zählen nicht mehr. Meldet der Controller bei keinem Gerät, ob es ein Gast ist, steht das im Formular. Mit **„Nur diese WLANs“** zählen nur Geräte in den eingetragenen Netzen. Das geht nur mit der Anmeldung „Lokaler Benutzer“, weil die Schnittstelle mit API-Schlüssel keinen WLAN-Namen liefert. Mit API-Schlüssel zeigt die Instanz dann einen Fehler, statt still alles zu zählen.
+
+ Antwortet UniFi länger als 3 Abfragen (mindestens 60 s) nicht, springt die FRITZ!Box als **Reserve** ein, wenn eingetragen und eingeschaltet. Es zählt immer nur eine Quelle, nie beide gemischt. Ohne Reserve friert die Anwesenheit wie bisher ein und die Alarmzentrale meldet „UniFi nicht erreichbar“ und schaltet nicht automatisch.
+
+**Geofence:** Ab v1.9.3 über den eigenen WebHook der Anwesenheit (`/hook/alarmanlage-geo`, GET oder POST, Formular oder JSON). Ab v1.9.21 hat **jede Person ihren eigenen Schlüssel**. Die fertigen Adressen stehen im Formular unter „Geofence-Adressen je Person“. Ein Schlüssel gilt nur für diese Person und lässt sich dort einzeln erneuern. Die frühere gemeinsame Anmeldung (Benutzer/Passwort, Person über `person=Name` oder die Geräte-ID in der Spalte „Geofence-Gerät“) geht für den Übergang weiter, braucht aber mindestens 12 Zeichen. Ein kürzeres vorhandenes Passwort gilt nach dem Update noch 30 Tage. Richtung über `event=enter|exit` in der Adresse oder `entry=1|0` von EgiGeoZone. Optional nur eine bestimmte Zone (`name`). Meldungen mit Zeitstempel, die älter als 10 min sind, sowie wiederholte Meldungen werden verworfen. Jeder Aufruf steht im Anwesenheitsprotokoll (Kategorie „Geo-Aufruf“), aber nur mit Person, Zone und Richtung. Standort und Gerätekennung werden nicht gespeichert. Nach 5 falschen Anmeldungen ist nur dieser Absender 15 min gesperrt. Alternativ pro Person eine Ja/Nein-Variable „zuhause“ aus einem anderen Modul (hat Vorrang). Regeln:
 - Handy aus dem WLAN, Geofence „weg“ (oder keine Variable): gegangen nach der Karenzzeit, wie bisher.
 - Handy aus dem WLAN, Geofence „zuhause“: zählt weiter als zuhause, längstens die **Überbrückungszeit** (Standard 20 min) ab dem Verschwinden aus dem WLAN. Danach entscheidet das WLAN allein. So gilt man beim Nachbarn im Radius nicht ewig als zuhause.
 - Verlässt man während der Überbrückung den Geofence, ist man sofort gegangen (wenn die Karenzzeit schon um ist).
-- **Ankommen** geht nur über das WLAN. Ein ungenaues GPS öffnet nie die Haustür-Freigabe und entschärft nichts.
+- **Ankommen** geht nur über das WLAN (außer bei „Nur Geofence“). Der Geofence allein öffnet nie die Haustür-Freigabe und entschärft nichts.
 - Der Radius wird in der App eingestellt, nicht im Modul.
 - **Nach einem Ausfall der WLAN-Quelle (ab v1.9.10):** Liefert UniFi (bzw. die FRITZ!Box als Quelle) nach einer Lücke von mehr als 2 min wieder Daten, gilt ein Handy, das dann fehlt, sofort als gegangen: Karenzzeit ab den letzten gültigen Daten, keine Geofence-Überbrückung (der Geofence-Stand ist genauso alt). Fehlen alle, die zuhause waren, gilt zur Sicherheit die normale Karenzzeit. Während der FRITZ!Box-Reserve bleiben Handys, die die FRITZ!Box nicht als Host kennt, auf dem letzten Stand.
 - **Überbrückung 0 = unbegrenzt** (ab v1.9.1): Dann gilt man erst als weg, wenn das WLAN weg ist **und** der Geofence „weg“ meldet. Achtung: Bleibt die Geofence-App bei „zuhause“ hängen (z. B. Handy zuhause ausgegangen), schaltet die Anlage nie automatisch scharf.
@@ -283,7 +302,7 @@ Einstellungen (auch als Variablen an der Instanz, in der App änderbar): UniFi a
 
 ### Anwesenheitsprotokoll (ab v1.8.7)
 
-Die Anwesenheit-Instanz hat eine eigene Variable **Protokoll**, sekundengenau und mit allen Einzelheiten: **Kommt** (grün, Handy nach echter Abwesenheit im WLAN, mit Dauer der Abwesenheit), **Geht** (blau, Karenzzeit abgelaufen, mit Uhrzeit, seit wann das Handy weg ist, und „Niemand mehr zuhause“), **WLAN weg** (grau, Handy hat das WLAN verlassen, Karenzzeit läuft), **Aussetzer** (orange, Handy kam vor Ablauf der Karenzzeit zurück, mit Dauer, ab v1.9 auch „Geofence hat überbrückt“), **Geofence** (lila, ab v1.9: Zone betreten/verlassen, WLAN weg aber Geofence zuhause mit Uhrzeit „längstens bis“) und **Störung** (rot, WLAN-Quelle nicht erreichbar oder Daten zu alt, Wechsel auf die FRITZ!Box-Reserve mit Grund). Viele Aussetzer bei einer Person deuten auf ein WLAN-Problem oder Energiesparen am Handy hin; Aussetzer knapp unter der Karenzzeit zeigen, dass die Karenzzeit zu knapp ist. Einstellungen: Anzahl Einträge (bis 500), „mit WLAN-Aussetzern“, Protokoll leeren.
+Die Anwesenheit-Instanz hat eine eigene Variable **Protokoll**, sekundengenau und mit allen Einzelheiten: **Kommt** (grün, Handy nach echter Abwesenheit im WLAN, mit Dauer der Abwesenheit), **Geht** (blau, Karenzzeit abgelaufen, mit Uhrzeit, seit wann das Handy weg ist, und „Niemand mehr zuhause“), **WLAN weg** (grau, Handy hat das WLAN verlassen, Karenzzeit läuft), **Aussetzer** (orange, Handy kam vor Ablauf der Karenzzeit zurück, mit Dauer, ab v1.9 auch „Geofence hat überbrückt“), **Geofence** (lila, ab v1.9: Zone betreten/verlassen, WLAN weg aber Geofence zuhause mit Uhrzeit „längstens bis“) und **Störung** (rot, WLAN-Quelle nicht erreichbar oder Daten zu alt, Wechsel auf die FRITZ!Box-Reserve mit Grund). Viele Aussetzer bei einer Person deuten auf ein WLAN-Problem oder Energiesparen am Handy hin; Aussetzer knapp unter der Karenzzeit zeigen, dass die Karenzzeit zu knapp ist. Einstellungen: Anzahl Einträge (bis 500), „mit WLAN-Aussetzern“, löschen nach Tagen (ab v1.9.21, Standard 14), Protokoll leeren.
 
 Ins Protokoll der Alarmzentrale kommt nur das Wichtige, in Türkis als **Anwesenheit**: „Max gegangen (seit 10:03 nicht im WLAN)“, „Niemand mehr zuhause“, „Frau angekommen (erste Person zurück)“. So steht es direkt neben „Abwesend wird scharf“ oder „Unscharf (Max (WLAN))“. Abschaltbar in der Alarmzentrale (Protokoll › „Anwesenheit (kommt/geht)“) oder in der Anwesenheit („Kommen/Gehen ins Protokoll der Alarmzentrale“). „Letztes Ereignis“ bleibt bei Alarm, scharf/unscharf und Störungen.
 
@@ -350,7 +369,7 @@ Zählt in einer Anwesenheit **niemand** zur Anwesenheit (alle ohne Haken „Zäh
 
 ### Bei Ankunft automatisch entschärfen, Erkennung je Person (ab v1.9.9)
 
-Schalter **„Bei Ankunft automatisch entschärfen“** (Standard an): Abwesend scharf wird unscharf, sobald eine Person mit „Zählt zur Anwesenheit“ frisch ins WLAN kommt (Protokoll „Unscharf (Ankunft: Name)“), auch ohne Türöffnen. Nicht im Urlaub, nachts, im Gastmodus, bei laufendem Alarm (dann Hinweis „bitte quittieren“), nicht für Gäste und vergessene Handys. Personenliste der Anwesenheit, Spalte **„Erkennung“**: WLAN mit Geofence (Standard) / Nur WLAN / Nur Geofence (ohne WLAN, ca. 100 m genau, trennt die Wohnungen nicht). Details in INSTALLATION.md, Abschnitt 4c. Fehlgeschlagene Alexa-Ansagen nennen jetzt den Grund im Protokoll.
+Schalter **„Bei Ankunft automatisch entschärfen“** (ab v1.9.21 Standard **aus**): Abwesend scharf wird unscharf, auch ohne Türöffnen, wenn eine Person mit „Zählt zur Anwesenheit“ frisch ins WLAN kommt **und** ihr Geofence „zuhause“ meldet, beides innerhalb des Ankunftsfensters (Standard 5 min). Fehlt eines davon, bleibt die Anlage scharf, und das Protokoll nennt den Grund. „Nur Geofence“ entschärft nie allein. Meldungen über die alte gemeinsame Anmeldung zählen dafür nicht. Nicht im Urlaub, nachts, im Gastmodus, bei laufendem Alarm (dann Hinweis „bitte quittieren“), nicht für Gäste und vergessene Handys. Personenliste der Anwesenheit, Spalte **„Erkennung“**: WLAN mit Geofence (Standard) / Nur WLAN / Nur Geofence (ohne WLAN, ca. 100 m genau, trennt die Wohnungen nicht). Details in INSTALLATION.md, Abschnitt 4c. Fehlgeschlagene Alexa-Ansagen nennen jetzt den Grund im Protokoll.
 
 ### Rollläden bei Abwesend (ab v1.9.12)
 
@@ -363,6 +382,8 @@ ALARM_SetMode(int $InstanzID, int $Modus);   // 0 Unscharf, 1 Abwesend, 2 Nacht,
 ALARM_Acknowledge(int $InstanzID);            // Quittieren / Unscharf (wie Taster)
 ALARM_ArmAnyway(int $InstanzID);              // Trotzdem scharf schalten
 ALARM_ReleaseDoor(int $InstanzID);            // Haustür freigeben, Anlage bleibt scharf (ab v1.9.7)
+ALARM_SetPin(int $InstanzID, string $PIN);    // PIN für die Visualisierung setzen, 4 bis 12 Ziffern (ab v1.9.21)
+ALARM_RemovePin(int $InstanzID);              // PIN löschen (ab v1.9.21)
 ALARM_GetStatus(int $InstanzID);              // JSON mit Zustand, Sperren, Zählern
 ALARM_TestNotification(int $InstanzID);       // Test-Push auf allen Wegen
 ALARM_Say(int $InstanzID, string $Text);      // Text über die Ansage-Echos sagen
@@ -374,6 +395,9 @@ APRES_Refresh(int $InstanzID);                // UniFi bzw. FRITZ!Box sofort abf
 APRES_TestUniFi(int $InstanzID);              // UniFi testen: Anzahl Geräte, welches Handy verbunden ist (ab v1.9)
 APRES_MarkForgotten(int $InstanzID);          // Handys im WLAN als vergessen markieren
 APRES_ClearLog(int $InstanzID);               // Anwesenheitsprotokoll leeren (ab v1.8.7)
+APRES_RenewGeoKey(int $InstanzID, string $Person); // neuer Geofence-Schlüssel für eine Person, der alte gilt nicht mehr (ab v1.9.21)
+APRES_SaveCertificate(int $InstanzID);        // Fingerabdruck des UniFi-Zertifikats speichern (ab v1.9.21)
+APRES_RemoveCertificate(int $InstanzID);      // Fingerabdruck löschen (ab v1.9.21)
 
 ASIM_Start(int $InstanzID, bool $Urlaub);
 ASIM_Stop(int $InstanzID);
@@ -390,16 +414,19 @@ ACAM_Capture(int $InstanzID, string $Text, int $Preset);   // Bilderserie per Te
 ACAM_GotoPreset(int $InstanzID, int $Preset);              // Hikvision-Preset anfahren
 ACAM_Test(int $InstanzID, int $Preset);                    // ein Testbild senden
 ACAM_Doorbell(int $InstanzID);                             // Klingel-Bilder schicken
+ACAM_SaveCertificate(int $InstanzID);                      // Fingerabdruck des Kamera-Zertifikats speichern (ab v1.9.21)
+ACAM_RemoveCertificate(int $InstanzID);                    // Fingerabdruck löschen (ab v1.9.21)
 
 AKLG_Ring(int $InstanzID);                                 // Klingeln (Text "bei Skript"), z. B. aus dem VoIP-Skript
 AKLG_RingText(int $InstanzID, string $Text);               // Klingeln mit eigenem Text
+AKLG_StartSetup(int $InstanzID);                           // 10 min lang alle Anrufe anzeigen, um die Rufnummer zu finden (ab v1.9.21)
 AKLG_VoIPRing(int $InstanzID, int $VoIPInstanz);           // aus dem VoIP-Skript: meldet nur, wenn diese VoIP-Instanz eingetragen ist (ab v1.9.6)
 ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit eigenem Text
 ```
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 98 Szenarien (770 Prüfungen), darunter externe Kamera über das Hikvision-Modul, darunter Kamerabilder nur von Meldern im Blick der Kamera, darunter Lüften nachts mit Rollladen auf Lüftungsposition, darunter Rollläden nach Ankunft (Tag/Wochenplan), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 109 Szenarien (897 Prüfungen), darunter Schlüssel und Sperre beim Geofence, Gäste-WLAN, PIN, darunter externe Kamera über das Hikvision-Modul, darunter Kamerabilder nur von Meldern im Blick der Kamera, darunter Lüften nachts mit Rollladen auf Lüftungsposition, darunter Rollläden nach Ankunft (Tag/Wochenplan), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php
@@ -409,7 +436,12 @@ Die Tests ersetzen nicht den Probelauf in deinem Haus. Er ist in `INSTALLATION.m
 
 ## Grenzen
 
-- Eine MAC-Adresse lässt sich fälschen. Das WLAN gibt deshalb nur die Haustür frei, nie die Fenster.
+- Eine MAC-Adresse lässt sich fälschen. Ein Handy im WLAN allein beweist also nicht, dass eine berechtigte Person da ist. Was es trotzdem bewirkt:
+  - **Öffnen der Haustür kurz nach der WLAN-Ankunft** (oder Ankunft in der Eingangsverzögerung): Aus Abwesend wird ganz entschärft, also auch die Fenster. Nachts wird nur die Haustür freigegeben, im Urlaub nichts.
+  - **„Kein Haustür-Alarm, wenn schon jemand zuhause ist“** (abschaltbar) verlässt sich ebenfalls auf das WLAN.
+  - **Automatisch ohne Türöffnen** entschärft die Anlage ab v1.9.21 nur, wenn zusätzlich eine aktuelle Geofence-Meldung derselben Person vorliegt. Ab Werk ist das aus.
+  - Wer mehr Sicherheit will: starkes WLAN-Passwort, Gäste nur ins Gäste-WLAN, bei längerer Abwesenheit den Modus Urlaub nehmen.
+- Die PIN schützt nur die Bedienung in der Visualisierung. Wer an die Symcon-Konsole, an die Taster oder an die Skripte kommt, braucht sie nicht.
 - Auf den Handys muss für das Heimnetz die private bzw. zufällige WLAN-Adresse ausgeschaltet sein.
 - Der Rollladenaktor kennt nur die Position, die er selbst gefahren hat. Ein von außen hochgeschobener Rollladen wird nicht erkannt.
 - Es gibt keine Sirene. Bei Alarm wirken die Lichter, die Alexa-Ansage, die Push-Nachrichten und dein Anruf.

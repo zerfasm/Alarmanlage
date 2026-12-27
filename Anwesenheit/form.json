@@ -75,6 +75,15 @@
                     "caption": "Site (normalerweise „default“)"
                 },
                 {
+                    "type": "ValidationTextBox",
+                    "name": "UniFiSSIDs",
+                    "caption": "Nur diese WLANs (Namen genau wie in UniFi, mit Komma getrennt; leer = alle außer Gäste)"
+                },
+                {
+                    "type": "Label",
+                    "caption": "%UNIFIFILTER%"
+                },
+                {
                     "type": "NumberSpinner",
                     "name": "UniFiInterval",
                     "caption": "Abfragen alle",
@@ -91,6 +100,25 @@
                     "type": "Button",
                     "caption": "UniFi jetzt testen",
                     "onClick": "echo APRES_TestUniFi($id);"
+                },
+                {
+                    "type": "Label",
+                    "caption": "%CERT%"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "Button",
+                            "caption": "Fingerabdruck speichern",
+                            "onClick": "echo APRES_SaveCertificate($id);"
+                        },
+                        {
+                            "type": "Button",
+                            "caption": "Fingerabdruck löschen",
+                            "onClick": "echo APRES_RemoveCertificate($id);"
+                        }
+                    ]
                 }
             ]
         },
@@ -211,7 +239,7 @@
         },
         {
             "type": "Label",
-            "caption": "„Erkennung“: „WLAN mit Geofence“ = wie bisher (zuhause über das WLAN, ein eingetragener Geofence überbrückt nur WLAN-Lücken und meldet „im Umfeld“). „Nur WLAN“ = Geofence dieser Person wird nicht beachtet. „Nur Geofence (ohne WLAN)“ = zuhause/weg allein nach der Geofence-Variable bzw. dem Geofence-WebHook, das WLAN wird nicht beachtet (MAC darf dann leer bleiben, gilt auch bei ausgeschaltetem „Geofence nutzen“). ACHTUNG: Ein Geofence ist nur auf etwa 100 m genau und trennt die beiden Wohnungen nicht. Wer „Nur Geofence“ hat und zur Anwesenheit zählt, macht die Wohnung schon „bewohnt“ und entschärft (bei „Bei Ankunft automatisch entschärfen“), sobald er in die Nähe des Hauses kommt, auch wenn er nur am Haus vorbeifährt oder beim Nachbarn ist."
+            "caption": "„Erkennung“: „WLAN mit Geofence“ = wie bisher (zuhause über das WLAN, ein eingetragener Geofence überbrückt nur WLAN-Lücken und meldet „im Umfeld“). „Nur WLAN“ = Geofence dieser Person wird nicht beachtet. „Nur Geofence (ohne WLAN)“ = zuhause/weg allein nach der Geofence-Variable bzw. dem Geofence-WebHook, das WLAN wird nicht beachtet (MAC darf dann leer bleiben, gilt auch bei ausgeschaltetem „Geofence nutzen“). ACHTUNG: Ein Geofence ist nur auf etwa 100 m genau und trennt die beiden Wohnungen nicht. Wer „Nur Geofence“ hat und zur Anwesenheit zählt, macht die Wohnung schon „bewohnt“, sobald er in die Nähe des Hauses kommt, auch wenn er nur am Haus vorbeifährt oder beim Nachbarn ist. Entschärfen oder die Haustür freigeben kann „Nur Geofence“ allein nie (ab v1.9.21)."
         },
         {
             "type": "Label",
@@ -248,14 +276,19 @@
                     "caption": "Name des WebHooks (/hook/…)"
                 },
                 {
+                    "type": "CheckBox",
+                    "name": "GeoSharedLogin",
+                    "caption": "Gemeinsame Anmeldung noch erlauben (nur für den Übergang; ausschalten, sobald jedes Handy seine eigene Adresse hat)"
+                },
+                {
                     "type": "ValidationTextBox",
                     "name": "GeoUser",
-                    "caption": "Benutzer (in der App gleich eintragen)"
+                    "caption": "Gemeinsamer Benutzer (alt, für neue Handys leer lassen)"
                 },
                 {
                     "type": "PasswordTextBox",
                     "name": "GeoPassword",
-                    "caption": "Passwort (in der App gleich eintragen)"
+                    "caption": "Gemeinsames Passwort (alt, mindestens 12 Zeichen)"
                 },
                 {
                     "type": "ValidationTextBox",
@@ -297,7 +330,7 @@
                 },
                 {
                     "type": "Label",
-                    "caption": "Anreise (Person nähert sich, z. B. zum Vorheizen): In EgiGeoZone eine zweite, große Zone mit genau diesem Namen anlegen (Mittelpunkt dein Haus, Radius etwa 15 000 m). Die App schickt den Zonennamen mit, dasselbe Server-Profil reicht. Sicherer: ein eigenes Server-Profil für diese Zone, dessen Adressen zusätzlich zone=Anreise enthalten (siehe Adresse oben). Betritt eine Person, die zur Anwesenheit dieser Wohnung zählt, die Zone und ist nicht zuhause, geht „Person nähert sich“ an. Aus bei Ankunft (WLAN), beim Verlassen der Zone oder nach der Höchstdauer. Gäste („Nur Türfreigabe“) und nicht zählende Personen lösen nichts aus. Die Anlage wird dadurch NICHT entschärft und die Anwesenheit nicht verändert. Leer = aus."
+                    "caption": "Anreise (Person nähert sich, z. B. zum Vorheizen): In EgiGeoZone eine zweite, große Zone mit genau diesem Namen anlegen (Mittelpunkt dein Haus, Radius etwa 15 000 m). Die App schickt den Zonennamen mit, dasselbe Server-Profil reicht. Sicherer: ein eigenes Server-Profil für diese Zone, dessen Adressen zusätzlich zone=Anreise enthalten (stehen unten bei den Geofence-Adressen je Person). Betritt eine Person, die zur Anwesenheit dieser Wohnung zählt, die Zone und ist nicht zuhause, geht „Person nähert sich“ an. Aus bei Ankunft (WLAN), beim Verlassen der Zone oder nach der Höchstdauer. Gäste („Nur Türfreigabe“) und nicht zählende Personen lösen nichts aus. Die Anlage wird dadurch NICHT entschärft und die Anwesenheit nicht verändert. Leer = aus."
                 },
                 {
                     "type": "ValidationTextBox",
@@ -328,6 +361,14 @@
                     "caption": "Einträge anzeigen",
                     "minimum": 10,
                     "maximum": 500
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "LogDays",
+                    "caption": "Einträge löschen nach (0 = nur nach Anzahl)",
+                    "suffix": "Tagen",
+                    "minimum": 0,
+                    "maximum": 365
                 },
                 {
                     "type": "CheckBox",
@@ -374,6 +415,11 @@
             "code": 202,
             "icon": "inactive",
             "caption": "Bitte Adresse des UniFi-Controllers und API-Schlüssel bzw. Benutzer eintragen"
+        },
+        {
+            "code": 203,
+            "icon": "error",
+            "caption": "„Nur diese WLANs“ geht nicht mit API-Schlüssel: Anmeldung „Lokaler Benutzer“ wählen oder das Feld leeren"
         }
     ]
 }

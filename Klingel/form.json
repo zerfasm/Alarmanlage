@@ -70,7 +70,7 @@
         },
         {
             "type": "Label",
-            "caption": "Tipp: Unter \"Letzter Eintrag Anrufmonitor\" siehst du nach dem Klingeln, welche Rufnummer die Box gemeldet hat."
+            "caption": "Rufnummer der Türsprechanlage finden: Unten \"Einrichtung starten\" drücken und klingeln. \"Letzter Eintrag Anrufmonitor\" zeigt dann 10 Minuten lang jeden Anruf (gewählte Nummern gekürzt). Danach speichert das Modul nur noch Zeilen, die zur Türsprechanlage passen."
         }
     ],
     "actions": [
@@ -78,6 +78,11 @@
             "type": "Button",
             "caption": "Klingeln testen",
             "onClick": "AKLG_Ring($id);"
+        },
+        {
+            "type": "Button",
+            "caption": "Einrichtung starten (10 Minuten)",
+            "onClick": "echo AKLG_StartSetup($id);"
         }
     ],
     "status": [

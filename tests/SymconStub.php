@@ -25,6 +25,7 @@ const VM_UPDATE = 10603;
 const IPS_KERNELSTARTED = 10001;
 const KR_READY = 10103;
 const KL_WARNING = 10206;
+const KL_NOTIFY = 10203;
 const KL_MESSAGE = 10201;
 const VARIABLE_PRESENTATION_SLIDER = '{6B9CAEEC-5958-C223-30F7-BD36569FC57A}';
 const VARIABLE_PRESENTATION_DATE_TIME = '{497C4845-27FA-6E4F-AE37-5D951D3BDBF9}';
@@ -313,6 +314,7 @@ class IPSModule
         return $this->messages;
     }
 
+    protected function ReloadForm() {}
     protected function SetStatus($status) { $this->status = $status; }
     protected function SendDebug($m, $d, $f) { Kernel::$log[] = '[' . $m . '] ' . $d; }
     protected function LogMessage($m, $t) { Kernel::$log[] = 'LOG ' . $m; }
@@ -331,9 +333,9 @@ function IPS_InstanceExists($id) { return isset(Kernel::$objects[$id]) && Kernel
 function IPS_VariableExists($id) { return isset(Kernel::$objects[$id]) && Kernel::$objects[$id]['type'] === OBJECTTYPE_VARIABLE; }
 function IPS_GetInstance($id) { $o = Kernel::$objects[$id]; return ['InstanceStatus' => $o['status'], 'ConnectionID' => $o['parentIO'] ?? 0, 'ModuleInfo' => ['ModuleID' => $o['moduleID']]]; }
 function IPS_GetInstanceList() { return array_keys(array_filter(Kernel::$objects, fn ($o) => $o['type'] === OBJECTTYPE_INSTANCE)); }
-function IPS_SetProperty($id, $name, $value) { Kernel::$objects[$id]['props'][$name] = $value; Kernel::$objects[$id]['changed'] = true; return true; }
+function IPS_SetProperty($id, $name, $value) { if (isset(Kernel::$modules[$id])) { Kernel::$modules[$id]->_setProperty($name, $value); return true; } Kernel::$objects[$id]['props'][$name] = $value; Kernel::$objects[$id]['changed'] = true; return true; }
 function IPS_HasChanges($id) { return !empty(Kernel::$objects[$id]['changed']); }
-function IPS_ApplyChanges($id) { Kernel::$objects[$id]['changed'] = false; Kernel::$objects[$id]['applied'] = (Kernel::$objects[$id]['applied'] ?? 0) + 1; return true; }
+function IPS_ApplyChanges($id) { if (isset(Kernel::$modules[$id])) { Kernel::$modules[$id]->ApplyChanges(); return true; } Kernel::$objects[$id]['changed'] = false; Kernel::$objects[$id]['applied'] = (Kernel::$objects[$id]['applied'] ?? 0) + 1; return true; }
 function IPS_GetVariable($id) { $o = Kernel::$objects[$id]; return ['VariableType' => $o['vtype'], 'VariableProfile' => $o['profile'], 'VariableCustomProfile' => $o['custom'], 'VariableUpdated' => $o['updated'], 'VariableChanged' => $o['vchanged'] ?? $o['updated'], 'VariableCustomAction' => $o['customAction'] ?? 0]; }
 function IPS_GetObject($id) { $o = Kernel::$objects[$id]; return ['ObjectType' => $o['type'], 'ObjectIdent' => $o['ident'], 'ObjectName' => $o['name'], 'ObjectIsHidden' => $o['hidden'] ?? false, 'ObjectPosition' => $o['position'] ?? 0]; }
 
@@ -359,6 +361,7 @@ function IPS_SetPosition($id, $pos) { Kernel::$objects[$id]['position'] = $pos; 
 function IPS_SetHidden($id, $hidden) { Kernel::$objects[$id]['hidden'] = $hidden; return true; }
 function IPS_SetScriptContent($id, $content) { Kernel::$objects[$id]['content'] = $content; return true; }
 function IPS_SetVariableCustomAction($id, $script) { Kernel::$objects[$id]['customAction'] = $script; return true; }
+function IPS_DeleteVariable($id) { unset(Kernel::$objects[$id]); return true; }
 function IPS_DeleteInstance($id) { unset(Kernel::$objects[$id]); return true; }
 function IPS_DeleteCategory($id) { unset(Kernel::$objects[$id]); return true; }
 function IPS_DeleteScript($id, $file) { unset(Kernel::$objects[$id]); return true; }
@@ -396,6 +399,7 @@ function curl_exec($ch)
     foreach (Kernel::$httpReplies as $prefix => $reply) {
         if (strpos($ch->url, $prefix) === 0) {
             $ch->code = $reply[0];
+            $ch->errno = $reply[3] ?? 0;
             if (isset($reply[2]) && isset($ch->options[CURLOPT_HEADERFUNCTION])) {
                 foreach ($reply[2] as $line) {
                     ($ch->options[CURLOPT_HEADERFUNCTION])($ch, $line . "\r\n");
@@ -407,7 +411,8 @@ function curl_exec($ch)
     $ch->code = 200;
     return '{"ok":true}';
 }
-function curl_getinfo($ch, $opt) { return $ch->code ?? 0; }
+function curl_getinfo($ch, $opt) { return $opt === CURLINFO_CERTINFO ? [] : ($ch->code ?? 0); }
+function curl_errno($ch) { return $ch->errno ?? 0; }
 function curl_close($ch) {}
 
 function IPS_GetVariablePresentation($id) { return Kernel::$objects[$id]['presentation'] ?? []; }

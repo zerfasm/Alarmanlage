@@ -492,9 +492,21 @@
                 {
                     "type": "NumberSpinner",
                     "name": "MaxFalseTriggers",
-                    "caption": "Melder sperren nach Auslösungen in Folge (0 = nie)",
+                    "caption": "Melder sperren nach so vielen Alarmen in einer Scharf-Phase (0 = nie)",
                     "minimum": 0,
                     "maximum": 10
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "LockMinutes",
+                    "caption": "Sperre aufheben nach (0 = erst beim Entschärfen)",
+                    "suffix": "Minuten",
+                    "minimum": 0,
+                    "maximum": 240
+                },
+                {
+                    "type": "Label",
+                    "caption": "Risiko: Ein gesperrter Melder löst keinen Alarm aus. Eine Sperre lässt sich auch absichtlich herbeiführen. Halte die Zeit kurz, oder stelle die Sperre auf 0 (nie), wenn deine Melder keine Fehlalarme machen."
                 }
             ]
         },
@@ -612,7 +624,7 @@
                 {
                     "type": "CheckBox",
                     "name": "AutoDisarmArrival",
-                    "caption": "Bei Ankunft automatisch entschärfen: Abwesend scharf wird unscharf, sobald das Handy einer zählenden Person ins WLAN kommt (ohne Türöffnen; nicht Urlaub, Nacht, Gastmodus, Alarm)"
+                    "caption": "Bei Ankunft automatisch entschärfen (ohne Türöffnen): nur wenn das Handy einer zählenden Person frisch ins WLAN kommt UND ihr Geofence „zuhause“ meldet, beides im Ankunftsfenster (nicht Urlaub, Nacht, Gastmodus, Alarm)"
                 },
                 {
                     "type": "CheckBox",
@@ -887,6 +899,14 @@
                     "maximum": 200
                 },
                 {
+                    "type": "NumberSpinner",
+                    "name": "LogDays",
+                    "caption": "Einträge löschen nach (0 = nur nach Anzahl)",
+                    "suffix": "Tagen",
+                    "minimum": 0,
+                    "maximum": 365
+                },
+                {
                     "type": "CheckBox",
                     "name": "LogDetails",
                     "caption": "Mit Details (Einstellungen, Automatik-Hinweise). Aus: nur Alarm, scharf/unscharf, Störungen, Kamera"
@@ -943,7 +963,7 @@
                 {
                     "type": "CheckBox",
                     "name": "ShowSettings",
-                    "caption": "Einstellungen in der App zeigen (aus: Ordner ausgeblendet, per Skript weiter änderbar)"
+                    "caption": "Einstellungen in der App zeigen (ab Werk aus: Wer die App öffnet, könnte sie sonst ändern. Per Skript bleiben sie änderbar)"
                 }
             ]
         },
@@ -1136,6 +1156,11 @@
                     "type": "CheckBox",
                     "name": "AlexaDisarm",
                     "caption": "Ausschalten per Alexa erlauben (nur mit Sprachcode)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "PinAllowAlexa",
+                    "caption": "Auch dann per Alexa ausschalten, wenn unten eine PIN gesetzt ist (es gilt nur der Sprachcode von Alexa)"
                 }
             ]
         }
@@ -1155,6 +1180,40 @@
             "type": "Button",
             "caption": "Ansage testen",
             "onClick": "ALARM_Say($id, 'Test der Alarmanlage.');"
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "PIN für die Visualisierung (optional)",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "%PIN%"
+                },
+                {
+                    "type": "Label",
+                    "caption": "Mit PIN erscheint in der Visualisierung das Feld „PIN eingeben“. Solange die Anlage scharf ist, brauchen Quittieren, Unscharf, ein anderer Modus, „Trotzdem scharf“ und „Haustür freigeben“ die PIN, und Einstellungen sind gesperrt. Nach 5 falschen Eingaben ist das Feld 5 Minuten gesperrt. Taster, automatisches Entschärfen und eigene Skripte brauchen keine PIN. Die PIN wird nur als Prüfwert gespeichert und lässt sich nicht anzeigen."
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "PasswordTextBox",
+                            "name": "PinNew",
+                            "caption": "Neue PIN (4 bis 12 Ziffern)"
+                        },
+                        {
+                            "type": "Button",
+                            "caption": "PIN speichern",
+                            "onClick": "echo ALARM_SetPin($id, $PinNew);"
+                        },
+                        {
+                            "type": "Button",
+                            "caption": "PIN löschen",
+                            "onClick": "echo ALARM_RemovePin($id);"
+                        }
+                    ]
+                }
+            ]
         }
     ],
     "status": [

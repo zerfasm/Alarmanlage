@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/SettingsTrait.php';
 require_once __DIR__ . '/../libs/LockTrait.php';
+require_once __DIR__ . '/../libs/LogTrait.php';
+require_once __DIR__ . '/../libs/CertTrait.php';
 
 /**
  * Anwesenheit über das WLAN: UniFi-Controller (ab v1.9) oder FRITZ!Box (Modul "FritzBox" von Nall-chan).
@@ -35,12 +37,19 @@ class Anwesenheit extends IPSModule
 {
     use SettingsTrait;
     use LockTrait;
+    use LogTrait;
+    use CertTrait;
 
     /** Meldungen an die Alarmzentrale, die erst nach dem Lösen der Sperre verschickt werden (ab v1.9.5). */
     private array $alarmQueue = [];
 
     private const SOURCE_FRITZ = 0;
     private const SOURCE_UNIFI = 1;
+    private const MIN_PASSWORD = 12;
+    private const MAX_SENDERS = 50;
+    private const MAX_REPORT_AGE = 600;
+    private const SSID_ERROR = '„Nur diese WLANs“ geht nicht mit API-Schlüssel, weil UniFi dort kein WLAN je Gerät angibt. Bitte Anmeldung „Lokaler Benutzer“ wählen oder das Feld leeren.';
+    private const NO_GUEST_INFO = 'Der Controller liefert keine Angabe, welche Geräte Gäste sind. Geräte im Gäste-WLAN lassen sich deshalb nicht ausschließen.';
     private const UNIFI_API = '/proxy/network/integration/v1';
     private const WEBHOOK_CONTROL = '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}';
     private const CONNECT_CONTROL = '{9486D575-BE8C-4ED8-B5B5-20930E26DE6F}';
@@ -59,6 +68,8 @@ class Anwesenheit extends IPSModule
         $this->RegisterPropertyString('UniFiUser', '');
         $this->RegisterPropertyString('UniFiPassword', '');
         $this->RegisterPropertyString('UniFiSite', 'default');
+        // Ab v1.9.21: nur Geräte in diesen WLANs zählen (leer = alle außer Gäste)
+        $this->RegisterPropertyString('UniFiSSIDs', '');
         $this->RegisterPropertyInteger('UniFiInterval', 15);
         $this->RegisterPropertyBoolean('FritzReserve', true);
 
@@ -74,21 +85,34 @@ class Anwesenheit extends IPSModule
         $this->RegisterPropertyString('GeoHookName', 'alarmanlage-geo');
         $this->RegisterPropertyString('GeoUser', '');
         $this->RegisterPropertyString('GeoPassword', '');
+        // Ab v1.9.21: gemeinsame Anmeldung nur noch als Übergang, jede Person hat einen eigenen Schlüssel
+        $this->RegisterPropertyBoolean('GeoSharedLogin', true);
         $this->RegisterPropertyString('GeoZone', '');
         $this->RegisterAttributeString('HookGeo', '{}');
         $this->RegisterAttributeString('HookRegistered', '');
         $this->RegisterAttributeString('HookFails', '{}');
+        // Ab v1.9.21
+        $this->RegisterAttributeString('CertPins', '{}');
+        $this->RegisterAttributeString('GeoKeys', '{}');
+        $this->RegisterAttributeInteger('GeoShortUntil', -1);
+        $this->RegisterAttributeString('GeoShortHash', '');
+        $this->RegisterAttributeString('GeoSharedSeen', '{}');
+        $this->RegisterAttributeString('HookLast', '{}');
+        $this->RegisterAttributeString('HookNoise', '{}');
         // Ab v1.9.11: Anreise-Zone ("Person nähert sich")
         $this->RegisterPropertyString('ApproachZone', 'Anreise');
         $this->RegisterPropertyInteger('ApproachTimeout', 60);
         $this->RegisterAttributeString('Approach', '{}');
 
         $this->RegisterPropertyInteger('LogSize', 100);
+        $this->RegisterPropertyInteger('LogDays', 14);
         $this->RegisterPropertyBoolean('LogWlan', true);
         $this->RegisterPropertyBoolean('LogToAlarm', true);
 
         $this->RegisterAttributeString('PersonState', '{}');
         $this->RegisterAttributeString('Log', '[]');
+        $this->RegisterAttributeString('LogPurged', '');
+        $this->RegisterAttributeBoolean('LogCleaned', false);
         $this->RegisterAttributeInteger('LastConnection', -1);
         $this->RegisterAttributeString('LastSource', '');
         // Ab v1.9.10: Zeitpunkt der letzten Auswertung mit Daten der eigentlichen Quelle (nicht Reserve)
@@ -99,6 +123,8 @@ class Anwesenheit extends IPSModule
         $this->RegisterAttributeString('UniFiSiteId', '');
         $this->RegisterAttributeString('UniFiCookie', '');
         $this->RegisterAttributeString('UniFiCsrf', '');
+        // Ab v1.9.21: letzte Abfrage: liefert der Controller eine Gast-Angabe, welche Handys zählen nicht (MAC => Grund)
+        $this->RegisterAttributeString('UniFiFilter', '{}');
 
         $this->RegisterProfileOK('APRES.Verbindung');
         if (!IPS_VariableProfileExists('APRES.Minuten')) {
@@ -132,7 +158,11 @@ class Anwesenheit extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+        $existing = !in_array($this->ReadAttributeString('SettingsSeed'), ['', '{}', '[]'], true);
         $this->MaintainSettings(300);
+        $this->MaintainGeoKeys();
+        $this->CleanOldLog();
+        $this->PurgeLog(true);
         $this->RenderLog();
 
         // Update von v1.8.x: Variablen gibt es schon, nur Name anpassen bzw. neu anlegen
@@ -161,6 +191,7 @@ class Anwesenheit extends IPSModule
             return;
         }
         $this->MaintainHook();
+        $this->PrepareSharedLogin($existing);
         if (trim($this->ReadPropertyString('ApproachZone')) === '' && $this->ReadApproach() !== []) {
             $this->WriteApproach([]);
             $this->AddLog('Anreise-Zone abgeschaltet: „Person nähert sich“ aus', 'approach');
@@ -206,6 +237,15 @@ class Anwesenheit extends IPSModule
                 $this->SetTimerInterval('Poll', 0);
                 return;
             }
+            if ($this->SsidFilterUnusable()) {
+                // Nicht still alle Geräte zählen: Quelle gilt als gestört, bis die Einstellung stimmt.
+                $this->SetStatus(203);
+                $this->SetTimerInterval('Evaluate', 0);
+                $this->SetTimerInterval('Poll', 0);
+                $this->WriteAttributeString('UniFiError', self::SSID_ERROR);
+                $this->Evaluate([]);
+                return;
+            }
             $this->SetStatus(102);
             $this->SetTimerInterval('Evaluate', 15 * 1000);
             $this->SetPollTimer();
@@ -241,6 +281,7 @@ class Anwesenheit extends IPSModule
         switch ($Ident) {
             case 'Evaluate':
                 $this->Evaluate([]);
+                $this->PurgeLog();
                 break;
             case 'Poll':
                 $this->PollUniFi();
@@ -302,24 +343,47 @@ class Anwesenheit extends IPSModule
         if (!$this->UniFiConfigured()) {
             return 'Bitte Adresse des UniFi-Controllers und API-Schlüssel (bzw. Benutzer und Passwort) eintragen und „Änderungen übernehmen“ drücken.';
         }
-        [$ok, $macs, $error, $total] = $this->FetchUniFi();
+        [$ok, $macs, $error, $total, $filter] = $this->FetchUniFi();
         if (!$ok) {
             return 'UniFi-Abfrage fehlgeschlagen: ' . $error;
         }
-        $this->StoreUniFi($macs);
-        $lines = ['UniFi OK: ' . $total . ' Geräte verbunden.'];
+        $this->StoreUniFi($macs, $filter);
+        $excluded = $filter['excluded'];
+        $lines = ['UniFi OK: ' . $total . ' Geräte verbunden' . (count($excluded) > 0 ? ', davon ' . count($excluded) . ' nicht gezählt (Gast oder anderes WLAN)' : '') . '.'];
+        if (!$filter['guestInfo']) {
+            $lines[] = self::NO_GUEST_INFO;
+        }
         foreach ($this->GetPersonList() as $p) {
             if ($p['geoOnly']) {
                 $lines[] = $p['name'] . ': nur Geofence, WLAN wird nicht beachtet';
                 continue;
             }
-            $lines[] = $p['name'] . ' (' . $this->FormatMac($p['mac']) . '): ' . (in_array($p['mac'], $macs, true) ? 'im WLAN' : 'nicht verbunden');
+            $lines[] = $p['name'] . ' (' . $this->FormatMac($p['mac']) . '): ' . (in_array($p['mac'], $macs, true) ? 'im WLAN' : (isset($excluded[$p['mac']]) ? 'verbunden, zählt aber nicht: ' . $excluded[$p['mac']] : 'nicht verbunden'));
         }
-        if (count($this->GetPersonList()) > 0 && count(array_intersect(array_column($this->GetPersonList(), 'mac'), $macs)) === 0) {
+        if (count($this->GetPersonList()) > 0 && count(array_intersect(array_column($this->GetPersonList(), 'mac'), array_merge($macs, array_map('strval', array_keys($excluded))))) === 0) {
             $lines[] = 'Hinweis: Kein Handy gefunden. Prüfe die MAC-Adressen und ob am Handy die „private/zufällige WLAN-Adresse“ für dein WLAN ausgeschaltet ist.';
         }
         $this->Evaluate([]);
         return implode("\n", $lines);
+    }
+
+    /** Zertifikat des UniFi-Controllers lesen und seinen Fingerabdruck speichern (Knopf im Formular). */
+    public function SaveCertificate(): string
+    {
+        if (trim($this->ReadPropertyString('UniFiHost')) === '') {
+            return 'Bitte zuerst die Adresse des Controllers eintragen und „Änderungen übernehmen“ drücken.';
+        }
+        $text = $this->StoreCertificates([$this->UniFiBase()]);
+        $this->ReloadForm();
+        return $text;
+    }
+
+    /** Gespeicherten Fingerabdruck löschen: Das Zertifikat wird dann nicht mehr geprüft. */
+    public function RemoveCertificate(): string
+    {
+        $this->WriteAttributeString('CertPins', '{}');
+        $this->ReloadForm();
+        return 'Fingerabdruck gelöscht. Das Zertifikat wird nicht mehr geprüft.';
     }
 
     /**
@@ -342,6 +406,9 @@ class Anwesenheit extends IPSModule
                 'forgotten'   => $s['forgotten'],
                 'lastArrival' => $s['lastArrival'],
                 'geofence'    => $this->ReadGeofence($p),
+                'geoOnly'     => $p['geoOnly'],
+                'geofenceAt'  => $this->GeofenceHomeSince($p),
+                'sharedLogin' => $this->GeofenceByShared($p),
                 'zoneUntil'   => (int) ($s['zoneUntil'] ?? 0) > time() ? (int) $s['zoneUntil'] : 0
             ];
         }
@@ -751,10 +818,32 @@ class Anwesenheit extends IPSModule
         $this->WithLock('Protokoll', function () use ($text, $category) {
             $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
             array_unshift($log, [time(), $text, $category]);
-            $log = array_slice($log, 0, 500);
+            $log = $this->RecentLog(array_slice($log, 0, 500));
             $this->WriteAttributeString('Log', json_encode($log));
             $this->SendDebug('Protokoll', $text, 0);
             $this->RenderLog();
+        }, 5000);
+    }
+
+    /**
+     * Ab v1.9.21 einmal beim Update: Bis v1.9.20 standen alle Angaben der Geofence-App im Protokoll, je nach App
+     * auch Standort und Gerätekennung. Sie werden aus den vorhandenen Einträgen entfernt.
+     */
+    private function CleanOldLog(): void
+    {
+        if ($this->ReadAttributeBoolean('LogCleaned')) {
+            return;
+        }
+        $this->WriteAttributeBoolean('LogCleaned', true);
+        $this->WithLock('Protokoll', function () {
+            $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
+            foreach ($log as &$row) {
+                if (strpos((string) ($row[1] ?? ''), 'Geofence-Aufruf') === 0) {
+                    $row[1] = preg_replace(['/Gerät „.*?“ keiner Person/us', '/[ (:]*\b(GET|POST|HEAD|PUT) .*$/us'], ['Gerät keiner Person', ''], (string) $row[1]);
+                }
+            }
+            unset($row);
+            $this->WriteAttributeString('Log', json_encode($log));
         }, 5000);
     }
 
@@ -866,6 +955,9 @@ class Anwesenheit extends IPSModule
         if (!$this->IsUniFi()) {
             return [$this->CheckFritz(), 'FRITZ!Box'];
         }
+        if ($this->SsidFilterUnusable()) {
+            return [false, 'UniFi'];
+        }
         if ($this->UniFiFresh()) {
             return [true, 'UniFi'];
         }
@@ -934,6 +1026,30 @@ class Anwesenheit extends IPSModule
             return (bool) GetValue($vid);
         }
         return $this->HookState((string) $p['mac']);
+    }
+
+    /**
+     * Ab v1.9.21: Zeitpunkt der Geofence-Meldung "zuhause", solange sie gilt, sonst 0. Zweiter Nachweis für
+     * "Bei Ankunft automatisch entschärfen". Zählt nur, wenn der Geofence dieser Person genutzt wird.
+     */
+    private function GeofenceHomeSince(array $p): int
+    {
+        if ($p['geoOnly'] || $p['detect'] !== 0 || !$this->Cfg('UseGeofence') || $this->ReadGeofence($p) !== true) {
+            return 0;
+        }
+        if ($p['geofence'] > 0 && IPS_VariableExists($p['geofence'])) {
+            return (int) IPS_GetVariable($p['geofence'])['VariableUpdated'];
+        }
+        $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
+        // Eine Meldung mit der alten gemeinsamen Anmeldung beweist nicht, von wem sie kommt.
+        return ($hook[$p['mac']][2] ?? false) === true ? (int) $hook[$p['mac']][1] : 0;
+    }
+
+    /** Kam die letzte WebHook-Meldung "zuhause" mit der alten gemeinsamen Anmeldung? Dann zählt sie nicht als Nachweis. */
+    private function GeofenceByShared(array $p): bool
+    {
+        $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
+        return $p['geofence'] <= 0 && !empty($hook[$p['mac']][0]) && ($hook[$p['mac']][2] ?? false) !== true;
     }
 
     // ---------------------------------------------------------------- Geofence-WebHook (v1.9.3)
@@ -1033,14 +1149,12 @@ class Anwesenheit extends IPSModule
     }
 
     /**
-     * Aufruf der Geofence-App (EgiGeoZone, aber auch andere): GET oder POST, Parameter im Formular-Body,
-     * als JSON oder in der Adresse. Jeder Aufruf landet im Protokoll, auch fehlerhafte.
-     * Zuordnung: Parameter person=Name (in der Adresse) oder Geräte-ID (Spalte "Geofence-Gerät").
-     * Richtung: event=enter/exit (in der Adresse) oder entry=1/0 bzw. enter/exit/trigger aus der App.
+     * Aufruf der Geofence-App. Ab v1.9.21 hat jede Person einen eigenen Schlüssel (key=… in der Adresse), der nur
+     * für diese Person gilt. Die gemeinsame Anmeldung mit Benutzer und Passwort geht für vorhandene Handys
+     * weiter, solange sie im Formular erlaubt ist. Ins Protokoll kommen nur Person, Zone und Richtung.
      */
     protected function ProcessHookData()
     {
-        $method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
         $data = array_merge(is_array($_POST) ? $_POST : [], is_array($_GET) ? $_GET : []);
         $raw = @file_get_contents('php://input');
         if (is_string($raw) && $raw !== '') {
@@ -1052,83 +1166,32 @@ class Anwesenheit extends IPSModule
                 $data = array_merge(is_array($form) ? $form : [], $data);
             }
         }
-        $shown = $data;
-        unset($shown['password'], $shown['pw']);
-        $detail = $method . ' ' . $this->ShortParams($shown);
 
-        $user = (string) $this->ReadPropertyString('GeoUser');
-        $pass = (string) $this->ReadPropertyString('GeoPassword');
-        if ($user === '' || $pass === '') {
-            http_response_code(403);
-            echo 'Bitte im Modul Anwesenheit Benutzer und Passwort für den Geofence eintragen.';
-            $this->AddLog('Geofence-Aufruf abgelehnt: im Modul sind Benutzer/Passwort nicht eingetragen (' . $detail . ')', 'fault');
-            return;
-        }
-        // Ab v1.9.5: Nach 5 Fehlversuchen in 10 Minuten ist der WebHook 15 Minuten gesperrt (gegen Passwort-Raten).
-        $fails = json_decode($this->ReadAttributeString('HookFails'), true) ?: [];
-        $now = time();
-        if ((int) ($fails['until'] ?? 0) > $now) {
-            http_response_code(429);
-            echo 'Zu viele Fehlversuche, bitte später erneut.';
-            return;
-        }
-        // Zeitkonstanter Vergleich, damit sich das Passwort nicht über die Antwortzeit erraten lässt.
-        if (!hash_equals($user, (string) ($_SERVER['PHP_AUTH_USER'] ?? '')) || !hash_equals($pass, (string) ($_SERVER['PHP_AUTH_PW'] ?? ''))) {
-            header('WWW-Authenticate: Basic Realm="Alarmanlage Geofence"');
-            http_response_code(401);
-            echo 'Anmeldung erforderlich';
-            if ((int) ($fails['first'] ?? 0) < $now - 600) {
-                $fails = ['n' => 0, 'first' => $now, 'until' => 0];
-            }
-            $fails['n'] = (int) ($fails['n'] ?? 0) + 1;
-            $sent = isset($_SERVER['PHP_AUTH_USER']) ? 'Benutzer „' . $_SERVER['PHP_AUTH_USER'] . '“ oder Passwort falsch' : 'ohne Anmeldung';
-            if ($fails['n'] >= 5) {
-                $fails['until'] = $now + 900;
-                $this->AddLog('Geofence-WebHook 15 min gesperrt: ' . $fails['n'] . ' Fehlversuche in 10 min (zuletzt ' . $sent . ')', 'fault');
-            } elseif ($fails['n'] <= 2) {
-                // Nur die ersten Fehlversuche einzeln, damit Fehlaufrufe das Protokoll nicht fluten.
-                $this->AddLog('Geofence-Aufruf abgelehnt: ' . $sent . ' (' . $detail . ')', 'fault');
-            }
-            $this->WriteAttributeString('HookFails', json_encode($fails));
-            return;
-        }
-        if (($fails['n'] ?? 0) > 0) {
-            $this->WriteAttributeString('HookFails', '{}');
-        }
-
-        // Person
-        $person = null;
-        $wantedName = trim((string) ($data['person'] ?? ''));
-        $device = trim((string) ($data['device'] ?? ($data['geraet'] ?? '')));
-        foreach ($this->GetPersonList() as $p) {
-            if ($wantedName !== '' && strcasecmp($wantedName, $p['name']) === 0) {
-                $person = $p;
-                break;
-            }
-            if ($wantedName === '' && $device !== '' && $p['geoDevice'] !== '' && strcasecmp($device, $p['geoDevice']) === 0) {
-                $person = $p;
-                break;
-            }
-        }
+        [$person, $personal] = $this->AuthorizeHook($data);
         if ($person === null) {
-            http_response_code(200);
-            echo 'Nicht zugeordnet: person=Name in der Adresse angeben oder Geräte-ID in der Personenliste eintragen.';
-            $this->AddLog('Geofence-Aufruf ohne Zuordnung (' . ($wantedName !== '' ? 'Person „' . $wantedName . '“ unbekannt' : 'Gerät „' . $device . '“ keiner Person zugeordnet') . '): ' . $detail, 'fault');
+            return; // Antwort und Protokoll sind schon geschrieben
+        }
+        if (!$personal) {
+            $this->NoteSharedLogin($person);
+        } else {
+            $this->ForgetSharedLogin($person);
+        }
+        if (!$this->HookIsCurrent($person, $data)) {
             return;
         }
 
         // Ab v1.9.11: Anreise-Zone ("Person nähert sich"), unabhängig von "Nur diese Zone"
         if ($this->IsApproachCall($data)) {
-            $this->HandleApproachCall($person, $data, $detail);
+            $this->HandleApproachCall($person, $data);
             return;
         }
 
         // Zone (optional prüfen)
-        $zone = trim((string) ($data['name'] ?? ($data['zone'] ?? '')));
+        $zone = $this->HookZone($data);
         $wantedZone = trim($this->ReadPropertyString('GeoZone'));
         if ($wantedZone !== '' && $zone !== '' && strcasecmp($wantedZone, $zone) !== 0) {
             echo 'Andere Zone, ignoriert.';
-            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone „' . $zone . '“ ist nicht „' . $wantedZone . '“, ignoriert (' . $detail . ')', 'hook');
+            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone „' . $this->ShortZone($zone) . '“ ist nicht „' . $wantedZone . '“, ignoriert', 'hook');
             return;
         }
 
@@ -1137,19 +1200,19 @@ class Anwesenheit extends IPSModule
         if ($inside === null) {
             http_response_code(200);
             echo 'Betreten/Verlassen nicht erkannt: event=enter bzw. event=exit an die Adresse anhängen.';
-            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Betreten/Verlassen nicht erkannt (' . $detail . ')', 'fault');
+            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Betreten/Verlassen nicht erkannt', 'fault');
             return;
         }
 
-        $first = $this->WithLock('Anwesenheit', function () use ($person, $inside) {
+        $first = $this->WithLock('Anwesenheit', function () use ($person, $inside, $personal) {
             $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
             $hook = is_array($hook) ? $hook : [];
             $first = !isset($hook[$person['mac']]);
-            $hook[$person['mac']] = [$inside, time()];
+            $hook[$person['mac']] = [$inside, time(), $personal];
             $this->WriteAttributeString('HookGeo', json_encode($hook));
             return $first;
         });
-        $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone ' . ($zone !== '' ? '„' . $zone . '“ ' : '') . ($inside ? 'betreten' : 'verlassen') . ' (' . $detail . ')', 'hook');
+        $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone ' . ($zone !== '' ? '„' . $this->ShortZone($zone) . '“ ' : '') . ($inside ? 'betreten' : 'verlassen'), 'hook');
         echo 'OK: ' . $person['name'] . ' ' . ($inside ? 'im Umfeld' : 'nicht im Umfeld');
         if ($first) {
             $this->MaintainVariable('U' . $person['mac'], $person['name'] . ' im Umfeld', VARIABLETYPE_BOOLEAN, '~Presence', 250, true);
@@ -1182,7 +1245,7 @@ class Anwesenheit extends IPSModule
         return false;
     }
 
-    private function HandleApproachCall(array $person, array $data, string $detail): void
+    private function HandleApproachCall(array $person, array $data): void
     {
         $name = $person['name'];
         $zone = trim($this->ReadPropertyString('ApproachZone'));
@@ -1190,10 +1253,10 @@ class Anwesenheit extends IPSModule
         if ($inside === null) {
             http_response_code(200);
             echo 'Betreten/Verlassen nicht erkannt: event=enter bzw. event=exit an die Adresse anhängen.';
-            $this->AddLog('Geofence-Aufruf ' . $name . ' (Anreise-Zone „' . $zone . '“): Betreten/Verlassen nicht erkannt (' . $detail . ')', 'fault');
+            $this->AddLog('Geofence-Aufruf ' . $name . ' (Anreise-Zone „' . $zone . '“): Betreten/Verlassen nicht erkannt', 'fault');
             return;
         }
-        $this->AddLog('Geofence-Aufruf ' . $name . ': Anreise-Zone „' . $zone . '“ ' . ($inside ? 'betreten' : 'verlassen') . ' (' . $detail . ')', 'hook');
+        $this->AddLog('Geofence-Aufruf ' . $name . ': Anreise-Zone „' . $zone . '“ ' . ($inside ? 'betreten' : 'verlassen'), 'hook');
         $answer = $this->WithLock('Anwesenheit', function () use ($person, $inside, $name) {
             $now = time();
             $state = $this->GetState();
@@ -1305,27 +1368,417 @@ class Anwesenheit extends IPSModule
         return null;
     }
 
-    private function ShortParams(array $data): string
+    /** Zonenname aus dem Aufruf. */
+    private function HookZone(array $data): string
     {
-        $parts = [];
-        foreach ($data as $k => $v) {
-            $parts[] = $k . '=' . (is_scalar($v) ? (string) $v : json_encode($v));
+        $zone = $data['name'] ?? ($data['zone'] ?? '');
+        return is_scalar($zone) ? trim((string) $zone) : '';
+    }
+
+    private function ShortZone(string $zone): string
+    {
+        return mb_strlen($zone) > 40 ? mb_substr($zone, 0, 40) . '…' : $zone;
+    }
+
+    // ---------------------------------------------------------------- Zugang zum WebHook (v1.9.21)
+
+    /**
+     * Wer ruft auf? Ergebnis: [Person oder null, mit eigenem Schlüssel]. Bei null ist die Antwort schon geschrieben.
+     * Ein gültiger Schlüssel gilt immer, auch wenn der Absender wegen Fehlversuchen gesperrt ist.
+     */
+    private function AuthorizeHook(array $data): array
+    {
+        $wantedName = is_scalar($data['person'] ?? null) ? trim((string) $data['person']) : '';
+        $key = is_scalar($data['key'] ?? null) ? trim((string) $data['key']) : '';
+        if ($key !== '') {
+            $person = $this->PersonByKey($key);
+            if ($person !== null) {
+                if ($wantedName !== '' && strcasecmp($wantedName, $person['name']) !== 0) {
+                    http_response_code(403);
+                    echo 'Dieser Schlüssel gilt nicht für die angegebene Person.';
+                    $this->LogRejected('Geofence-Aufruf abgelehnt: Schlüssel von ' . $person['name'] . ' mit anderem Namen benutzt', 10);
+                    return [null, false];
+                }
+                return [$person, true];
+            }
         }
-        $text = implode(', ', $parts);
-        return $text === '' ? 'ohne Daten' : (strlen($text) > 300 ? substr($text, 0, 300) . ' …' : $text);
+
+        $sender = $this->HookSender();
+        if ($this->SenderLocked($sender)) {
+            http_response_code(429);
+            echo 'Zu viele Fehlversuche, bitte später erneut.';
+            return [null, false];
+        }
+        $hasLogin = isset($_SERVER['PHP_AUTH_USER']) && (string) $_SERVER['PHP_AUTH_USER'] !== '';
+        if ($key === '' && !$hasLogin) {
+            if ($this->SharedLoginError() === '') {
+                header('WWW-Authenticate: Basic Realm="Alarmanlage Geofence"');
+            }
+            http_response_code(401);
+            echo 'Schlüssel fehlt: die vollständige Adresse aus der Instanz Anwesenheit verwenden.';
+            // Zählt nicht als Fehlversuch: Apps und Browser fragen oft erst ohne Anmeldung an.
+            $this->LogRejected('Geofence-Aufruf abgelehnt: ohne Schlüssel und ohne Anmeldung', 1);
+            return [null, false];
+        }
+        if ($key === '') {
+            $error = $this->SharedLoginError();
+            if ($error !== '') {
+                http_response_code(403);
+                echo $error;
+                $this->LogRejected('Geofence-Aufruf abgelehnt: ' . $error, 2);
+                return [null, false];
+            }
+            // Zeitkonstanter Vergleich, damit sich das Passwort nicht über die Antwortzeit erraten lässt.
+            $userOk = hash_equals($this->ReadPropertyString('GeoUser'), (string) $_SERVER['PHP_AUTH_USER']);
+            $passOk = hash_equals($this->ReadPropertyString('GeoPassword'), (string) ($_SERVER['PHP_AUTH_PW'] ?? ''));
+            if ($userOk && $passOk) {
+                $this->ClearFails($sender);
+                return [$this->PersonFromData($data, $wantedName), false];
+            }
+            header('WWW-Authenticate: Basic Realm="Alarmanlage Geofence"');
+        }
+        http_response_code(401);
+        echo $key !== '' ? 'Schlüssel unbekannt' : 'Anmeldung erforderlich';
+        $this->CountFail($sender, $key !== '' ? 'Schlüssel unbekannt' : 'Benutzer oder Passwort falsch');
+        return [null, false];
+    }
+
+    /** Gemeinsame Anmeldung: Person über person=Name oder die Geräte-ID der Personenliste. */
+    private function PersonFromData(array $data, string $wantedName): ?array
+    {
+        $device = $data['device'] ?? ($data['geraet'] ?? '');
+        $device = is_scalar($device) ? trim((string) $device) : '';
+        foreach ($this->GetPersonList() as $p) {
+            if ($wantedName !== '' ? strcasecmp($wantedName, $p['name']) === 0 : ($device !== '' && $p['geoDevice'] !== '' && strcasecmp($device, $p['geoDevice']) === 0)) {
+                return $p;
+            }
+        }
+        http_response_code(200);
+        echo 'Nicht zugeordnet: die Adresse mit dem Schlüssel der Person verwenden.';
+        if ($wantedName === '') {
+            $this->SendDebug('Geofence', 'Geräte-ID ohne Zuordnung: ' . $device, 0);
+        }
+        $this->LogRejected('Geofence-Aufruf ohne Zuordnung (' . ($wantedName !== '' ? 'Name nicht in der Personenliste' : 'Gerät keiner Person zugeordnet, Geräte-ID steht im Debug') . ')', 5);
+        return null;
+    }
+
+    /** Schlüssel je Person: MAC => [Name, Schlüssel]. */
+    private function GeoKeys(): array
+    {
+        $keys = json_decode($this->ReadAttributeString('GeoKeys'), true);
+        return is_array($keys) ? $keys : [];
+    }
+
+    /** Beim Übernehmen: neue Personen bekommen einen Schlüssel, vorhandene behalten ihren (auch mit neuer MAC). */
+    private function MaintainGeoKeys(): void
+    {
+        $old = $this->GeoKeys();
+        $byName = [];
+        foreach ($old as [$name, $key]) {
+            $byName[mb_strtolower($name)] = $key;
+        }
+        $new = [];
+        $used = [];
+        foreach ($this->GetPersonList() as $p) {
+            $key = $old[$p['mac']][1] ?? ($byName[mb_strtolower($p['name'])] ?? '');
+            if ($key === '' || in_array($key, $used, true)) {
+                $key = $this->NewGeoKey();
+            }
+            $used[] = $key;
+            $new[$p['mac']] = [$p['name'], $key];
+        }
+        if ($new !== $old) {
+            $this->WriteAttributeString('GeoKeys', json_encode((object) $new));
+        }
+    }
+
+    private function NewGeoKey(): string
+    {
+        return bin2hex(random_bytes(24));
+    }
+
+    private function PersonByKey(string $key): ?array
+    {
+        $keys = $this->GeoKeys();
+        $found = null;
+        foreach ($this->GetPersonList() as $p) {
+            $own = (string) ($keys[$p['mac']][1] ?? '');
+            if ($own !== '' && hash_equals($own, $key)) {
+                $found = $p;
+            }
+        }
+        return $found;
+    }
+
+    /** Neuen Schlüssel für eine Person erzeugen (Name aus der Personenliste), der alte gilt sofort nicht mehr. */
+    public function RenewGeoKey(string $Person): string
+    {
+        foreach ($this->GetPersonList() as $p) {
+            if (strcasecmp(trim($Person), $p['name']) !== 0) {
+                continue;
+            }
+            $keys = $this->GeoKeys();
+            $keys[$p['mac']] = [$p['name'], $this->NewGeoKey()];
+            $this->WriteAttributeString('GeoKeys', json_encode((object) $keys));
+            $this->AddLog('Neuer Geofence-Schlüssel für ' . $p['name'] . ', der alte gilt nicht mehr', 'info');
+            $this->ReloadForm();
+            return 'Neuer Schlüssel für ' . $p['name'] . '. Bitte die neuen Adressen in der App auf dem Handy eintragen.';
+        }
+        return 'Person nicht gefunden. Bitte erst „Änderungen übernehmen“ drücken.';
+    }
+
+    /** Darf die gemeinsame Anmeldung benutzt werden? Leer = ja, sonst der Grund. */
+    private function SharedLoginError(): string
+    {
+        $pass = $this->ReadPropertyString('GeoPassword');
+        if (!$this->ReadPropertyBoolean('GeoSharedLogin') || $this->ReadPropertyString('GeoUser') === '' || $pass === '') {
+            return 'Die gemeinsame Anmeldung ist nicht eingerichtet. Bitte die Adresse mit dem Schlüssel der Person verwenden.';
+        }
+        if (mb_strlen($pass) < self::MIN_PASSWORD && $this->ReadAttributeInteger('GeoShortUntil') <= time()) {
+            return 'Das gemeinsame Passwort ist kürzer als ' . self::MIN_PASSWORD . ' Zeichen und gilt nicht mehr. Bitte die Adresse mit dem Schlüssel der Person verwenden.';
+        }
+        return '';
+    }
+
+    /**
+     * Einmal beim Update auf v1.9.21: Ein vorhandenes kurzes Passwort gilt noch 30 Tage, damit die Handys nicht
+     * sofort ausfallen. Neue Instanzen und später geänderte Passwörter brauchen mindestens 12 Zeichen.
+     */
+    private function PrepareSharedLogin(bool $existing): void
+    {
+        $pass = $this->ReadPropertyString('GeoPassword');
+        $short = $pass !== '' && mb_strlen($pass) < self::MIN_PASSWORD;
+        $until = $this->ReadAttributeInteger('GeoShortUntil');
+        if ($until < 0) {
+            $until = $existing && $short ? time() + 30 * 86400 : 0;
+            $this->WriteAttributeInteger('GeoShortUntil', $until);
+            $this->WriteAttributeString('GeoShortHash', $until > 0 ? password_hash($pass, PASSWORD_DEFAULT) : '');
+            if ($until > 0) {
+                $this->AddLog('Das gemeinsame Geofence-Passwort ist zu kurz und gilt nur noch bis ' . date('d.m.Y', $until) . '. Bitte jedem Handy seine Adresse mit eigenem Schlüssel geben', 'fault');
+            }
+        } elseif ($until > 0 && !password_verify($pass, $this->ReadAttributeString('GeoShortHash'))) {
+            $this->WriteAttributeInteger('GeoShortUntil', 0);
+            $this->WriteAttributeString('GeoShortHash', '');
+        }
+    }
+
+    /** Merken, welche Handys noch die gemeinsame Anmeldung benutzen; höchstens einmal am Tag im Protokoll. */
+    private function NoteSharedLogin(array $person): void
+    {
+        $seen = json_decode($this->ReadAttributeString('GeoSharedSeen'), true) ?: [];
+        $last = (int) ($seen[$person['mac']] ?? 0);
+        if (time() - $last < 86400) {
+            return;
+        }
+        $seen[$person['mac']] = time();
+        $this->WriteAttributeString('GeoSharedSeen', json_encode((object) $seen));
+        $this->AddLog($person['name'] . ': Handy benutzt noch die gemeinsame Geofence-Anmeldung. Bitte die eigene Adresse aus der Instanz Anwesenheit in der App eintragen', 'info');
+    }
+
+    private function ForgetSharedLogin(array $person): void
+    {
+        $seen = json_decode($this->ReadAttributeString('GeoSharedSeen'), true) ?: [];
+        if (isset($seen[$person['mac']])) {
+            unset($seen[$person['mac']]);
+            $this->WriteAttributeString('GeoSharedSeen', json_encode((object) $seen));
+        }
+    }
+
+    /**
+     * Absender des Aufrufs. Über Symcon Connect kommt jeder Aufruf vom eigenen Rechner, der echte Absender ist dann
+     * der letzte Eintrag in X-Forwarded-For. Von anderen Adressen wird die Kopfzeile nicht beachtet, weil sie jeder
+     * frei setzen kann. IPv6 wird auf das Netz (/64) gekürzt.
+     */
+    private function HookSender(): string
+    {
+        $remote = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+        $forwarded = trim((string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
+        if ($forwarded !== '' && preg_match('/^(::ffff:)?127\.|^::1$/i', $remote)) {
+            $parts = explode(',', $forwarded);
+            $last = trim((string) end($parts));
+            if (preg_match('/^\[(.+)\](:\d+)?$/', $last, $m) || preg_match('/^(\d+\.\d+\.\d+\.\d+):\d+$/', $last, $m)) {
+                $last = $m[1];
+            }
+            if (filter_var($last, FILTER_VALIDATE_IP) !== false) {
+                $remote = $last;
+            }
+        }
+        $bin = @inet_pton($remote);
+        if ($bin === false) {
+            return 'unbekannt';
+        }
+        if (strlen($bin) === 16) {
+            if (strncmp($bin, str_repeat("\0", 10) . "\xff\xff", 12) === 0) {
+                return (string) inet_ntop(substr($bin, 12));
+            }
+            return inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8)) . '/64';
+        }
+        return (string) inet_ntop($bin);
+    }
+
+    /** Fehlversuche je Absender: Adresse => [Anzahl, erster Versuch, gesperrt bis]. Abgelaufenes fällt weg. */
+    private function HookFails(): array
+    {
+        $now = time();
+        $fails = json_decode($this->ReadAttributeString('HookFails'), true);
+        $result = [];
+        foreach (is_array($fails) ? $fails : [] as $sender => $f) {
+            if (is_array($f) && count($f) === 3 && ((int) $f[2] > $now || ((int) $f[2] === 0 && (int) $f[1] >= $now - 600))) {
+                $result[(string) $sender] = $f;
+            }
+        }
+        return $result;
+    }
+
+    private function SenderLocked(string $sender): bool
+    {
+        return (int) ($this->HookFails()[$sender][2] ?? 0) > time();
+    }
+
+    private function ClearFails(string $sender): void
+    {
+        $this->WithLock('GeofenceZugang', function () use ($sender) {
+            $fails = $this->HookFails();
+            unset($fails[$sender]);
+            $this->WriteAttributeString('HookFails', json_encode((object) $fails));
+        }, 5000);
+    }
+
+    /** Nach 5 Fehlversuchen in 10 Minuten ist dieser Absender 15 Minuten gesperrt, alle anderen nicht. */
+    private function CountFail(string $sender, string $what): void
+    {
+        $f = $this->WithLock('GeofenceZugang', function () use ($sender) {
+            $now = time();
+            $fails = $this->HookFails();
+            $f = $fails[$sender] ?? [0, $now, 0];
+            $f[0]++;
+            if ($f[0] >= 5) {
+                $f[2] = $now + 900;
+            }
+            unset($fails[$sender]);
+            // Begrenzter Speicher: zuerst fällt der älteste nicht gesperrte Absender weg.
+            while (count($fails) >= self::MAX_SENDERS) {
+                $open = array_filter($fails, fn ($x) => (int) $x[2] === 0);
+                unset($fails[array_key_first(count($open) > 0 ? $open : $fails)]);
+            }
+            $fails[$sender] = $f;
+            $this->WriteAttributeString('HookFails', json_encode((object) $fails));
+            return $f;
+        }, 5000);
+        $this->SendDebug('Geofence', 'Fehlversuch von ' . $sender . ': ' . $what, 0);
+        if ($f[2] > 0) {
+            $this->LogRejected('Geofence-WebHook: ein Absender ist nach ' . $f[0] . ' Fehlversuchen in 10 min für 15 min gesperrt (zuletzt ' . $what . ')', 10);
+        } elseif ($f[0] <= 2) {
+            // Nur die ersten Fehlversuche einzeln, damit Fehlaufrufe das Protokoll nicht fluten.
+            $this->LogRejected('Geofence-Aufruf abgelehnt: ' . $what, 10);
+        }
+    }
+
+    /** Abgelehnte Aufrufe protokollieren, je Text höchstens $perHour Mal pro Stunde. */
+    private function LogRejected(string $text, int $perHour): void
+    {
+        $hour = intdiv(time(), 3600);
+        $noise = json_decode($this->ReadAttributeString('HookNoise'), true);
+        if (!is_array($noise) || ($noise['hour'] ?? 0) !== $hour) {
+            $noise = ['hour' => $hour, 'n' => []];
+        }
+        $id = substr(md5($text), 0, 8);
+        $n = (int) ($noise['n'][$id] ?? 0);
+        if ($n >= $perHour) {
+            return;
+        }
+        $noise['n'][$id] = $n + 1;
+        $this->WriteAttributeString('HookNoise', json_encode($noise));
+        $this->AddLog($text, 'fault');
+    }
+
+    /**
+     * Schickt die App einen Zeitstempel mit, werden Meldungen verworfen, die älter als 10 Minuten sind oder schon
+     * verarbeitet bzw. von einer neueren Meldung überholt wurden. Ohne lesbaren Zeitstempel geht das nicht.
+     */
+    private function HookIsCurrent(array $person, array $data): bool
+    {
+        $ts = $this->HookTimestamp($data);
+        if ($ts === null) {
+            return true;
+        }
+        if (abs(time() - $ts) > self::MAX_REPORT_AGE) {
+            http_response_code(200);
+            echo 'Meldung ist zu alt oder die Uhr des Handys geht falsch, ignoriert.';
+            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Meldung von ' . date('d.m. H:i', $ts) . ' ist zu alt (oder Uhr am Handy falsch), ignoriert', 'fault');
+            return false;
+        }
+        $direction = $this->HookDirection($data);
+        if ($direction === null) {
+            return true;
+        }
+        $zone = $person['mac'] . '|' . ($this->IsApproachCall($data) ? 'anreise' : mb_strtolower($this->ShortZone($this->HookZone($data))));
+        $repeated = $this->WithLock('GeofenceZugang', function () use ($zone, $ts, $direction) {
+            $last = json_decode($this->ReadAttributeString('HookLast'), true) ?: [];
+            foreach ($last as $k => $row) {
+                if ($row[0] < time() - 2 * self::MAX_REPORT_AGE) {
+                    unset($last[$k]); // so alte Meldungen fallen schon über das Alter heraus
+                }
+            }
+            $old = $last[$zone] ?? null;
+            if ($old !== null && ($ts < $old[0] || ($ts === $old[0] && $old[1] === $direction))) {
+                return true;
+            }
+            $last[$zone] = [$ts, $direction];
+            $this->WriteAttributeString('HookLast', json_encode((object) $last));
+            return false;
+        }, 5000);
+        if ($repeated) {
+            http_response_code(200);
+            echo 'Meldung schon verarbeitet oder überholt, ignoriert.';
+            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Meldung schon verarbeitet oder überholt, ignoriert', 'hook');
+            return false;
+        }
+        return true;
+    }
+
+    /** Zeitstempel der App (Sekunden, Millisekunden, ISO- oder deutsches Datum mit Uhrzeit), sonst null. */
+    private function HookTimestamp(array $data): ?int
+    {
+        foreach (['timestamp', 'tst', 'datetime', 'date', 'time'] as $field) {
+            $value = is_scalar($data[$field] ?? null) ? trim((string) $data[$field]) : '';
+            if (preg_match('/^\d{10}$/', $value)) {
+                return (int) $value;
+            }
+            if (preg_match('/^\d{13}$/', $value)) {
+                return intdiv((int) $value, 1000);
+            }
+            if (preg_match('/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*(Z|[+-]?\d{2}:?\d{2})?$/i', $value, $m)) {
+                [$y, $mo, $d] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+            } elseif (preg_match('/^(\d{2})\.(\d{2})\.(\d{4}),? (\d{2}):(\d{2})(?::(\d{2}))?$/', $value, $m)) {
+                [$y, $mo, $d] = [(int) $m[3], (int) $m[2], (int) $m[1]];
+            } else {
+                continue;
+            }
+            $h = (int) $m[4];
+            $min = (int) $m[5];
+            $s = (int) ($m[6] ?? 0);
+            $utc = gmmktime($h, $min, $s, $mo, $d, $y);
+            // Ein "+" in der Adresse kommt als Leerzeichen an.
+            $zone = str_replace(':', '', strtoupper((string) ($m[7] ?? '')));
+            if (!in_array($zone, ['', 'Z', '0000', '+0000', '-0000'], true)) {
+                $minutes = (int) substr($zone, -4, 2) * 60 + (int) substr($zone, -2);
+                return $utc - ($zone[0] === '-' ? -1 : 1) * $minutes * 60;
+            }
+            // Ohne Zeitzone (oder pauschal 0): Apps meinen mal Ortszeit, mal UTC. Es gilt, was näher an jetzt liegt.
+            $local = mktime($h, $min, $s, $mo, $d, $y);
+            return abs(time() - $local) <= abs(time() - $utc) ? $local : $utc;
+        }
+        return null;
     }
 
     public function GetConfigurationForm()
     {
         $form = json_decode((string) file_get_contents(__DIR__ . '/form.json'), true);
-        $url = $this->HookUrl();
-        $text = $url !== ''
-            ? 'Adresse für die App: ' . $url . '?person=NAME&event=enter (Zone betreten) bzw. …&event=exit (Zone verlassen). NAME = Name der Person aus der Liste, z. B. Max.'
-            : 'Adresse für die App: deine Connect-Adresse + ' . $this->ActiveHookPath() . '?person=NAME&event=enter bzw. &event=exit (Connect-Adresse: Kern-Instanzen › Connect).';
-        $approachZone = trim($this->ReadPropertyString('ApproachZone'));
-        if ($approachZone !== '') {
-            $base = $url !== '' ? $url : 'Connect-Adresse + ' . $this->ActiveHookPath();
-            $text .= "\n\nAnreise-Zone „" . $approachZone . '“ (Zone in der App genau so nennen, oder eigenes Server-Profil mit dieser Adresse): ' . $base . '?person=NAME&zone=' . rawurlencode($approachZone) . '&event=enter bzw. …&event=exit';
+        $text = 'Jede Person hat ihre eigene Adresse mit eigenem Schlüssel. Sie steht unten im Bereich „Geofence-Adressen je Person“ zum Kopieren in die App. Der Schlüssel gilt nur für diese Person und gehört nur auf ihr Handy.';
+        $shared = $this->SharedLoginHint();
+        if ($shared !== '') {
+            $text .= "\n\n" . $shared;
         }
         if ($this->ReadPropertyBoolean('GeoHookEnabled') && $this->ReadAttributeString('HookRegistered') === '') {
             $text = 'ACHTUNG: Die Geofence-Adresse ' . $this->HookPath() . ' ist schon an eine andere Instanz vergeben. Bitte einen anderen Namen eintragen und speichern.';
@@ -1337,12 +1790,75 @@ class Anwesenheit extends IPSModule
         if ($noCount !== '') {
             $text .= "\n\n" . $noCount;
         }
-        array_walk_recursive($form, function (&$value) use ($text) {
-            if ($value === '%HOOKURL%') {
-                $value = $text;
+        $texts = ['%HOOKURL%' => $text, '%UNIFIFILTER%' => $this->UniFiFilterText(), '%CERT%' => trim($this->ReadPropertyString('UniFiHost')) !== '' ? $this->CertText([$this->UniFiBase()]) : 'Nach dem Eintragen der Adresse „Fingerabdruck speichern“ drücken, damit das Zertifikat des Controllers geprüft wird.'];
+        array_walk_recursive($form, function (&$value) use ($texts) {
+            if (is_string($value) && isset($texts[$value])) {
+                $value = $texts[$value];
             }
         });
+        array_unshift($form['actions'], $this->GeoAddressPanel());
         return json_encode($form);
+    }
+
+    /** Bereich mit den fertigen Adressen je Person (Textfelder zum Kopieren) und dem Knopf für einen neuen Schlüssel. */
+    private function GeoAddressPanel(): array
+    {
+        $url = $this->HookUrl();
+        $base = $url !== '' ? $url : 'https://DEINE-CONNECT-ADRESSE' . $this->ActiveHookPath();
+        $approachZone = trim($this->ReadPropertyString('ApproachZone'));
+        $keys = $this->GeoKeys();
+        $items = [['type' => 'Label', 'caption' => 'In der App eintragen (z. B. EgiGeoZone, Methode POST, Benutzer und Passwort leer). Wer eine Adresse kennt, kann für diese Person Meldungen schicken: nicht weitergeben. Handy verloren? Unten einen neuen Schlüssel erzeugen.']];
+        $names = [];
+        foreach ($this->GetPersonList() as $i => $p) {
+            $key = (string) ($keys[$p['mac']][1] ?? '');
+            if ($key === '') {
+                continue;
+            }
+            $names[] = ['caption' => $p['name'], 'value' => $p['name']];
+            $rows = ['Zone „Zuhause“ betreten' => '&event=enter', 'Zone „Zuhause“ verlassen' => '&event=exit'];
+            if ($approachZone !== '' && $p['counts']) {
+                $rows['Anreise-Zone „' . $approachZone . '“ betreten'] = '&zone=' . rawurlencode($approachZone) . '&event=enter';
+                $rows['Anreise-Zone „' . $approachZone . '“ verlassen'] = '&zone=' . rawurlencode($approachZone) . '&event=exit';
+            }
+            $n = 0;
+            foreach ($rows as $what => $params) {
+                $items[] = ['type' => 'ValidationTextBox', 'name' => 'GeoUrl' . $i . '_' . $n++, 'caption' => $p['name'] . ': ' . $what, 'width' => '900px', 'value' => $base . '?key=' . $key . $params];
+            }
+        }
+        if (count($names) === 0) {
+            $items[] = ['type' => 'Label', 'caption' => 'Noch keine Personen. Bitte in der Liste eintragen und „Änderungen übernehmen“ drücken.'];
+        } else {
+            $items[] = ['type' => 'RowLayout', 'items' => [
+                ['type' => 'Select', 'name' => 'KeyPerson', 'caption' => 'Person', 'options' => $names, 'value' => $names[0]['value']],
+                ['type' => 'Button', 'caption' => 'Neuen Schlüssel erzeugen (alter gilt dann nicht mehr)', 'onClick' => 'echo APRES_RenewGeoKey($id, $KeyPerson);']
+            ]];
+        }
+        return ['type' => 'ExpansionPanel', 'caption' => 'Geofence-Adressen je Person', 'items' => $items];
+    }
+
+    /** Hinweise zur alten gemeinsamen Anmeldung (Übergang) für das Formular. */
+    private function SharedLoginHint(): string
+    {
+        $pass = $this->ReadPropertyString('GeoPassword');
+        if ($this->ReadPropertyString('GeoUser') === '' || $pass === '' || !$this->ReadPropertyBoolean('GeoSharedLogin')) {
+            return '';
+        }
+        $until = $this->ReadAttributeInteger('GeoShortUntil');
+        if (mb_strlen($pass) >= self::MIN_PASSWORD) {
+            $text = 'ACHTUNG: Die gemeinsame Anmeldung ist noch erlaubt. Wer sie kennt, kann für jede Person melden. Stell jedes Handy auf seine eigene Adresse um und schalte dann den Haken „Gemeinsame Anmeldung noch erlauben“ aus.';
+        } elseif ($until > time()) {
+            $text = 'ACHTUNG: Das gemeinsame Passwort hat weniger als ' . self::MIN_PASSWORD . ' Zeichen und gilt nur noch bis ' . date('d.m.Y', $until) . '. Stell bis dahin jedes Handy auf seine eigene Adresse um.';
+        } else {
+            return 'ACHTUNG: Das gemeinsame Passwort hat weniger als ' . self::MIN_PASSWORD . ' Zeichen und wird nicht angenommen. Bitte die eigenen Adressen je Person verwenden oder ein längeres Passwort eintragen.';
+        }
+        $names = [];
+        $seen = json_decode($this->ReadAttributeString('GeoSharedSeen'), true) ?: [];
+        foreach ($this->GetPersonList() as $p) {
+            if (isset($seen[$p['mac']])) {
+                $names[] = $p['name'];
+            }
+        }
+        return $text . (count($names) > 0 ? ' Noch nicht umgestellt: ' . implode(', ', $names) . '.' : '') . ' Meldungen mit der gemeinsamen Anmeldung zählen nicht für „Bei Ankunft automatisch entschärfen“.';
     }
 
     // ---------------------------------------------------------------- UniFi
@@ -1358,9 +1874,75 @@ class Anwesenheit extends IPSModule
         return trim($this->ReadPropertyString('UniFiUser')) !== '' && $this->ReadPropertyString('UniFiPassword') !== '';
     }
 
+    /** Eingetragene WLAN-Namen aus "Nur diese WLANs". */
+    private function SsidFilter(): array
+    {
+        return array_values(array_filter(array_map('trim', explode(',', $this->ReadPropertyString('UniFiSSIDs'))), fn ($s) => $s !== ''));
+    }
+
+    /** Die offizielle API (API-Schlüssel) nennt kein WLAN je Gerät, der Filter geht nur mit lokalem Benutzer. */
+    private function SsidFilterUnusable(): bool
+    {
+        return $this->IsUniFi() && $this->ReadPropertyInteger('UniFiAuth') === 0 && count($this->SsidFilter()) > 0;
+    }
+
+    /** Hinweis im Formular: welche Geräte nicht zählen und was die gewählte Schnittstelle dafür liefert. */
+    private function UniFiFilterText(): string
+    {
+        if ($this->SsidFilterUnusable()) {
+            return 'ACHTUNG: ' . self::SSID_ERROR . ' Bis dahin wird die Anwesenheit nicht ausgewertet.';
+        }
+        $text = 'Geräte im Gäste-WLAN zählen nie (ab v1.9.21). „Nur diese WLANs“ geht nur mit der Anmeldung „Lokaler Benutzer“, weil UniFi mit API-Schlüssel nicht angibt, in welchem WLAN ein Gerät ist. Die FRITZ!Box als Reserve kennt weder Gäste noch WLAN-Namen.';
+        $filter = json_decode($this->ReadAttributeString('UniFiFilter'), true);
+        if (is_array($filter) && ($filter['guestInfo'] ?? true) === false) {
+            $text = 'ACHTUNG: ' . self::NO_GUEST_INFO . "\n\n" . $text;
+        }
+        return $text;
+    }
+
+    /**
+     * Warum zählt dieses Gerät nicht? Leer = es zählt. Felder: offizielle API access.type = GUEST,
+     * stat/sta is_guest bzw. _is_guest_by_uap und essid (WLAN-Name).
+     */
+    private function ClientExcluded(array $client, array $ssids): string
+    {
+        if (strtoupper((string) ($client['access']['type'] ?? '')) === 'GUEST' || !empty($client['is_guest']) || !empty($client['_is_guest_by_uap'])) {
+            return 'Gäste-WLAN';
+        }
+        if (count($ssids) > 0) {
+            $ssid = (string) ($client['essid'] ?? '');
+            if (!in_array($ssid, $ssids, true)) {
+                return $ssid !== '' ? 'anderes WLAN „' . $ssid . '“' : 'kein WLAN-Name (z. B. Kabel)';
+            }
+        }
+        return '';
+    }
+
+    /** Geräteliste einer Antwort auswerten: MACs, die zählen, und die ausgeschlossenen mit Grund. */
+    private function CollectClients(array $clients, string $macField, array &$macs, array &$filter): void
+    {
+        $ssids = $this->SsidFilter();
+        foreach ($clients as $client) {
+            $mac = is_array($client) ? $this->NormalizeMac((string) ($client[$macField] ?? '')) : '';
+            if ($mac === '') {
+                continue;
+            }
+            $wired = !empty($client['is_wired']) || !in_array(strtoupper((string) ($client['type'] ?? 'WIRELESS')), ['WIRELESS', ''], true);
+            if (!$wired && !isset($client['access']['type']) && !array_key_exists('is_guest', $client) && !array_key_exists('_is_guest_by_uap', $client)) {
+                $filter['guestInfo'] = false;
+            }
+            $why = $this->ClientExcluded($client, $ssids);
+            if ($why === '') {
+                $macs[] = $mac;
+            } else {
+                $filter['excluded'][$mac] = $why;
+            }
+        }
+    }
+
     private function SetPollTimer(): void
     {
-        $this->SetTimerInterval('Poll', $this->IsUniFi() && $this->UniFiConfigured() ? max(5, $this->Cfg('UniFiInterval')) * 1000 : 0);
+        $this->SetTimerInterval('Poll', $this->IsUniFi() && $this->UniFiConfigured() && !$this->SsidFilterUnusable() ? max(5, $this->Cfg('UniFiInterval')) * 1000 : 0);
     }
 
     /** Basisadresse, z. B. https://192.168.10.10:11443 (UniFi OS Server) oder https://192.168.10.1 (Konsole, Port 443). */
@@ -1389,9 +1971,9 @@ class Anwesenheit extends IPSModule
 
     private function FetchAndStoreUniFi(): bool
     {
-        [$ok, $macs, $error] = $this->FetchUniFi();
+        [$ok, $macs, $error, , $filter] = $this->FetchUniFi();
         if ($ok) {
-            $this->StoreUniFi($macs);
+            $this->StoreUniFi($macs, $filter);
             return true;
         }
         $this->WriteAttributeString('UniFiError', $error);
@@ -1399,31 +1981,56 @@ class Anwesenheit extends IPSModule
         return false;
     }
 
-    private function StoreUniFi(array $macs): void
+    private function StoreUniFi(array $macs, array $filter): void
     {
+        $old = json_decode($this->ReadAttributeString('UniFiFilter'), true) ?: [];
+        // Nur Handys der Personenliste merken, keine fremden Geräte
+        $mine = [];
+        foreach ($this->GetPersonList() as $p) {
+            $why = $filter['excluded'][$p['mac']] ?? '';
+            if ($why === '' || $p['geoOnly']) {
+                continue;
+            }
+            $mine[$p['mac']] = $why;
+            if (($old['excluded'][$p['mac']] ?? '') !== $why) {
+                $this->AddLog($p['name'] . ': Handy ist verbunden, zählt aber nicht (' . $why . ')', 'fault');
+            }
+        }
+        if (!$filter['guestInfo'] && ($old['guestInfo'] ?? true)) {
+            $this->AddLog(self::NO_GUEST_INFO, 'fault');
+        }
+        $this->WriteAttributeString('UniFiFilter', json_encode(['guestInfo' => $filter['guestInfo'], 'excluded' => (object) $mine]));
         $this->WriteAttributeString('UniFiOnline', json_encode(array_values($macs)));
         $this->WriteAttributeInteger('UniFiLastOK', time());
         $this->WriteAttributeString('UniFiError', '');
     }
 
-    /** Verbundene Geräte abfragen. Ergebnis: [ok, MAC-Liste (ohne Trenner, groß), Fehlertext, Anzahl]. */
+    /**
+     * Verbundene Geräte abfragen. Ergebnis: [ok, MAC-Liste (ohne Trenner, groß), Fehlertext, Anzahl verbunden,
+     * ['guestInfo' => Gast-Angabe vorhanden, 'excluded' => [MAC => Grund]]]. Gäste und andere WLANs sind nicht in der MAC-Liste.
+     */
     private function FetchUniFi(): array
     {
+        $filter = ['guestInfo' => true, 'excluded' => []];
         try {
+            if ($this->SsidFilterUnusable()) {
+                throw new Exception(self::SSID_ERROR);
+            }
             if ($this->ReadPropertyInteger('UniFiAuth') === 0) {
-                $macs = $this->FetchUniFiApiKey();
+                $macs = $this->FetchUniFiApiKey($filter);
             } else {
-                $macs = $this->FetchUniFiLogin();
+                $macs = $this->FetchUniFiLogin($filter);
             }
         } catch (Throwable $e) {
-            return [false, [], $e->getMessage(), 0];
+            return [false, [], $e->getMessage(), 0, $filter];
         }
-        $this->SendDebug('UniFi', count($macs) . ' Geräte verbunden', 0);
-        return [true, $macs, '', count($macs)];
+        $total = count($macs) + count($filter['excluded']);
+        $this->SendDebug('UniFi', $total . ' Geräte verbunden, ' . count($filter['excluded']) . ' nicht gezählt', 0);
+        return [true, $macs, '', $total, $filter];
     }
 
     /** Offizielle Network-API (ab UniFi Network 10.1) mit API-Schlüssel. */
-    private function FetchUniFiApiKey(): array
+    private function FetchUniFiApiKey(array &$filter): array
     {
         $headers = ['X-API-KEY: ' . trim($this->ReadPropertyString('UniFiApiKey')), 'Accept: application/json'];
         $base = $this->UniFiBase() . self::UNIFI_API;
@@ -1457,12 +2064,7 @@ class Anwesenheit extends IPSModule
             if (!is_array($json) || !isset($json['data']) || !is_array($json['data'])) {
                 throw new Exception('unerwartete Antwort des Controllers');
             }
-            foreach ($json['data'] as $client) {
-                $mac = $this->NormalizeMac((string) ($client['macAddress'] ?? ''));
-                if ($mac !== '') {
-                    $macs[] = $mac;
-                }
-            }
+            $this->CollectClients($json['data'], 'macAddress', $macs, $filter);
             $count = count($json['data']);
             $offset += $count;
             if ($count === 0 || $offset >= (int) ($json['totalCount'] ?? 0)) {
@@ -1473,7 +2075,7 @@ class Anwesenheit extends IPSModule
     }
 
     /** Ersatz für ältere Versionen: Anmeldung mit lokalem UniFi-Benutzer, Liste stat/sta. */
-    private function FetchUniFiLogin(): array
+    private function FetchUniFiLogin(array &$filter): array
     {
         $site = trim($this->ReadPropertyString('UniFiSite'));
         $url = $this->UniFiBase() . '/proxy/network/api/s/' . rawurlencode($site !== '' ? $site : 'default') . '/stat/sta';
@@ -1496,12 +2098,7 @@ class Anwesenheit extends IPSModule
                 throw new Exception('unerwartete Antwort des Controllers');
             }
             $macs = [];
-            foreach ($json['data'] as $client) {
-                $mac = $this->NormalizeMac((string) ($client['mac'] ?? ''));
-                if ($mac !== '') {
-                    $macs[] = $mac;
-                }
-            }
+            $this->CollectClients($json['data'], 'mac', $macs, $filter);
             return array_values(array_unique($macs));
         }
         throw new Exception('Anmeldung abgelehnt (Benutzer/Passwort prüfen)');
@@ -1545,7 +2142,7 @@ class Anwesenheit extends IPSModule
         throw new Exception($what . ': HTTP ' . $code);
     }
 
-    /** HTTP-Aufruf. Ergebnis: [Code, Inhalt, Antwort-Kopfzeilen]. Eigene Zertifikate im Heimnetz werden akzeptiert. */
+    /** HTTP-Aufruf. Ergebnis: [Code, Inhalt, Antwort-Kopfzeilen]. Das Zertifikat wird mit dem gespeicherten Fingerabdruck verglichen. */
     private function Http(string $method, string $url, array $headers, string $body = ''): array
     {
         $responseHeaders = [];
@@ -1566,10 +2163,17 @@ class Anwesenheit extends IPSModule
             $options[CURLOPT_POSTFIELDS] = $body;
         }
         $ch = curl_init($url);
-        curl_setopt_array($ch, $options);
+        if (!curl_setopt_array($ch, $options + $this->CertOptions($url))) {
+            curl_close($ch);
+            throw new Exception('Verbindung nicht möglich, cURL kennt eine Einstellung nicht (Zertifikatsprüfung)');
+        }
         $result = curl_exec($ch);
+        $errno = curl_errno($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
+        if ($this->CertMismatch($errno)) {
+            throw new Exception($this->CertMismatchText());
+        }
         return [$code, is_string($result) ? $result : '', $responseHeaders];
     }
 
@@ -1757,6 +2361,7 @@ class Anwesenheit extends IPSModule
             'ApproachTimeout' => ['int', 'Einstellung: „Person nähert sich“ endet spätestens nach (0 = ohne Zeitlimit)', $this->SettingSlider(0, 480, 15, ' min', 'clock')],
             'MaxDataAge'     => ['int', 'Einstellung: Störung, wenn FRITZ!Box-Daten älter als', $this->SettingSlider(0, 120, 1, ' min', 'clock')],
             'LogSize'    => ['int', 'Einstellung: Protokoll Einträge', $this->SettingSlider(10, 500, 10, '')],
+            'LogDays'    => ['int', 'Einstellung: Protokoll Einträge löschen nach (0 = nie)', $this->SettingSlider(0, 365, 1, ' Tage')],
             'LogWlan'    => ['bool', 'Einstellung: Protokoll mit WLAN-Aussetzern', '~Switch'],
             'LogToAlarm' => ['bool', 'Einstellung: Kommen/Gehen ins Protokoll der Alarmzentrale', '~Switch']
         ];
@@ -1765,6 +2370,7 @@ class Anwesenheit extends IPSModule
     private function OnSettingChanged(string $ident): void
     {
         if (strpos($ident, 'CfgLog') === 0) {
+            $this->PurgeLog(true);
             $this->RenderLog();
             return;
         }

@@ -56,6 +56,25 @@
                     "type": "SelectMedia",
                     "name": "Media",
                     "caption": "Oder Medienobjekt mit dem Kamerabild (hat Vorrang)"
+                },
+                {
+                    "type": "Label",
+                    "caption": "%CERT%"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "Button",
+                            "caption": "Fingerabdruck speichern",
+                            "onClick": "echo ACAM_SaveCertificate($id);"
+                        },
+                        {
+                            "type": "Button",
+                            "caption": "Fingerabdruck löschen",
+                            "onClick": "echo ACAM_RemoveCertificate($id);"
+                        }
+                    ]
                 }
             ]
         },
@@ -136,7 +155,7 @@
                 {
                     "type": "ValidationTextBox",
                     "name": "ArchiveDir",
-                    "caption": "Ordner (auf dem Symcon-Rechner), z. B. D:\\Pictures\\Cams\\Eingang_EG\\",
+                    "caption": "Ordner (auf dem Symcon-Rechner, nur hier änderbar), z. B. D:\\Pictures\\Cams\\Eingang_EG\\",
                     "width": "600px"
                 },
                 {
@@ -197,6 +216,10 @@
                     "caption": "Tagesordner behalten (0 = nie löschen)",
                     "suffix": "Tage",
                     "minimum": 0
+                },
+                {
+                    "type": "Label",
+                    "caption": "%KEEP%"
                 }
             ]
         },

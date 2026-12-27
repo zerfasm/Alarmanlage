@@ -22,6 +22,7 @@ class Klingel extends IPSModule
     use SettingsTrait;
     use LockTrait;
 
+    private const SETUP_SECONDS = 600;
     private const CLIENT_SOCKET = '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}';
 
     public function Create()
@@ -32,6 +33,8 @@ class Klingel extends IPSModule
         $this->RegisterAttributeString('SettingsSeed', '{}');
         $this->RegisterAttributeString('Buffer', '');
         $this->RegisterAttributeInteger('LastRing', 0);
+        // Ab v1.9.21: bis dahin zeigt das Modul alle Anrufe, um die Nummer der Türsprechanlage zu finden (0 = aus)
+        $this->RegisterAttributeInteger('SetupUntil', 0);
 
         $this->RegisterPropertyString('Host', '');
         $this->RegisterPropertyString('Number', '');
@@ -50,6 +53,7 @@ class Klingel extends IPSModule
         $this->RegisterVariableBoolean('Klingel', 'Klingel', '~Alert', 10);
         $this->RegisterVariableInteger('LetzteKlingel', 'Letztes Klingeln', '~UnixTimestamp', 20);
         $this->RegisterVariableString('LetzterAnruf', 'Letzter Eintrag Anrufmonitor', '', 30);
+        $this->RegisterTimer('Setup', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Setup\', 0);');
         $this->RegisterVariableString('LetzteMeldung', 'Letzte Klingel-Meldung', '', 25);
 
         $this->RegisterTimer('Reset', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Reset\', 0);');
@@ -60,6 +64,7 @@ class Klingel extends IPSModule
         parent::ApplyChanges();
         $this->MaintainSettings(300);
         $this->WriteAttributeString('Buffer', '');
+        $this->MaintainSetup();
         if (!$this->ConfigureSocket()) {
             $this->SetStatus(201);
             return;
@@ -71,6 +76,9 @@ class Klingel extends IPSModule
     public function RequestAction($Ident, $Value)
     {
         switch ($Ident) {
+            case 'Setup':
+                $this->MaintainSetup();
+                break;
             case 'Reset':
                 $this->SetTimerInterval('Reset', 0);
                 $this->SetValue('Klingel', false);
@@ -126,13 +134,63 @@ class Klingel extends IPSModule
         return $this->OnRing('Skript', $Text);
     }
 
+    /**
+     * Ab v1.9.21: Einrichtungsmodus, 10 Minuten lang. Nur in dieser Zeit steht jeder Anruf in "Letzter Eintrag
+     * Anrufmonitor", damit du beim Klingeln siehst, welche Rufnummer die Türsprechanlage benutzt.
+     */
+    public function StartSetup(): string
+    {
+        $until = time() + self::SETUP_SECONDS;
+        $this->WriteAttributeInteger('SetupUntil', $until);
+        $this->SetValue('LetzterAnruf', 'Einrichtung bis ' . date('H:i', $until) . ': jetzt klingeln');
+        $this->SetTimerInterval('Setup', self::SETUP_SECONDS * 1000);
+        return 'Einrichtung läuft bis ' . date('H:i', $until) . '. Bitte jetzt klingeln und dann „Letzter Eintrag Anrufmonitor“ ansehen.';
+    }
+
+    /** Einrichtung fortsetzen oder beenden. Danach (und einmal beim Update) verschwindet ein Eintrag, der nicht zur Türsprechanlage passt. */
+    private function MaintainSetup(): void
+    {
+        $left = $this->ReadAttributeInteger('SetupUntil') - time();
+        if ($left > 0) {
+            $this->SetTimerInterval('Setup', $left * 1000);
+            return;
+        }
+        $this->SetTimerInterval('Setup', 0);
+        $this->WriteAttributeInteger('SetupUntil', 0);
+        $last = (string) $this->GetValue('LetzterAnruf');
+        if ($last !== '' && !$this->Matches(explode(';', $last))) {
+            $this->SetValue('LetzterAnruf', '');
+        }
+    }
+
+    /** Zeile ohne die Rufnummern anderer Leute. $caller = Anrufer bei RING zeigen (Einrichtung). */
+    private function MaskLine(array $f, bool $caller): string
+    {
+        $type = $f[1] ?? '';
+        $field = ['CALL' => 5, 'RING' => $caller ? 0 : 3, 'CONNECT' => 4][$type] ?? 0;
+        if ($field > 0 && isset($f[$field])) {
+            // Interne Nummern wie 11 oder **612 bleiben, sonst nur die ersten drei Ziffern.
+            $digits = preg_replace('/\D/', '', $f[$field]);
+            if (strlen($digits) > 4) {
+                $f[$field] = substr($digits, 0, 3) . '…';
+            }
+        }
+        return implode(';', $f);
+    }
+
     private function HandleLine(string $line): void
     {
-        $this->SendDebug('Anrufmonitor', $line, 0);
         $f = explode(';', $line);
         $type = $f[1] ?? '';
-        $this->SetValue('LetzterAnruf', $line);
-        if ($this->Matches($f)) {
+        $match = $this->Matches($f);
+        $this->SendDebug('Anrufmonitor', $match ? $line : $this->MaskLine($f, false), 0);
+        // Ab v1.9.21 werden nur Zeilen gespeichert, die zur Türsprechanlage passen, alle anderen nur in der Einrichtung.
+        if ($match) {
+            $this->SetValue('LetzterAnruf', $line);
+        } elseif ($this->ReadAttributeInteger('SetupUntil') > time() && in_array($type, ['CALL', 'RING'], true)) {
+            $this->SetValue('LetzterAnruf', $this->MaskLine($f, true));
+        }
+        if ($match) {
             $this->OnRing($type . ' ' . ($type === 'CALL' ? ($f[4] ?? '') : ($f[3] ?? '')), $this->Cfg('TextMonitor'));
         }
     }
