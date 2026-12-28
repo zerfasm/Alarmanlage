@@ -879,10 +879,10 @@ $bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34
 Kernel::$objects[$bellId]['parentIO'] = $socket;
 $bell = new Klingel($bellId);
 $bell->Create();
-$bell->_setProperty('Host', '192.168.178.2');
+$bell->_setProperty('Host', '192.168.10.2');
 $bell->_setProperty('Number', '+49 30 1234567');
 $bell->ApplyChanges();
-check(Kernel::$objects[$socket]['props'] === ['Host' => '192.168.178.2', 'Port' => 1012, 'Open' => true] && Kernel::$objects[$socket]['applied'] === 1, 'Client Socket auf die zweite FRITZ!Box, Port 1012 eingestellt');
+check(Kernel::$objects[$socket]['props'] === ['Host' => '192.168.10.2', 'Port' => 1012, 'Open' => true] && Kernel::$objects[$socket]['applied'] === 1, 'Client Socket auf die zweite FRITZ!Box, Port 1012 eingestellt');
 $cm = fn (string $line) => $bell->ReceiveData(json_encode(['DataID' => '{018EF6B5-AB94-40C6-AA53-46943E824ACF}', 'Buffer' => $line]));
 Kernel::$http = [];
 $cm("08.12.26 07:20:00;CALL;0;11;0309999999;01711234567;SIP1;\r\n");

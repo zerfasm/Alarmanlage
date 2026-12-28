@@ -2,6 +2,16 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
+## 2.0.1 – 28.12.2026
+
+Grundlage: 2.0.0.
+
+### Geändert
+- **Beispieladresse in den Tests:** In `tests/ScenarioTest.php` steht für die zweite FRITZ!Box jetzt die erfundene Adresse 192.168.10.2. *Warum:* Das GitHub-Repository ist öffentlich, daher überall nur erfundene Beispiele aus 192.168.10.x. An den Modulen selbst ist nichts geändert.
+
+### Nach dem Update einstellen
+- Nichts.
+
 ## 2.0.0 – 28.12.2026
 
 Grundlage: 1.9.22.
