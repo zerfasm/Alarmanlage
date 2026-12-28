@@ -37,7 +37,7 @@
                 {
                     "type": "SelectInstance",
                     "name": "CameraInstance",
-                    "caption": "Interne Kamera-Instanz (optional, Bilder per Telegram; für Klingel-Bilder auch bei Extern eingetragen lassen)"
+                    "caption": "Interne Kamera-Instanz (nur bei Intern; bei Extern macht sie nichts)"
                 },
                 {
                     "type": "SelectInstance",
@@ -84,6 +84,36 @@
                     "suffix": " s",
                     "minimum": 1,
                     "maximum": 30
+                },
+                {
+                    "type": "Select",
+                    "name": "CameraBell",
+                    "caption": "Externe Kamera: beim Klingeln",
+                    "options": [
+                        {
+                            "caption": "Nichts",
+                            "value": 0
+                        },
+                        {
+                            "caption": "Nur Bilder",
+                            "value": 1
+                        },
+                        {
+                            "caption": "Video und Bilder",
+                            "value": 2
+                        }
+                    ]
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "CameraBellTelegram",
+                    "caption": "Externe Kamera: Klingel-Bilder per Telegram"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "CameraBellPhotos",
+                    "caption": "Externe Kamera: Telegram-Bilder pro Klingeln",
+                    "minimum": 1
                 },
                 {
                     "type": "SelectVariable",

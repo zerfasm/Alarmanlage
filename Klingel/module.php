@@ -309,6 +309,41 @@ class Klingel extends IPSModule
         }
     }
 
+    /**
+     * Ab v1.9.22: Steht die Kameraanbindung der Alarmzentrale auf "Extern", nimmt das Hikvision-Modul auf.
+     * true = erledigt, das interne Kamera-Modul bekommt nichts.
+     */
+    private function ExternalCamera(string $text): bool
+    {
+        if (!function_exists('ALARM_Doorbell') || !function_exists('ALARM_CameraExternal')) {
+            return false;
+        }
+        $external = [];
+        foreach ($this->AlarmInstances() as $id) {
+            try {
+                if (ALARM_CameraExternal($id)) {
+                    $external[] = $id;
+                }
+            } catch (Throwable $e) {
+                $this->SendDebug('Kamera', $e->getMessage(), 0);
+            }
+        }
+        if (count($external) > 1) {
+            // Mehrere Wohnungen: nicht raten, welche Kamera gemeint ist.
+            $this->LogMessage('Klingel-Bilder: Bitte in der Klingel die "Alarmzentrale dieser Wohnung" eintragen, es kommen mehrere in Frage', KL_WARNING);
+            return false;
+        }
+        if (count($external) === 0) {
+            return false;
+        }
+        try {
+            return (bool) ALARM_Doorbell($external[0], $text);
+        } catch (Throwable $e) {
+            $this->LogMessage('Kamera: ' . $e->getMessage(), KL_WARNING);
+            return true;
+        }
+    }
+
     private function OnRing(string $how, string $text): bool
     {
         $text = trim(str_replace('{zeit}', date('H:i'), $text));
@@ -335,6 +370,9 @@ class Klingel extends IPSModule
         $this->SendDebug('Klingel', $how . ': ' . $text, 0);
         $this->ToAlarm($text . ' (' . $how . ')');
 
+        if ($this->ExternalCamera($text)) {
+            return true;
+        }
         $cam = $this->ReadPropertyInteger('CameraInstance');
         if ($cam > 0 && IPS_InstanceExists($cam) && function_exists('ACAM_DoorbellText')) {
             try {

@@ -116,12 +116,18 @@ final class HikSim
     public static bool $armResult = true;
     public static string $throw = '';
     public static int $snapshots = 0;
+    public static int $frozen = 0;
     public static bool $snapshotOk = true;
-    public static function reset(): void { self::$calls = []; self::$armResult = true; self::$throw = ''; self::$snapshots = 0; self::$snapshotOk = true; }
+    public static function reset(): void { self::$calls = []; self::$armResult = true; self::$throw = ''; self::$snapshots = 0; self::$frozen = 0; self::$snapshotOk = true; }
 }
 /** Wie im echten Modul: legt das Bild im Medienobjekt mit dem Ident SnapshotMedia ab, bei Fehler bleibt das alte Bild stehen. */
 function HIKPTZ_UpdateSnapshot(int $id): bool
 {
+    // $frozen: so oft kommt noch das vorige Bild (Video hat noch kein neues geliefert)
+    if (HikSim::$frozen > 0) {
+        HikSim::$frozen--;
+        return true;
+    }
     HikSim::$snapshots++;
     $media = @\Sim\IPS_GetObjectIDByIdent('SnapshotMedia', $id);
     if ($media === false || !HikSim::$snapshotOk) {
@@ -146,3 +152,14 @@ function HIKPTZ_FireTrigger(int $id, string $name, int $preset, bool $onlyArmed,
     }
     return true;
 }
+/** Ab Hikvision-Modul 3.1. */
+function HIKPTZ_FireEvent(int $id, string $kind, string $name, int $preset, bool $record): bool
+{
+    HikSim::$calls[] = 'FireEvent(' . $id . ', ' . $kind . ', ' . $name . ', ' . $preset . ', ' . ($record ? 'true' : 'false') . ')';
+    if (HikSim::$throw !== '') {
+        throw new \Exception(HikSim::$throw);
+    }
+    return true;
+}
+function ALARM_CameraExternal($id) { return \Sim\Kernel::$modules[$id]->CameraExternal(); }
+function ALARM_Doorbell($id, $text) { return \Sim\Kernel::$modules[$id]->Doorbell($text); }

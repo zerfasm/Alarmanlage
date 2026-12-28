@@ -104,17 +104,22 @@ Als Reserve taugt die FRITZ!Box nur, wenn sie die Handys zuverlässig als aktiv 
 - **Klingel:** „Bilder beim Klingeln“ an, Preset für die Haustür (z. B. 3), Anzahl Bilder und Abstand einstellen.
 
 ### Externe Kamera über das Hikvision-Modul (optional, ab v1.9.17)
-1. Das Modul **Hikvision PTZ** (ab Version 3.0) muss installiert sein, seine Instanz läuft und die Presets sind eingelesen.
-2. Alarmzentrale › Verknüpfungen: **Kameraanbindung** auf „Extern (Hikvision-Modul)“ stellen, unter **Externe Kamera** die HikvisionPTZ-Instanz wählen, Übernehmen. Die interne Kamera-Instanz eingetragen lassen, die Klingel-Bilder brauchen sie.
+1. Das Modul **Hikvision PTZ** (ab v1.9.22: Version 3.1) muss installiert sein, seine Instanz läuft und die Presets sind eingelesen.
+2. Alarmzentrale › Verknüpfungen: **Kameraanbindung** auf „Extern (Hikvision-Modul)“ stellen, unter **Externe Kamera** die HikvisionPTZ-Instanz wählen, Übernehmen. Die interne Kamera-Instanz macht dann nichts mehr und kann später gelöscht werden.
 3. **Haustür aufnehmen** wählen: nur bei Alarm, beim Öffnen im Modus Abwesend/Urlaub (Standard) oder bei jedem Öffnen.
 4. Im Hikvision-Modul, Panel *Scharfschaltung und Aufnahme*:
-   - „Bei Alarm aufnehmen“ an, Aufnahmeziel „Dieser PC“, Ordner und ffmpeg-Pfad eintragen, Bilder pro Alarm und Abstand einstellen.
+   - „Bei Alarm aufnehmen“ an, Aufnahmeziel „Dieser PC“, Ordner und ffmpeg-Pfad eintragen, Bilder pro Alarm und Abstand einstellen. Als „Aufnahmedauer nach dem letzten Ereignis“ sind 60 s sinnvoll, 30 s sind beim Klingeln knapp.
+   - „Woher die Bilder kommen“ auf „Aus dem laufenden Video“ lassen. Ist der Rechner zu schwach, „nur Schlüsselbilder“ wählen.
+   - **Haustür:** „bei jedem Öffnen Bilder ablegen“ an, wenn du auch unscharf Bilder willst, dazu Ordner (z. B. `D:\Pictures\Cams\Eingang_EG\`), Anzahl und Abstand.
+   - **Klingel:** Ordner (z. B. `D:\Pictures\Cams\Klingel\`), Anzahl, Abstand und das Preset der Haustür.
+   - **„Löschen nach“** gilt für alle Ordner. In den Ordnern für Haustür und Klingel löscht es auch alte Bilder des internen Kamera-Moduls (`Haustuer_…`, `Klingel_…`).
    - Im Panel **Auslöser aus IP-Symcon** die Tür- und Fensterkontakte **entfernen**, sonst wird doppelt ausgelöst. Auslöser für Dinge, die die Alarmzentrale nicht kennt, können bleiben.
    - Eigene Skripte oder Ereignisse, die dort „Scharf“ schalten, abschalten. Das macht jetzt die Alarmzentrale.
    - Bei den Erkennungen für die Scharfschaltung beachten: Sie sind auch im Modus **Nacht** an.
-   - „Schnappschuss-Bild anlegen“ an lassen, daraus kommen die Bilder per Telegram (ab v1.9.18). Bot-Token und Chat-IDs gelten die der Alarmzentrale, Telegram muss dort eingeschaltet sein.
-5. Soll die Kamera nach einer Aufnahme zurückfahren, im Hikvision-Modul die **Park-Aktion** einschalten.
-6. Testen: Abwesend scharf, im Protokoll steht „Externe Kamera scharf“. Wohnzimmerfenster öffnen: „Externe Kamera ausgelöst: … (Preset 1)“, Video und Bilder liegen im Aufnahmeordner unter `<Tag>\<Meldername>\`.
+   - „Schnappschuss-Bild anlegen“ an lassen, darüber kommen die Bilder per Telegram (ab v1.9.18). Bot-Token und Chat-IDs gelten die der Alarmzentrale, Telegram muss dort eingeschaltet sein.
+5. Soll die Kamera nach einer Aufnahme zurückfahren, im Hikvision-Modul die **Park-Aktion** einschalten, am besten auf das Preset der Haustür. Dann ist die Person schon auf dem ersten Bild.
+6. Instanz **Klingel**: „Alarmzentrale dieser Wohnung“ eintragen. In der Alarmzentrale einstellen, was beim Klingeln passiert (Standard: Video und Bilder, 5 Bilder per Telegram).
+7. Testen: Abwesend scharf, im Protokoll steht „Externe Kamera scharf“. Wohnzimmerfenster öffnen: „Externe Kamera ausgelöst: … (Preset 1)“, Video und Bilder liegen im Aufnahmeordner unter `<Tag>\<Meldername>\`.
 
 ### Klingel (optional)
 
@@ -540,6 +545,23 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 26 | Abwesend scharf, Haustür öffnen, in der Eingangsverzögerung Symcon-Dienst neu starten | Nach dem Start läuft der Countdown mit Restzeit weiter, danach Alarm (oder vorher quittieren) |
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
+
+**Version 1.9.22: Externe Kamera macht alles allein.** Betrifft nur Kameraanbindung „Extern“. Bilder kommen aus dem laufenden Video, die Klingel läuft über das Hikvision-Modul, die interne Kamera bleibt still. Reihenfolge:
+
+1. **Hikvision PTZ 3.1** installieren, danach Alarmanlage 1.9.22. In beiden Instanzen „Änderungen übernehmen“.
+2. Hikvision-Modul und Klingel nach Abschnitt 4 „Externe Kamera über das Hikvision-Modul“ einstellen (Punkte 4 bis 6). Ordner, Anzahl und Abstand aus der internen Kamera von Hand übertragen.
+3. „Löschen nach“ im Hikvision-Modul prüfen, **bevor** du die alten Bildordner einträgst. Ältere Bilder darin werden gelöscht.
+4. Hatte die interne Kamera einen eigenen Bot-Token, gilt jetzt der der Alarmzentrale.
+5. Probelauf, erst danach die interne Kamera-Instanz löschen.
+
+| # | Test | Erwartet |
+| --- | --- | --- |
+| A | Unscharf klingeln | Erstes Telegram-Bild nach wenigen Sekunden, Bilder im Klingel-Ordner, ein Video unter `<Tag>\Klingel\` |
+| B | Unscharf Haustür öffnen | Bilder im Haustür-Ordner, kein Video, kein Telegram |
+| C | Abwesend scharf, Haustür öffnen | Video, Bilder im Ordner und per Telegram, die Person ist zu sehen |
+| D | Während einer Aufnahme klingeln | sofort Klingel-Bilder, das nächste Video schließt ohne Lücke an |
+| E | Video ansehen | läuft flüssig |
+| F | Ordner der internen Kamera | keine neuen Dateien `Klingel_…` oder `Haustuer_…` |
 
 **Version 1.9.21: Sicherheit und Datenschutz.** Nach dem Update in jeder Instanz einmal „Änderungen übernehmen“ und diese Punkte durchgehen:
 

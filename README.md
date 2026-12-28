@@ -149,6 +149,7 @@ Die Schalter unter „Darstellung“ im Formular und das versteckte Aktionsskrip
 | Alarmzentrale | `CfgCameraSource` | Kameraanbindung (ab v1.9.17): 0 Intern, 1 Extern (Hikvision-Modul) | Auswahl |
 | Alarmzentrale | `CfgCameraDoor` | Externe Kamera, Haustür aufnehmen: 0 nur bei Alarm, 1 beim Öffnen (Abwesend/Urlaub), 2 bei jedem Öffnen | Auswahl |
 | Alarmzentrale | `CfgCameraTelegram`, `CfgCameraPhotos`, `CfgCameraPhotoInterval` | Externe Kamera: Bilder per Telegram (ab v1.9.18), Anzahl, Abstand | Schalter, Schieberegler |
+| Alarmzentrale | `CfgCameraBell`, `CfgCameraBellTelegram`, `CfgCameraBellPhotos` | Externe Kamera beim Klingeln (ab v1.9.22): 0 nichts, 1 nur Bilder, 2 Video und Bilder; per Telegram; Anzahl | Auswahl, Schalter, Schieberegler |
 | Alarmzentrale | `CfgHintLightEnabled`, `CfgAlarmAllLights` | Hinweislicht, alle Lichter bei Alarm | Schalter |
 | Alarmzentrale | `CfgMonitorSabotage`, `CfgMonitorBattery`, `CfgMonitorUnreach` | Sabotage, Batterie, Funkverbindung überwachen | Schalter |
 | Alarmzentrale | `CfgBatteryDelay` | Batterie leer melden nach (ab v1.9.13, Standard 60 min, 0 = sofort) | 0–1440 min |
@@ -235,22 +236,25 @@ Bot-Token und Chat-IDs nimmt die Kamera von der Alarmzentrale, außer du trägst
 In der Alarmzentrale unter Verknüpfungen (und in der App unter Einstellungen › Überwachung & Licht) gibt es den Auswahlschalter **Kameraanbindung**:
 
 - **Intern** (Standard): wie bisher über die Instanz Kamera dieser Bibliothek.
-- **Extern (Hikvision-Modul):** Alarm und Haustür gehen nur noch an die ausgewählte HikvisionPTZ-Instanz (Modul „Hikvision PTZ“ ab Version 3.0). Das interne Kamera-Modul bekommt davon nichts, es entstehen keine doppelten Bilder.
+- **Extern (Hikvision-Modul):** Alarm und Haustür gehen nur noch an die ausgewählte HikvisionPTZ-Instanz (Modul „Hikvision PTZ“, ab v1.9.22 Version 3.1), ab v1.9.22 auch die Klingel. Das interne Kamera-Modul bekommt davon nichts, es entstehen keine doppelten Bilder.
 
 | Ereignis | Aufruf bei „Extern“ |
 | --- | --- |
 | Abwesend, Nacht oder Urlaub ist scharf (nach der Ausgangsverzögerung) | `HIKPTZ_SetArmed(…, true)` |
 | Unscharf | `HIKPTZ_SetArmed(…, false)` |
-| Alarm oder Sabotage | `HIKPTZ_FireTrigger(…, Meldername, Preset, false, Meldername)`, Ordner = Name des Melders |
-| Haustür geöffnet | wie Alarm, je nach Einstellung „Haustür aufnehmen“: nur bei Alarm, beim Öffnen im Modus Abwesend/Urlaub (Standard) oder bei jedem Öffnen |
+| Alarm oder Sabotage | `HIKPTZ_FireEvent(…, 'alarm', Meldername, Preset, true)`, Ordner = Name des Melders |
+| Haustür geöffnet | `HIKPTZ_FireEvent(…, 'door', Meldername, Preset, Video)`. Video je nach Einstellung „Haustür aufnehmen“: nur bei Alarm, beim Öffnen im Modus Abwesend/Urlaub (Standard) oder bei jedem Öffnen |
+| Klingeln (ab v1.9.22) | `HIKPTZ_FireEvent(…, 'bell', 'Klingel', 0, Video)` |
 
 Die Spalten **Kamera-Preset** und **Bilder bei Alarm** der Melder gelten für beide Anbindungen. Anzahl und Abstand der Bilder, Video, Ordner und Aufräumen stellst du im Hikvision-Modul ein.
 
-**Unterschiede zu „Intern“:** Das Hikvision-Modul speichert Video und Bilder auf dem PC.
+**Eine Kamera, ein Modul (ab v1.9.22):** Bei „Extern“ macht das interne Kamera-Modul nichts mehr: keine Bilder, keinen Ordner, keinen Schwenk, auch nicht beim Klingeln. Seine Instanz darf eingetragen bleiben oder gelöscht werden. Nur wenn eine zweite Alarmzentrale dieselbe Instanz noch auf „Intern“ nutzt, arbeitet es weiter. Das Hikvision-Modul nimmt die Bilder aus dem laufenden Video, statt sie einzeln bei der Kamera abzurufen.
 
-**Bilder per Telegram (ab v1.9.18):** Die verschickt die Alarmzentrale. Sie lässt das Hikvision-Modul nach dem Schwenk einen frischen Schnappschuss machen und schickt ihn an ihre Telegram-Chats: bei Alarm und bei der Haustür im Modus Abwesend/Urlaub (nicht bei „Nur bei Alarm“), nie unscharf und nur für Melder im Blick der Kamera. Schalter, Anzahl (Standard 5, ohne Obergrenze) und Abstand (Standard 5 s) sind einstellbar, unabhängig von „Bilder pro Alarm“ im Hikvision-Modul (das gilt für die Dateien im Aufnahmeordner). Im Hikvision-Modul muss „Schnappschuss-Bild anlegen“ an sein (Standard).
+**Haustür im Ordner:** Jedes Öffnen wird dem Hikvision-Modul gemeldet. Ob es ohne Video Bilder ablegt, steht dort unter „Haustür: bei jedem Öffnen Bilder ablegen“ (Standard aus).
 
- Klingel-Bilder laufen immer über das interne Kamera-Modul (eigene Verknüpfung in der Instanz Klingel).
+**Klingel (ab v1.9.22):** Einstellung „beim Klingeln“: Nichts, Nur Bilder oder Video und Bilder (Standard), unabhängig davon, ob die Anlage scharf ist. Telegram hat dafür einen eigenen Schalter und eine eigene Anzahl (Standard 5). In der Instanz Klingel die **„Alarmzentrale dieser Wohnung“** eintragen.
+
+**Bilder per Telegram:** Die verschickt die Alarmzentrale: bei Alarm und bei der Haustür im Modus Abwesend/Urlaub (nicht bei „Nur bei Alarm“) und beim Klingeln, bei Alarm nur für Melder im Blick der Kamera. Das erste Bild kommt sofort, bei einem Preset folgt das zweite frühestens nach 3 s (Schwenk). Anzahl (Standard 5, ohne Obergrenze) und Abstand (Standard 5 s) sind unabhängig von den Bildern im Ordner. Läuft gerade eine Alarm-Serie, haben ihre Bilder Vorrang vor Haustür und Klingel. Im Hikvision-Modul muss „Schnappschuss-Bild anlegen“ an sein (Standard). Es gelten Bot-Token und Chat-IDs der Alarmzentrale.
 
 Fehlt die Instanz oder antwortet die Kamera nicht, laufen Alarm, Anruf und Mitteilungen normal weiter, der Grund steht als Störung im Protokoll. Teilen sich zwei Alarmzentralen eine Hikvision-Instanz, wird sie erst unscharf, wenn beide unscharf sind.
 
@@ -407,6 +411,8 @@ ASIM_TestMusic(int $InstanzID);               // Musik 30 s testen
 ASIM_TestBark(int $InstanzID);                // einmal bellen
 
 ALARM_LogEvent(int $InstanzID, string $Text, string $Art); // eigener Protokolleintrag (alarm, arm, disarm, fault, camera, info)
+ALARM_Doorbell(int $InstanzID, string $Text); // Klingeln an die externe Kamera, false = Kameraanbindung ist Intern (ab v1.9.22)
+ALARM_CameraExternal(int $InstanzID);         // true = Kameraanbindung steht auf Extern (ab v1.9.22)
 ALARM_TestCall(int $InstanzID);               // Testanruf bei der ersten Zielnummer (ab v1.6)
 ALARM_VoIPEvent(int $InstanzID, string $Ereignis, int $Verbindung, string $Daten); // aus dem VoIP-Verarbeitungsskript
 
@@ -426,7 +432,7 @@ ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 109 Szenarien (897 Prüfungen), darunter Schlüssel und Sperre beim Geofence, Gäste-WLAN, PIN, darunter externe Kamera über das Hikvision-Modul, darunter Kamerabilder nur von Meldern im Blick der Kamera, darunter Lüften nachts mit Rollladen auf Lüftungsposition, darunter Rollläden nach Ankunft (Tag/Wochenplan), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 111 Szenarien (918 Prüfungen), darunter Klingel und Bilder aus dem Video bei externer Kamera, darunter Schlüssel und Sperre beim Geofence, Gäste-WLAN, PIN, darunter externe Kamera über das Hikvision-Modul, darunter Kamerabilder nur von Meldern im Blick der Kamera, darunter Lüften nachts mit Rollladen auf Lüftungsposition, darunter Rollläden nach Ankunft (Tag/Wochenplan), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php

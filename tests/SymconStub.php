@@ -315,6 +315,7 @@ class IPSModule
     }
 
     protected function ReloadForm() {}
+    protected function Translate($text) { return $text; }
     protected function SetStatus($status) { $this->status = $status; }
     protected function SendDebug($m, $d, $f) { Kernel::$log[] = '[' . $m . '] ' . $d; }
     protected function LogMessage($m, $t) { Kernel::$log[] = 'LOG ' . $m; }

@@ -280,6 +280,32 @@ class Kamera extends IPSModule
     // ---------------------------------------------------------------- öffentliche Funktionen
 
     /**
+     * Ab v1.9.22: Alarmzentrale, die diese Kamera eingetragen hat, aber auf "Extern" steht. Dann macht dieses Modul
+     * nichts von selbst (keine Bilder, kein Schwenk). 0 = normaler Betrieb, auch wenn eine zweite Alarmzentrale "Intern" nutzt.
+     */
+    private function ExternalAlarm(): int
+    {
+        if (!function_exists('ALARM_CameraExternal')) {
+            return 0;
+        }
+        $external = 0;
+        foreach (IPS_GetInstanceListByModuleID('{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}') as $id) {
+            try {
+                if ((int) @IPS_GetProperty($id, 'CameraInstance') !== $this->InstanceID) {
+                    continue;
+                }
+                if (!ALARM_CameraExternal($id)) {
+                    return 0;
+                }
+                $external = $id;
+            } catch (Throwable $e) {
+                $this->SendDebug('Kamera', $e->getMessage(), 0);
+            }
+        }
+        return $external;
+    }
+
+    /**
      * Von der Alarmzentrale: Ereignis "alarm" oder "door". Startet eine Bilderserie, wenn die Kamera
      * aktiv und das Ereignis eingeschaltet ist. $Source = Alarmzentrale (für Telegram-Daten und Protokoll).
      */
@@ -313,6 +339,10 @@ class Kamera extends IPSModule
     /** Wie Doorbell, aber mit eigenem Text als Bildunterschrift (z. B. "Klingel Max"). */
     public function DoorbellText(string $Text): bool
     {
+        $alarm = $this->ExternalAlarm();
+        if ($alarm > 0 && function_exists('ALARM_Doorbell')) {
+            return (bool) ALARM_Doorbell($alarm, $Text);
+        }
         if (!$this->GetVar('Aktiv')) {
             return false;
         }
@@ -374,6 +404,10 @@ class Kamera extends IPSModule
      */
     private function StartSeries(string $caption, int $preset, int $source, int $count = 0, int $interval = 0, int $priority = 1): bool
     {
+        if ($this->ExternalAlarm() > 0) {
+            $this->SendDebug('Bilderserie', 'keine Bilder: Kameraanbindung der Alarmzentrale steht auf Extern', 0);
+            return false;
+        }
         if (!$this->CameraConfigured() || $this->TelegramToken($source) === '' || count($this->TelegramChats($source)) === 0) {
             return false;
         }
@@ -412,8 +446,27 @@ class Kamera extends IPSModule
         });
     }
 
+    /** Auf "Extern" umgestellt, während noch eine Serie läuft: abbrechen, ohne die Kamera zurückzufahren. */
+    private function StopIfExternal(string $attribute, string $timer): bool
+    {
+        if ($this->ExternalAlarm() === 0) {
+            return false;
+        }
+        $this->WithLock('Kamera', function () use ($attribute, $timer) {
+            $this->SetTimerInterval($timer, 0);
+            $this->WriteAttributeString($attribute, '{}');
+            if ($attribute === 'Job') {
+                $this->WriteAttributeString('QueuedJob', '{}');
+            }
+        });
+        return true;
+    }
+
     private function OnSnapshot(): void
     {
+        if ($this->StopIfExternal('Job', 'Snapshot')) {
+            return;
+        }
         // Schritt bestimmen (gesperrt), Bild holen und senden (ohne Sperre, dauert)
         $step = $this->WithLock('Kamera', function () {
             $job = json_decode($this->ReadAttributeString('Job'), true) ?: [];
@@ -532,6 +585,9 @@ class Kamera extends IPSModule
         if (!$this->Cfg($k['enabled'])) {
             return 'Schalter "Im Ordner ablegen' . ($kind === 'door' ? ' (jedes Öffnen)' : '') . '" ist aus';
         }
+        if ($this->ExternalAlarm() > 0) {
+            return 'Kameraanbindung der Alarmzentrale steht auf Extern, die Bilder macht das Hikvision-Modul';
+        }
         if (!$this->CameraConfigured()) {
             return 'keine Kamera eingetragen';
         }
@@ -569,6 +625,9 @@ class Kamera extends IPSModule
     private function OnArchive(string $kind): void
     {
         $k = self::ARCHIVE[$kind];
+        if ($this->StopIfExternal($k['job'], $k['timer'])) {
+            return;
+        }
         $step = $this->WithLock('Kamera', function () use ($k) {
             $job = json_decode($this->ReadAttributeString($k['job']), true) ?: [];
             $left = (int) ($job['left'] ?? 0);

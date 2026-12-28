@@ -77,6 +77,11 @@ class Alarmzentrale extends IPSModule
         $this->RegisterPropertyInteger('CameraPhotos', 5);
         $this->RegisterPropertyInteger('CameraPhotoInterval', 5);
         $this->RegisterAttributeString('ExtPhotoJob', '{}');
+        // Ab v1.9.22: Klingel über die externe Kamera (0 = nichts, 1 = nur Bilder, 2 = Video und Bilder)
+        $this->RegisterPropertyInteger('CameraBell', 2);
+        $this->RegisterPropertyBoolean('CameraBellTelegram', true);
+        $this->RegisterPropertyInteger('CameraBellPhotos', 5);
+        $this->RegisterAttributeString('ExtVersionHint', '');
         $this->RegisterPropertyInteger('CCUInstance', 0);
         // Ab v1.9.6: mehrere Wohnungen = mehrere Alarmzentralen. Name in Mitteilungen und Ansagen.
         $this->RegisterPropertyString('MessageLabel', '');
@@ -795,6 +800,27 @@ class Alarmzentrale extends IPSModule
     public function LogEvent(string $Text, string $Category): bool
     {
         $this->AddLog($Text, in_array($Category, ['alarm', 'arm', 'disarm', 'fault', 'resolved', 'camera', 'presence', 'sensor', 'message', 'bell', 'simulation', 'info'], true) ? $Category : 'info');
+        return true;
+    }
+
+    /** Ab v1.9.22: true = Kameraanbindung steht auf Extern (für Klingel und Kamera-Modul). */
+    public function CameraExternal(): bool
+    {
+        return $this->CameraIsExternal();
+    }
+
+    /**
+     * Ab v1.9.22, von der Klingel: Bei Kameraanbindung "Extern" nimmt das Hikvision-Modul auf, unabhängig vom Modus.
+     * false = Extern ist nicht gewählt, dann ist das interne Kamera-Modul zuständig.
+     */
+    public function Doorbell(string $Text): bool
+    {
+        if (!$this->CameraIsExternal()) {
+            return false;
+        }
+        if ($this->Cfg('CameraBell') !== 0) {
+            $this->QueueExternal('bell', 'Klingel', 0, $this->WithLabel($Text));
+        }
         return true;
     }
 
@@ -3112,18 +3138,30 @@ class Alarmzentrale extends IPSModule
     {
         // Haustür: 0 = nur bei Alarm, 1 = beim Öffnen im Modus Abwesend/Urlaub, 2 = bei jedem Öffnen.
         // Bei 2 kommt "archive" schon vor "door", deshalb löst "door" die Aufnahme nur bei 1 aus.
+        // Ab v1.9.22 meldet "archive" jedes Öffnen auch ohne Video: Ob es dann Bilder im Ordner gibt, steht im Hikvision-Modul.
         $door = $this->Cfg('CameraDoor');
-        if (($kind === 'archive' && $door !== 2) || ($kind === 'door' && $door === 0)) {
+        if ($kind === 'door' && $door === 0) {
             return;
         }
         $job = [
-            'name' => $sensor, 'preset' => $preset, 'caption' => $caption,
+            'kind' => $kind === 'archive' ? 'door' : $kind, 'name' => $sensor, 'preset' => $preset, 'caption' => $caption,
+            'record' => $kind === 'alarm' || ($kind === 'archive' && $door === 2) || ($kind === 'door' && $door === 1) || ($kind === 'bell' && $this->Cfg('CameraBell') === 2),
             'fire' => $kind !== 'door' || $door === 1,
             // Wie beim internen Kamera-Modul: Telegram bei Alarm und bei der Haustür im Modus Abwesend/Urlaub, nie unscharf.
-            'photo' => $kind !== 'archive'
+            // Beim Klingeln immer, wenn eingeschaltet.
+            'photo' => $kind === 'bell' ? $this->Cfg('CameraBellTelegram') : $kind !== 'archive'
         ];
         $this->WithLock('ExterneKamera', function () use ($job) {
             $jobs = json_decode($this->ReadAttributeString('ExtJobs'), true) ?: [];
+            foreach ($jobs as $i => $other) {
+                // Haustür scharf geöffnet: "archive" und "door" kommen direkt nacheinander und werden ein Auftrag.
+                if ($job['kind'] === 'door' && ($other['kind'] ?? '') === 'door' && $other['name'] === $job['name'] && !$other['photo']) {
+                    $job['record'] = $job['record'] || $other['record'];
+                    $job['fire'] = true;
+                    unset($jobs[$i]);
+                }
+            }
+            $jobs = array_values($jobs);
             $jobs[] = $job;
             $this->WriteAttributeString('ExtJobs', json_encode($jobs));
             $this->SetTimerInterval('ExtCamera', 100);
@@ -3142,6 +3180,8 @@ class Alarmzentrale extends IPSModule
         foreach ($jobs as $job) {
             $name = (string) $job['name'];
             $preset = (int) $job['preset'];
+            $kind = (string) ($job['kind'] ?? 'alarm');
+            $record = (bool) ($job['record'] ?? true);
             $error = $this->ExternalBlocker($id);
             $usable = $error === '';
             if (!($job['fire'] ?? true)) {
@@ -3153,15 +3193,17 @@ class Alarmzentrale extends IPSModule
             }
             if ($usable) {
                 try {
-                    // false = auch auslösen, wenn das Hikvision-Modul selbst nicht scharf ist (z. B. Sabotage unscharf)
-                    if (!HIKPTZ_FireTrigger($id, $name, $preset, false, $name)) {
+                    if (!$this->FireExternal($id, $kind, $name, $preset, $record)) {
                         $error = 'das Hikvision-Modul hat den Auslöser abgelehnt';
                     }
                 } catch (Throwable $e) {
                     $error = $e->getMessage();
                 }
             }
-            if ($error !== '') {
+            if ($kind === 'door' && !$record && !($job['photo'] ?? false)) {
+                // Nur Bilder im Ordner: steht im Protokoll des Hikvision-Moduls
+                $this->SendDebug('Externe Kamera', $name . ' geöffnet' . ($error !== '' ? ', ' . $error : ''), 0);
+            } elseif ($error !== '') {
                 $this->AddLog('Externe Kamera: keine Aufnahme für ' . $name . ', ' . $error, 'fault');
             } else {
                 $this->AddLog('Externe Kamera ausgelöst: ' . $name . ($preset > 0 ? ' (Preset ' . $preset . ')' : ''), 'camera');
@@ -3172,24 +3214,51 @@ class Alarmzentrale extends IPSModule
         }
     }
 
+    /** Auslösen, auch wenn das Hikvision-Modul selbst nicht scharf ist (z. B. Sabotage unscharf oder Klingel). */
+    private function FireExternal(int $id, string $kind, string $name, int $preset, bool $record): bool
+    {
+        if (function_exists('HIKPTZ_FireEvent')) {
+            return HIKPTZ_FireEvent($id, $kind, $name, $preset, $record);
+        }
+        // Hikvision-Modul 3.0: kennt nur Aufnahmen mit Video
+        if ($this->ReadAttributeString('ExtVersionHint') !== date('Y-m-d')) {
+            $this->WriteAttributeString('ExtVersionHint', date('Y-m-d'));
+            $this->AddLog('Externe Kamera: Das Hikvision-Modul ist älter als Version 3.1. Bilder aus dem Video und die Ordner für Haustür und Klingel fehlen, bitte aktualisieren.', 'fault');
+        }
+        return $record ? HIKPTZ_FireTrigger($id, $name, $preset, false, $name) : true;
+    }
+
     // ---- Bilder der externen Kamera per Telegram (ab v1.9.18)
 
     /** Neue Bilderserie; eine laufende wird ersetzt, die Kamera ist dann schon zum neuen Melder unterwegs. */
     private function StartExternalPhotos(array $job): void
     {
-        if (!$this->Cfg('CameraTelegram')) {
+        $bell = ($job['kind'] ?? '') === 'bell';
+        if (!$bell && !$this->Cfg('CameraTelegram')) {
             return;
         }
         if (!$this->TelegramReady()) {
             $this->SendDebug('Externe Kamera', 'keine Bilder per Telegram: Telegram ist aus oder nicht eingerichtet', 0);
             return;
         }
-        $count = max(1, $this->Cfg('CameraPhotos'));
-        $this->WithLock('ExterneKamera', function () use ($job, $count) {
-            $this->WriteAttributeString('ExtPhotoJob', json_encode(['caption' => (string) $job['caption'], 'left' => $count, 'total' => $count]));
-            // Erst nach dem Schwenk: Das Hikvision-Modul rechnet dafür selbst mit 3 s.
-            $this->SetTimerInterval('ExtPhoto', (int) $job['preset'] > 0 ? 4000 : 1000);
+        $count = max(1, $this->Cfg($bell ? 'CameraBellPhotos' : 'CameraPhotos'));
+        $priority = ($job['kind'] ?? '') === 'alarm' ? 2 : 1;
+        $started = $this->WithLock('ExterneKamera', function () use ($job, $count, $priority) {
+            $current = json_decode($this->ReadAttributeString('ExtPhotoJob'), true) ?: [];
+            if ((int) ($current['left'] ?? 0) > 0 && (int) ($current['priority'] ?? 1) > $priority) {
+                return false;
+            }
+            $this->WriteAttributeString('ExtPhotoJob', json_encode([
+                'caption' => (string) $job['caption'], 'left' => $count, 'total' => $count,
+                'preset' => (int) $job['preset'], 'priority' => $priority, 'hash' => '', 'tries' => 0
+            ]));
+            // Ab v1.9.22 erstes Bild sofort: Steht die Kamera schon richtig, ist die Person noch zu sehen.
+            $this->SetTimerInterval('ExtPhoto', 100);
+            return true;
         }, 5000);
+        if (!$started) {
+            $this->AddLog('Keine Telegram-Bilder: ' . $job['caption'] . ' (die Bilder zum Alarm haben Vorrang)', 'camera');
+        }
     }
 
     private function OnExternalPhoto(): void
@@ -3202,7 +3271,9 @@ class Alarmzentrale extends IPSModule
             }
             $job['left']--;
             $this->WriteAttributeString('ExtPhotoJob', json_encode($job));
-            $this->SetTimerInterval('ExtPhoto', $job['left'] > 0 ? max(1, $this->Cfg('CameraPhotoInterval')) * 1000 : 0);
+            // Nach dem ersten Bild kann die Kamera noch schwenken, dann frühestens nach 3 s weiter.
+            $interval = max(1, $this->Cfg('CameraPhotoInterval'), $job['left'] === $job['total'] - 1 && (int) ($job['preset'] ?? 0) > 0 ? 3 : 1);
+            $this->SetTimerInterval('ExtPhoto', $job['left'] > 0 ? $interval * 1000 : 0);
             return $job;
         }, 5000);
         if ($job === null) {
@@ -3216,6 +3287,28 @@ class Alarmzentrale extends IPSModule
                 $this->AddLog('Externe Kamera: kein Bild für Telegram, ' . $error, 'fault');
                 $this->SendTelegramText($caption . "\nKamerabild nicht abrufbar.", false);
             }
+            return;
+        }
+        // Ab v1.9.22 kommen die Bilder aus dem laufenden Video. Gibt es noch kein neues, in einer Sekunde wieder nachsehen.
+        $hash = md5($image);
+        $again = $this->WithLock('ExterneKamera', function () use ($job, $hash) {
+            $current = json_decode($this->ReadAttributeString('ExtPhotoJob'), true) ?: [];
+            if (($current['caption'] ?? '') !== $job['caption'] || (int) $current['left'] !== $job['left']) {
+                return false;
+            }
+            $same = $hash === ($current['hash'] ?? '') && (int) ($current['tries'] ?? 0) < 5;
+            if ($same) {
+                $current['left']++;
+                $current['tries'] = (int) ($current['tries'] ?? 0) + 1;
+                $this->SetTimerInterval('ExtPhoto', 1000);
+            } else {
+                $current['tries'] = 0;
+            }
+            $current['hash'] = $hash;
+            $this->WriteAttributeString('ExtPhotoJob', json_encode($current));
+            return $same;
+        }, 5000);
+        if ($again) {
             return;
         }
         $error = $this->SendTelegramPhoto($image, $caption);
@@ -3433,6 +3526,11 @@ class Alarmzentrale extends IPSModule
             [1, 'Beim Öffnen (Abwesend/Urlaub)', 'Lock', -1],
             [2, 'Bei jedem Öffnen', 'Door', -1]
         ]);
+        $this->IntegerProfile('ALARM.KameraKlingel', '', [
+            [0, 'Nichts', 'Cross', -1],
+            [1, 'Nur Bilder', 'Camera', -1],
+            [2, 'Video und Bilder', 'Video', -1]
+        ]);
         foreach (['ALARM.Minuten' => ' min', 'ALARM.Prozent' => ' %', 'ALARM.Anzahl' => ''] as $name => $suffix) {
             if (!IPS_VariableProfileExists($name)) {
                 IPS_CreateVariableProfile($name, VARIABLETYPE_INTEGER);
@@ -3548,6 +3646,9 @@ class Alarmzentrale extends IPSModule
             'CfgCameraTelegram' => 'Ueberwachung',
             'CfgCameraPhotos' => 'Ueberwachung',
             'CfgCameraPhotoInterval' => 'Ueberwachung',
+            'CfgCameraBell' => 'Ueberwachung',
+            'CfgCameraBellTelegram' => 'Ueberwachung',
+            'CfgCameraBellPhotos' => 'Ueberwachung',
             'CfgAlarmAllLights' => 'Ueberwachung',
             'CfgAlarmNotify' => 'Benachrichtigung',
             'CfgNotifyInfo' => 'Benachrichtigung',
@@ -3719,6 +3820,9 @@ class Alarmzentrale extends IPSModule
             'CameraTelegram'    => ['bool', 'Externe Kamera: Bilder per Telegram', '~Switch'],
             'CameraPhotos'      => ['int', 'Externe Kamera: Telegram-Bilder pro Ereignis', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
             'CameraPhotoInterval' => ['int', 'Externe Kamera: Abstand der Telegram-Bilder', $this->SettingSlider(1, 30, 1, ' s', 'clock')],
+            'CameraBell'        => ['int', 'Externe Kamera: beim Klingeln', 'ALARM.KameraKlingel'],
+            'CameraBellTelegram' => ['bool', 'Externe Kamera: Klingel-Bilder per Telegram', '~Switch'],
+            'CameraBellPhotos'  => ['int', 'Externe Kamera: Telegram-Bilder pro Klingeln', $this->SettingSlider(1, 100, 1, ' Bilder'), ['noMax' => true]],
             'WarnOnArm'         => ['bool', 'Warnung bei Störung beim Scharfschalten', '~Switch'],
             'SabotageAlwaysAlarm' => ['bool', 'Sabotage löst auch unscharf Alarm aus', '~Switch'],
             'MonitorInternet'   => ['bool', 'Internet überwachen', '~Switch'],

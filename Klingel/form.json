@@ -40,7 +40,7 @@
         {
             "type": "SelectInstance",
             "name": "CameraInstance",
-            "caption": "Kamera-Instanz (schickt das Bild)"
+            "caption": "Interne Kamera-Instanz (schickt das Bild; bei Kameraanbindung Extern leer lassen)"
         },
         {
             "type": "SelectInstance",
@@ -50,7 +50,7 @@
         {
             "type": "SelectInstance",
             "name": "AlarmInstance",
-            "caption": "Alarmzentrale dieser Wohnung (optional; leer = die mit derselben Kamera)"
+            "caption": "Alarmzentrale dieser Wohnung (leer = die mit derselben Kamera; bei Kameraanbindung Extern bitte eintragen)"
         },
         {
             "type": "ValidationTextBox",
