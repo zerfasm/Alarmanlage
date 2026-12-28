@@ -25,24 +25,24 @@
                     "caption": "Kameraanbindung",
                     "options": [
                         {
-                            "caption": "Intern (Kamera-Modul der Alarmanlage)",
+                            "caption": "Aus (keine Kamera)",
                             "value": 0
                         },
                         {
-                            "caption": "Extern (Hikvision-Modul)",
+                            "caption": "Hikvision-Modul",
                             "value": 1
                         }
                     ]
                 },
                 {
-                    "type": "SelectInstance",
-                    "name": "CameraInstance",
-                    "caption": "Interne Kamera-Instanz (nur bei Intern; bei Extern macht sie nichts)"
+                    "type": "Label",
+                    "visible": "%KAMERAHINWEIS%",
+                    "caption": "Achtung: Es gibt keine Kamerabilder. Das interne Kamera-Modul ist ab Version 2.0.0 entfallen. Stelle die Kameraanbindung auf \"Hikvision-Modul\" und wähle darunter die Kamera aus."
                 },
                 {
                     "type": "SelectInstance",
                     "name": "CameraExternal",
-                    "caption": "Externe Kamera (HikvisionPTZ-Instanz, nur bei Extern)",
+                    "caption": "Externe Kamera (HikvisionPTZ-Instanz)",
                     "validModules": [
                         "{3EA937A7-E47C-400F-87E1-3785DE78AF28}"
                     ]

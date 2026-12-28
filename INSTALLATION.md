@@ -3,7 +3,7 @@
 ## 1. Auf GitHub hochladen
 
 1. Auf GitHub ein neues Repository anlegen, z. B. `Alarmanlage`.
-2. Den **Inhalt** dieses Ordners hochladen, nicht den Ordner selbst. Im Hauptverzeichnis des Repositorys muss `library.json` liegen, daneben die Ordner `Alarmzentrale`, `Anwesenheit`, `Anwesenheitssimulation`, `Kamera`, `Klingel`, `libs` und `tests`. Beim Update immer alle Ordner hochladen (auch `Kamera` und `Klingel`), sonst fehlen deren Änderungen.
+2. Den **Inhalt** dieses Ordners hochladen, nicht den Ordner selbst. Im Hauptverzeichnis des Repositorys muss `library.json` liegen, daneben die Ordner `Alarmzentrale`, `Anwesenheit`, `Anwesenheitssimulation`, `Klingel`, `libs` und `tests`. Beim Update immer alle Ordner hochladen, sonst fehlen Änderungen. Den alten Ordner `Kamera` ab v2.0.0 im Repository löschen (siehe „Version 2.0.0“ in den Update-Hinweisen).
    - Im Browser: Repository öffnen, „Add file“, dann „Upload files“, alle Dateien und Ordner aus dem ZIP hineinziehen und „Commit changes“.
 3. Trag die Repository-Adresse optional in `library.json` unter `"url"` ein.
 
@@ -92,27 +92,16 @@ Als Reserve taugt die FRITZ!Box nur, wenn sie die Handys zuverlässig als aktiv 
 - **Ende:** z. B. 23:15.
 - **Alexa: Musik und Hundebellen (optional):** Echo-Instanzen aus Echo Remote 2 eintragen, je Gerät Haken „Musik“ und/oder „Hund“. Musik-Art und Sender/Playlist/Routine wählen, Lautstärke einstellen. Für das Bellen in der Alexa-App eine Routine anlegen: „Wenn du sagst: Hund bellen“ → Aktion **Töne › Tiere › Hund**. Mit den Knöpfen „Musik 30 s testen“ und „Hundebellen testen“ prüfen.
 
-### Kamera (optional)
-- Instanz **Kamera** anlegen.
-- **Hikvision:** IP-Adresse (z. B. `192.168.178.50`), Kanal 1, Benutzer und Passwort der Kamera. Wartezeit nach dem Anfahren eines Presets (Standard 3 s) und optional ein Preset, auf das die Kamera danach zurückfährt (z. B. 3 = Haustür).
-- **https (empfohlen, ab v1.9.21):** Kann die Kamera https, die Adresse mit `https://` eintragen, übernehmen und **„Fingerabdruck speichern“** drücken. Eine Kamera, die nur Basic-Anmeldung kann, geht ab v1.9.21 nur noch über https. Hikvision kann Digest, das geht auch weiter über http.
-- **Telegram:** leer lassen, dann gelten Bot-Token und Chat-IDs der Alarmzentrale.
-- Unten Preset eintragen und **Bild per Telegram senden** drücken: Die Kamera fährt hin und schickt ein Bild.
-- In der App kannst du mit **Kamera aktiv** alles ein- und ausschalten.
-- **Bilder im Ordner ablegen (optional):** Haken „Haustür-Bilder im Ordner ablegen“, Ordner z. B. `D:\Pictures\Cams\Eingang_EG\` (Pfad auf dem Rechner, auf dem Symcon läuft; der Dienst braucht dort Schreibrechte), Format Tagesordner z. B. `Y-m-d`, Anzahl Bilder, Abstand und wie viele Tage die Ordner behalten werden (Standard 3, 0 = nie löschen). Ordner und Format lassen sich ab v1.9.21 nur im Formular ändern. Testen: Haustür öffnen, danach zeigt „Letztes abgelegtes Bild“ den Dateinamen.
-- **Klingel-Bilder im Ordner ablegen (optional, ab v1.5.5):** im selben Bereich unter „Klingel“: Haken „Klingel-Bilder im Ordner ablegen“, eigener Ordner z. B. `D:\Pictures\Cams\Klingel\`, Anzahl Bilder und Abstand. Das ist zusätzlich zu den Telegram-Bildern und dient der Beweissicherung (z. B. für die Polizei). Format der Tagesordner und „Tagesordner behalten“ gelten für beide Ordner.
-- **Klingel:** „Bilder beim Klingeln“ an, Preset für die Haustür (z. B. 3), Anzahl Bilder und Abstand einstellen.
-
-### Externe Kamera über das Hikvision-Modul (optional, ab v1.9.17)
-1. Das Modul **Hikvision PTZ** (ab v1.9.22: Version 3.1) muss installiert sein, seine Instanz läuft und die Presets sind eingelesen.
-2. Alarmzentrale › Verknüpfungen: **Kameraanbindung** auf „Extern (Hikvision-Modul)“ stellen, unter **Externe Kamera** die HikvisionPTZ-Instanz wählen, Übernehmen. Die interne Kamera-Instanz macht dann nichts mehr und kann später gelöscht werden.
+### Kamera über das Hikvision-Modul (optional)
+1. Das Modul **Hikvision PTZ** (ab Version 3.1) muss installiert sein, seine Instanz läuft und die Presets sind eingelesen.
+2. Alarmzentrale › Verknüpfungen: **Kameraanbindung** auf „Hikvision-Modul“ stellen, unter **Externe Kamera** die HikvisionPTZ-Instanz wählen, Übernehmen.
 3. **Haustür aufnehmen** wählen: nur bei Alarm, beim Öffnen im Modus Abwesend/Urlaub (Standard) oder bei jedem Öffnen.
 4. Im Hikvision-Modul, Panel *Scharfschaltung und Aufnahme*:
    - „Bei Alarm aufnehmen“ an, Aufnahmeziel „Dieser PC“, Ordner und ffmpeg-Pfad eintragen, Bilder pro Alarm und Abstand einstellen. Als „Aufnahmedauer nach dem letzten Ereignis“ sind 60 s sinnvoll, 30 s sind beim Klingeln knapp.
    - „Woher die Bilder kommen“ auf „Aus dem laufenden Video“ lassen. Ist der Rechner zu schwach, „nur Schlüsselbilder“ wählen.
    - **Haustür:** „bei jedem Öffnen Bilder ablegen“ an, wenn du auch unscharf Bilder willst, dazu Ordner (z. B. `D:\Pictures\Cams\Eingang_EG\`), Anzahl und Abstand.
    - **Klingel:** Ordner (z. B. `D:\Pictures\Cams\Klingel\`), Anzahl, Abstand und das Preset der Haustür.
-   - **„Löschen nach“** gilt für alle Ordner. In den Ordnern für Haustür und Klingel löscht es auch alte Bilder des internen Kamera-Moduls (`Haustuer_…`, `Klingel_…`).
+   - **„Löschen nach“** gilt für alle Ordner. In den Ordnern für Haustür und Klingel löscht es auch alte Bilder des früheren internen Kamera-Moduls (`Haustuer_…`, `Klingel_…`).
    - Im Panel **Auslöser aus IP-Symcon** die Tür- und Fensterkontakte **entfernen**, sonst wird doppelt ausgelöst. Auslöser für Dinge, die die Alarmzentrale nicht kennt, können bleiben.
    - Eigene Skripte oder Ereignisse, die dort „Scharf“ schalten, abschalten. Das macht jetzt die Alarmzentrale.
    - Bei den Erkennungen für die Scharfschaltung beachten: Sie sind auch im Modus **Nacht** an.
@@ -132,7 +121,7 @@ Die Kamera schickt Bilder, wenn jemand klingelt. Welcher Weg passt, hängt davon
 
 Interne Anrufe meldet die FRITZ!Box nicht im Anrufmonitor, deshalb braucht eine Rufgruppe den Weg B. Beide Wege lassen sich zusammen nutzen und schicken ihren eigenen Text.
 
-Zuerst die Instanz **Klingel** anlegen (siehe A, Schritt 2) und dort die **Kamera-Instanz** auswählen. In der Kamera „Bilder beim Klingeln“ einschalten, dazu das Preset (z. B. 3 = Haustür), die Anzahl Bilder und den Abstand.
+Zuerst die Instanz **Klingel** anlegen (siehe A, Schritt 2) und dort die **Alarmzentrale dieser Wohnung** auswählen. In der Alarmzentrale unter Verknüpfungen einstellen, was beim Klingeln passiert und wie viele Bilder Telegram schickt. Preset, Ordner und Anzahl der abgelegten Bilder stellst du im Hikvision-Modul unter „Klingel“ ein.
 
 #### A: Klingel über den Anrufmonitor (Taste ruft eine Rufnummer an)
 
@@ -187,7 +176,7 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
 | Im Debug der Klingel (Käfer-Symbol) kommt beim Klingeln nichts | Socket zeigt auf die falsche Box | Socket muss auf die Box **mit der Türsprechanlage** zeigen |
 | „Letzter Eintrag Anrufmonitor“ bleibt leer, kein Bild | Rufnummer passt nicht | „Einrichtung starten“ drücken, klingeln, Nummer aus „Letzter Eintrag Anrufmonitor“ übernehmen: bei `CALL` das 4. Feld, bei `RING` das 3. Feld |
 | Eine Taste geht, die andere nicht | Taste ruft nur intern eine Rufgruppe an | Weg B |
-| Knopf „Klingeln testen“ schickt kein Bild | Kamera oder Telegram | Kamera-Instanz: Knopf „Bild per Telegram senden“ prüfen, Telegram-Daten in der Alarmzentrale |
+| Knopf „Klingeln testen“ schickt kein Bild | Kamera oder Telegram | Alarmzentrale: Kameraanbindung „Hikvision-Modul“, Kamera ausgewählt, „beim Klingeln“ nicht auf „Nichts“, Knopf „Test-Nachricht senden“. Bei mehreren Wohnungen in der Klingel die Alarmzentrale eintragen |
 
 ### Anwesenheit
 - **WLAN-Quelle:** „UniFi-Controller“ (ab v1.9) oder „FRITZ!Box“.
@@ -228,7 +217,7 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
   - Zum Schluss **Test-Nachricht senden** drücken.
 - **Kamera-Preset je Melder (optional):** unter Melder in der Spalte „Kamera-Preset“ die Nummer des Hikvision-Presets eintragen, das den Melder zeigt (z. B. Wohnzimmerfenster 1, Schlafzimmerfenster 2, Haustür 3). 0 = Kamera nicht fahren.
 - **Bilder bei Alarm (ab v1.9.15):** Spalte daneben. „Automatisch“ = Bilder nur bei Meldern mit Kamera-Preset und bei der Haustür (Verzögert). Fenster, die die Kamera nicht sieht (z. B. Kind), lässt du auf Preset 0. „Ja“ = immer Bilder (z. B. feste Kamera ohne Presets), „Nein“ = nie.
-- **Verknüpfungen:** die Kamera-Instanz auswählen (siehe unten).
+- **Verknüpfungen:** Kameraanbindung und Kamera auswählen (siehe „Kamera über das Hikvision-Modul“).
 - **Melder:** Sabotage, Batterie und Funkverbindung überwachen, „Sabotage löst immer Alarm aus“ und „Beim Scharfschalten warnen“ sind standardmäßig an. „Batterie leer“ kommt ab v1.9.13 erst, wenn die Batterie 60 Minuten ununterbrochen leer meldet (einstellbar, 0 = sofort).
 - **Alexa-Ansagen (optional):** die Echo-Instanzen aus Echo Remote 2 eintragen, auf denen angesagt werden soll (z. B. Flur und Wohnzimmer, besser nicht das Schlafzimmer). Lautstärke und Alarm-Lautstärke einstellen, Texte bei Bedarf anpassen, dann **Ansage testen** drücken.
 
@@ -263,7 +252,6 @@ Alarmanlage
 │   ├── Alarmzentrale
 │   ├── Anwesenheit
 │   ├── Anwesenheitssimulation (optional)
-│   ├── Kamera (optional)
 │   └── Klingel (optional)
 └── Keller        (Kategorie)
     ├── Alarmzentrale
@@ -277,7 +265,7 @@ Heißt die Instanz nur „Alarmzentrale“, nimmt das Modul den Namen der Katego
 
 1. **Anwesenheit Keller** anlegen: dieselbe WLAN-Quelle (UniFi bzw. FRITZ!Box-Hosts) wie im Erdgeschoss, aber nur die Personen dieser Wohnung (Papa, Mama).
 2. **Alarmzentrale Keller** anlegen und unter „Verknüpfungen“ die **Anwesenheit Keller** wählen. Eigene Melder (Kellertür als „Verzögert“, Kellerfenster), eigene Taster, eigenes **Hinweislicht**.
-3. Optional **Simulation**, **Kamera** und **Klingel** für den Keller, jeweils in der Alarmzentrale Keller verknüpfen.
+3. Optional **Simulation**, **Klingel** und eine Kamera (Hikvision-Modul) für den Keller. Simulation und Kamera in der Alarmzentrale Keller verknüpfen, in der Klingel die Alarmzentrale Keller eintragen.
 4. **Mitteilungen:** Push-Visu, Telegram-Chats und Alarmanruf-Nummern je Wohnung eintragen. Wer beide Wohnungen mitbekommen soll, steht in beiden.
 5. **App:** Jede Alarmzentrale als **Link** in die Visu hängen (nie eine Kopie anlegen).
 
@@ -292,7 +280,6 @@ Heißt die Instanz nur „Alarmzentrale“, nimmt das Modul den Namen der Katego
 | Kamera | empfohlen | ja (Bildunterschrift nennt die Wohnung) |
 | VoIP-Instanz (Anruf/Klingel) | | ja, mit dem Skript aus Abschnitt 6 |
 | Telegram-Bot, Pushover, Push-Visu | | ja |
-| Bildordner der Kamera | ja, z. B. `…\Cams\Eingang_KG\` | nein (Meldungen-Log warnt) |
 
 **Wohnungsname in Mitteilungen:** Sobald es zwei Alarmzentralen gibt, steht der Name vorn: „Keller: ALARM“, „Erdgeschoss: Alarmanlage scharf“, auch in Telegram, Pushover, unter Kamerabildern und am Anfang des Alarmanrufs („Keller. Achtung, Alarm! …“). Einstellbar unter **Mehrere Wohnungen › „Name voranstellen“**: Automatisch (Standard), Immer, Nie. Das Protokoll jeder Alarmzentrale gehört nur zu ihrer Wohnung und bleibt ohne Namen. In allen Texten (Ansagen, Anruftext) gibt es den Platzhalter **`{wohnung}`**, z. B. „Alarmanlage {wohnung} ist aus.“; dann wird nichts zusätzlich vorangestellt.
 
@@ -334,7 +321,7 @@ So wirkt es:
 - Freigegeben wird **nur die Haustür** (Melder mit „Verzögert“). Alle Fenster und andere Türen bleiben scharf und lösen wie gewohnt sofort aus.
 - Läuft gerade die Eingangsverzögerung, endet sie: Hinweislicht aus, Countdown weg, Zustand wieder „Abwesend scharf“ (bzw. Nacht/Urlaub).
 - Kommt jemand aus der eigenen Wohnung (z. B. du) während einer Türfreigabe nach Hause, wird wie immer entschärft.
-- Die Simulation läuft weiter, die Kamera macht wie gewohnt ihre Haustür-Bilder.
+- Die Simulation läuft weiter, das Hikvision-Modul macht wie gewohnt seine Haustür-Bilder.
 - Protokoll: „Türfreigabe durch Papa (zu Gast, WLAN): Haustür frei bis 10:35, Abwesend scharf bleibt“ bzw. „Türfreigabe (App, Gast im WLAN: Papa, Mama): …“. Dazu ein Hinweis aufs Handy „Papa (zu Gast) hat Haustür geöffnet. Anlage bleibt scharf.“ Kommen und Gehen der Gäste steht nur im Protokoll der Anwesenheit (mit „nur Türfreigabe“), nicht in der Alarmzentrale.
 - Der Knopf wird abgelehnt, wenn gerade ein Alarm läuft (dann „Quittieren“), wenn die Türfreigabe aus ist oder im Urlaub abgeschaltet.
 - „Trotzdem scharf schalten“ markiert Gäste-Handys nicht als vergessen.
@@ -342,7 +329,7 @@ So wirkt es:
 **Geofence:** Die erste Anwesenheit nutzt `/hook/alarmanlage-geo`, die zweite bekommt automatisch `/hook/alarmanlage-geo-<ID>` (steht im Formular unter Geofence). In der EgiGeoZone-App der Eltern die Adresse der Keller-Anwesenheit eintragen. Eigene Namen gehen auch (Feld „Name des WebHooks“, z. B. `alarmanlage-geo-kg`).
 
 **Klingel bei zwei Wohnungen (eine Türsprechanlage, zwei Tasten):**
-- **Klingel Erdgeschoss** (Taste Max über Rufgruppe, Weg B): Feld „Rufnummer(n)“ **leer**, dafür **VoIP-Instanz** wählen. Kamera Erdgeschoss eintragen.
+- **Klingel Erdgeschoss** (Taste Max über Rufgruppe, Weg B): Feld „Rufnummer(n)“ **leer**, dafür **VoIP-Instanz** wählen. **Alarmzentrale Erdgeschoss** eintragen.
 - **Klingel Keller** (Taste Eltern über Anrufmonitor, Weg A): Rufnummer, über die die Türsprechanlage nach draußen wählt (z. B. `03023125001`), **Alarmzentrale Keller** wählen. Beide Klingeln dürfen am selben Client Socket hängen.
 - Das VoIP-Abarbeitungsskript aus **Abschnitt 6** nehmen (`AKLG_VoIPRing`). Das alte Skript mit `AKLG_Ring` würde beide Klingeln melden.
 - Klingeln steht nur im Protokoll der eigenen Wohnung; Bilder bekommen den Wohnungsnamen („Erdgeschoss: Klingel Max, 07:12“).
@@ -417,7 +404,7 @@ Bei „Nur Geofence“ gilt die Karenzzeit auch für den Geofence („weg“ ers
 
 Jede Instanz legt zusätzlich Einstellungs-Variablen an, z. B. Karenzzeit, Ein- und Ausgangsverzögerung, Nachtzeiten, Rollladen-Schwellwert, Sperre, Alarmwege, Hinweislicht und Automatik. In der Alarmzentrale liegen sie ab v1.7 im Ordner **Einstellungen** mit Unterordnern (Scharfschalten, Nacht, Überwachung & Licht, Benachrichtigung, Alarmanruf, Alexa-Ansagen, Ansagetexte). Status, Ausgänge und Protokoll haben eigene Ordner. In der App wird jeder Ordner zu einer Kachel.
 
-Ab v1.9.21 ist der Ordner **Einstellungen** bei neuen Instanzen von Alarmzentrale und Kamera in der App ausgeblendet (Formular › Darstellung › „Einstellungen in der App zeigen“). Rufnummern und Bildordner lassen sich nur noch im Formular ändern.
+Ab v1.9.21 ist der Ordner **Einstellungen** bei neuen Instanzen der Alarmzentrale in der App ausgeblendet (Formular › Darstellung › „Einstellungen in der App zeigen“). Rufnummern lassen sich nur noch im Formular ändern.
 
 - Ein Wert aus der App hat Vorrang.
 - Änderst du später den Wert im Formular und speicherst, wird der Formularwert übernommen.
@@ -535,21 +522,34 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 16 | Alarmzentrale: Knopf „Ansage testen“ | Echos sagen „Test der Alarmanlage“, Lautstärke danach wieder wie vorher |
 | 17 | App: Modus Abwesend | Ansage „wird in 60 Sekunden scharf“, nach Ablauf „ist scharf, Modus Abwesend“ |
 | 18 | Simulation: Beginn testweise auf jetzt, Musik und Hund an | Musik startet nach einigen Minuten, ab und zu bellt ein Echo; beim Stoppen Musik aus |
-| 19 | Kamera: Preset 1 eintragen, Knopf „Bild per Telegram senden“ | Kamera schwenkt auf Wohnen, Bild kommt in Telegram an |
-| 20 | Abwesend scharf, Haustür öffnen | Kamera fährt auf Haustür, 3 Bilder in Telegram |
+| 19 | Klingel: Knopf „Klingeln testen“ drücken | Klingel-Bilder kommen in Telegram an |
+| 20 | Abwesend scharf, Haustür öffnen | Kamera fährt auf Haustür, Video und Bilder im Ordner, 5 Bilder in Telegram |
 | 21 | Unscharf, Deckel eines Kontakts abnehmen (Sabotage) | Alarm, Anruf, Kamerabilder nur bei Meldern im Blick der Kamera |
 | 22 | Batterie eines Kontakts entnehmen, dann Nacht wählen | Push „Scharf trotz Störung“ |
-| 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 3 Bilder mit Abstand in Telegram |
-| 24 | Kamera: Ablegen an, Haustür öffnen (unscharf) | Bilder im Tagesordner, „Letztes abgelegtes Bild“ zeigt die Datei |
-| 25 | Kamera: Klingel-Ablegen an, klingeln | Bilder in Telegram und im Klingel-Tagesordner |
+| 23 | An der Haustür klingeln | Kamera fährt aufs Klingel-Preset, 5 Bilder mit Abstand in Telegram |
+| 24 | Hikvision-Modul: „Haustür: bei jedem Öffnen Bilder ablegen“ an, Haustür öffnen (unscharf) | Bilder im Haustür-Ordner, kein Telegram |
+| 25 | Hikvision-Modul: Klingel-Ordner eintragen, klingeln | Bilder in Telegram und im Klingel-Ordner |
 | 26 | Abwesend scharf, Haustür öffnen, in der Eingangsverzögerung Symcon-Dienst neu starten | Nach dem Start läuft der Countdown mit Restzeit weiter, danach Alarm (oder vorher quittieren) |
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
 
+**Version 2.0.0: Internes Kamera-Modul ausgebaut.** Bilder und Videos macht nur noch das Hikvision-Modul (ab Version 3.1). Reihenfolge:
+
+1. **Noch mit 1.9.22:** Alarmzentrale › Verknüpfungen: Kameraanbindung auf „Extern“, bei „Externe Kamera“ die Hikvision-Instanz wählen, „Interne Kamera-Instanz“ leeren, Übernehmen. In der Klingel die „Alarmzentrale dieser Wohnung“ eintragen, „Interne Kamera-Instanz“ leeren, Übernehmen. Bei mehreren Wohnungen in jeder.
+2. Klingeln und Haustür öffnen: Bilder kommen an.
+3. Die alte Instanz **Kamera** im Objektbaum löschen.
+4. Auf GitHub den Ordner `Kamera` löschen (Ordner öffnen, oben rechts „…“, „Delete directory“, „Commit changes“). Hochladen allein entfernt ihn nicht. Danach die Dateien der 2.0.0 hochladen.
+5. In Symcon unter Modules die Alarmanlage aktualisieren, danach in Alarmzentrale und Klingel „Änderungen übernehmen“.
+
+Was sich ändert:
+- „Kameraanbindung“ hat nur noch **Aus** und **Hikvision-Modul**. Stand sie auf „Extern“, bleibt alles wie es ist. Stand sie auf „Intern“, ist die Kamera nach dem Update **aus**. Dann stehen eine Störung im Protokoll und ein Hinweis im Formular.
+- Entfallen sind Kameras ohne Hikvision-Modul (Snapshot-URL, Medienobjekt), der Schalter „Kamera aktiv“ (dafür Kameraanbindung auf „Aus“), ein eigener Telegram-Bot der Kamera und alle Skript-Funktionen `ACAM_…`.
+- Schon abgelegte Bilder bleiben auf der Festplatte.
+
 **Version 1.9.22: Externe Kamera macht alles allein.** Betrifft nur Kameraanbindung „Extern“. Bilder kommen aus dem laufenden Video, die Klingel läuft über das Hikvision-Modul, die interne Kamera bleibt still. Reihenfolge:
 
 1. **Hikvision PTZ 3.1** installieren, danach Alarmanlage 1.9.22. In beiden Instanzen „Änderungen übernehmen“.
-2. Hikvision-Modul und Klingel nach Abschnitt 4 „Externe Kamera über das Hikvision-Modul“ einstellen (Punkte 4 bis 6). Ordner, Anzahl und Abstand aus der internen Kamera von Hand übertragen.
+2. Hikvision-Modul und Klingel nach Abschnitt 4 „Kamera über das Hikvision-Modul“ einstellen (Punkte 4 bis 6). Ordner, Anzahl und Abstand aus der internen Kamera von Hand übertragen.
 3. „Löschen nach“ im Hikvision-Modul prüfen, **bevor** du die alten Bildordner einträgst. Ältere Bilder darin werden gelöscht.
 4. Hatte die interne Kamera einen eigenen Bot-Token, gilt jetzt der der Alarmzentrale.
 5. Probelauf, erst danach die interne Kamera-Instanz löschen.

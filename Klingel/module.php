@@ -11,7 +11,7 @@ require_once __DIR__ . '/../libs/LockTrait.php';
  * Hängt an einem Client Socket zu der FRITZ!Box, an der die Türsprechanlage eingerichtet ist
  * (auch eine zweite Box als IP-Client). Beim Klingeln ruft die Türsprechanlage über eine
  * bestimmte Rufnummer an; diese Rufnummer erkennt das Modul im Anrufmonitor und meldet
- * das Klingeln an die Kamera-Instanz (Bild per Telegram).
+ * das Klingeln an die Alarmzentrale (Bilder über das Hikvision-Modul).
  *
  * Zeilen des Anrufmonitors:
  *   Datum;CALL;ID;Nebenstelle;eigene Rufnummer;angerufene Nummer;Leitung;
@@ -41,10 +41,11 @@ class Klingel extends IPSModule
         $this->RegisterPropertyString('Extension', '');
         $this->RegisterPropertyBoolean('MatchCall', true);
         $this->RegisterPropertyBoolean('MatchRing', true);
+        // Bis v1.9.22: interne Kamera-Instanz. Steht nicht mehr im Formular, ordnet nur noch alte Klingeln ihrer Wohnung zu.
         $this->RegisterPropertyInteger('CameraInstance', 0);
         // Ab v1.9.6: VoIP-Instanz (IP-Telefon), deren Anrufe diese Klingel meldet (0 = keine, alter Weg AKLG_Ring)
         $this->RegisterPropertyInteger('VoIPInstance', 0);
-        // Ab v1.9.6: Alarmzentrale für Protokoll und Wohnungsname (0 = die mit derselben Kamera, sonst alle)
+        // Ab v1.9.6: Alarmzentrale für Protokoll und Wohnungsname (0 = die mit derselben früheren Kamera, sonst alle)
         $this->RegisterPropertyInteger('AlarmInstance', 0);
         $this->RegisterPropertyInteger('Lockout', 30);
         $this->RegisterPropertyString('TextMonitor', 'Es klingelt an der Haustür, {zeit}');
@@ -251,7 +252,7 @@ class Klingel extends IPSModule
     }
 
     /**
-     * Alarmzentrale(n) dieser Klingel: die eingetragene, sonst die mit derselben Kamera-Instanz,
+     * Alarmzentrale(n) dieser Klingel: die eingetragene, sonst die mit derselben früheren Kamera-Instanz,
      * sonst (wie bis v1.9.5) alle.
      */
     private function AlarmInstances(): array
@@ -309,14 +310,11 @@ class Klingel extends IPSModule
         }
     }
 
-    /**
-     * Ab v1.9.22: Steht die Kameraanbindung der Alarmzentrale auf "Extern", nimmt das Hikvision-Modul auf.
-     * true = erledigt, das interne Kamera-Modul bekommt nichts.
-     */
-    private function ExternalCamera(string $text): bool
+    /** Klingeln an die Alarmzentrale geben, die das Hikvision-Modul Bilder machen lässt (wenn ihre Kameraanbindung an ist). */
+    private function ToCamera(string $text): void
     {
         if (!function_exists('ALARM_Doorbell') || !function_exists('ALARM_CameraExternal')) {
-            return false;
+            return;
         }
         $external = [];
         foreach ($this->AlarmInstances() as $id) {
@@ -331,16 +329,15 @@ class Klingel extends IPSModule
         if (count($external) > 1) {
             // Mehrere Wohnungen: nicht raten, welche Kamera gemeint ist.
             $this->LogMessage('Klingel-Bilder: Bitte in der Klingel die "Alarmzentrale dieser Wohnung" eintragen, es kommen mehrere in Frage', KL_WARNING);
-            return false;
+            return;
         }
         if (count($external) === 0) {
-            return false;
+            return;
         }
         try {
-            return (bool) ALARM_Doorbell($external[0], $text);
+            ALARM_Doorbell($external[0], $text);
         } catch (Throwable $e) {
             $this->LogMessage('Kamera: ' . $e->getMessage(), KL_WARNING);
-            return true;
         }
     }
 
@@ -370,17 +367,7 @@ class Klingel extends IPSModule
         $this->SendDebug('Klingel', $how . ': ' . $text, 0);
         $this->ToAlarm($text . ' (' . $how . ')');
 
-        if ($this->ExternalCamera($text)) {
-            return true;
-        }
-        $cam = $this->ReadPropertyInteger('CameraInstance');
-        if ($cam > 0 && IPS_InstanceExists($cam) && function_exists('ACAM_DoorbellText')) {
-            try {
-                return (bool) ACAM_DoorbellText($cam, $this->WithLabel($text));
-            } catch (Throwable $e) {
-                $this->LogMessage('Kamera: ' . $e->getMessage(), KL_WARNING);
-            }
-        }
+        $this->ToCamera($text);
         return true;
     }
 

@@ -39,18 +39,13 @@
         },
         {
             "type": "SelectInstance",
-            "name": "CameraInstance",
-            "caption": "Interne Kamera-Instanz (schickt das Bild; bei Kameraanbindung Extern leer lassen)"
-        },
-        {
-            "type": "SelectInstance",
             "name": "VoIPInstance",
             "caption": "VoIP-Instanz (IP-Telefon), deren Anrufe diese Klingel meldet (optional, für Weg B; Skript: AKLG_VoIPRing)"
         },
         {
             "type": "SelectInstance",
             "name": "AlarmInstance",
-            "caption": "Alarmzentrale dieser Wohnung (leer = die mit derselben Kamera; bei Kameraanbindung Extern bitte eintragen)"
+            "caption": "Alarmzentrale dieser Wohnung (bei mehreren Wohnungen bitte eintragen, leer = alle)"
         },
         {
             "type": "ValidationTextBox",

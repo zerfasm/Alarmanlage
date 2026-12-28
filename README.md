@@ -1,14 +1,13 @@
 # Alarmanlage mit Anwesenheitserkennung für IP-Symcon
 
-Bibliothek für IP-Symcon 9 mit fünf Modulen:
+Bibliothek für IP-Symcon 9 mit vier Modulen:
 
 | Modul | Präfix | Aufgabe |
 | --- | --- | --- |
 | **Alarmzentrale** | `ALARM` | Zustandsautomat, Melder, Ein- und Ausgangsverzögerung, Nachtzeiten, Rollladen-Ausnahme, Sperre, Störungen, Push |
 | **Anwesenheit** | `APRES` | Personen mit Handy-MAC über den UniFi-Controller (ab v1.9) oder das FRITZ!Box-Modul von Nall-chan, Geofence als zweite Quelle, Karenzzeit, Ankunft, „Handy vergessen“ |
 | **Anwesenheitssimulation** | `ASIM` | Lichter zufällig schalten, Urlaubsmodus, bei Alarm alle Lichter an |
-| **Kamera** (ab v1.4, optional) | `ACAM` | Kamerabilder per Telegram bei Alarm und Haustür, Hikvision-PTZ fährt vorher das Preset des Melders an, mit eigenem Ein/Aus-Schalter |
-| **Klingel** (ab v1.5, optional) | `AKLG` | erkennt das Klingeln über den FRITZ!Box-Anrufmonitor (ausgehende Rufnummer der Türsprechanlage, auch an einer zweiten Box als IP-Client) und lässt die Kamera Bilder schicken |
+| **Klingel** (ab v1.5, optional) | `AKLG` | erkennt das Klingeln über den FRITZ!Box-Anrufmonitor (ausgehende Rufnummer der Türsprechanlage, auch an einer zweiten Box als IP-Client) und meldet es der Alarmzentrale (Bilder über das Hikvision-Modul) |
 
 Den Alarmanruf macht die Alarmzentrale ab v1.6 selbst (siehe „Alarmanruf“). Die Rollläden kann ab v1.9.12 die Alarmzentrale fahren (siehe „Rollläden bei Abwesend“), oder du baust sie selbst. Dafür liefert die Alarmzentrale Boolean-Ausgänge:
 
@@ -113,14 +112,13 @@ Alle Zeiten und Schalter gibt es zusätzlich als Variablen unter der jeweiligen 
 
 - Die Variablen werden **verschoben, nicht neu angelegt**. IDs, Ereignisse und Links bleiben.
 - Bedienbar bleiben sie über ein kleines, verstecktes Skript „Aktion für Ordner-Variablen“ an der Alarmzentrale. Bitte nicht löschen; es wird beim Übernehmen neu angelegt. Hast du einer Variable selbst eine Aktion gegeben, bleibt deine.
-- Formular › Darstellung: **„Einstellungen in der App zeigen“** blendet den Einstellungsordner ein oder aus (per Skript bleibt alles änderbar). Ab v1.9.21 ist das bei neuen Instanzen von Alarmzentrale und Kamera aus. **„Variablen in Ordnern bündeln“** aus: alles wieder direkt an der Instanz wie bis v1.6.
+- Formular › Darstellung: **„Einstellungen in der App zeigen“** blendet den Einstellungsordner ein oder aus (per Skript bleibt alles änderbar). Ab v1.9.21 ist das bei neuen Instanzen der Alarmzentrale aus. **„Variablen in Ordnern bündeln“** aus: alles wieder direkt an der Instanz wie bis v1.6.
 
-**Ordner in Simulation und Kamera (ab v1.8):** Auch hier liegen die Einstellungen im Ordner „Einstellungen“. Direkt an der Instanz bleiben nur die Bedienung und der Status.
+**Ordner in der Simulation (ab v1.8):** Auch hier liegen die Einstellungen im Ordner „Einstellungen“. Direkt an der Instanz bleiben nur die Bedienung und der Status.
 
 | Instanz | direkt an der Instanz | Einstellungen › Unterordner |
 | --- | --- | --- |
 | Anwesenheitssimulation | Simulation aktiv, Urlaubsmodus, Status | Zeiten, Lichter, Urlaub (mit „Musik und Hund nur im Urlaub“), Musik, Hundebellen |
-| Kamera | Kamera aktiv, Status, Letztes abgelegtes Bild | Alarm & Haustür (Telegram und Ablage), Klingel (Telegram und Ablage), Ablage allgemein (Bilder behalten) |
 
 Die Schalter unter „Darstellung“ im Formular und das versteckte Aktionsskript gibt es dort genauso.
 
@@ -146,7 +144,7 @@ Die Schalter unter „Darstellung“ im Formular und das versteckte Aktionsskrip
 | Alarmzentrale | `CfgWeekendSeparate`, `CfgWeekendStart` / `CfgWeekendEnd` | Wochenendzeiten | Schalter, Uhrzeit |
 | Alarmzentrale | `CfgAutoArmAway`, `CfgNightAuto` | Automatik Abwesend, Nacht nach Uhrzeit | Schalter |
 | Alarmzentrale | `CfgBlockByOperator`, `CfgDepartureHint`, `CfgSuppressIfPresent`, `CfgNightPrewarn` | weitere Automatik-Schalter | Schalter |
-| Alarmzentrale | `CfgCameraSource` | Kameraanbindung (ab v1.9.17): 0 Intern, 1 Extern (Hikvision-Modul) | Auswahl |
+| Alarmzentrale | `CfgCameraSource` | Kameraanbindung: 0 Aus, 1 Hikvision-Modul | Auswahl |
 | Alarmzentrale | `CfgCameraDoor` | Externe Kamera, Haustür aufnehmen: 0 nur bei Alarm, 1 beim Öffnen (Abwesend/Urlaub), 2 bei jedem Öffnen | Auswahl |
 | Alarmzentrale | `CfgCameraTelegram`, `CfgCameraPhotos`, `CfgCameraPhotoInterval` | Externe Kamera: Bilder per Telegram (ab v1.9.18), Anzahl, Abstand | Schalter, Schieberegler |
 | Alarmzentrale | `CfgCameraBell`, `CfgCameraBellTelegram`, `CfgCameraBellPhotos` | Externe Kamera beim Klingeln (ab v1.9.22): 0 nichts, 1 nur Bilder, 2 Video und Bilder; per Telegram; Anzahl | Auswahl, Schalter, Schieberegler |
@@ -154,13 +152,6 @@ Die Schalter unter „Darstellung“ im Formular und das versteckte Aktionsskrip
 | Alarmzentrale | `CfgMonitorSabotage`, `CfgMonitorBattery`, `CfgMonitorUnreach` | Sabotage, Batterie, Funkverbindung überwachen | Schalter |
 | Alarmzentrale | `CfgBatteryDelay` | Batterie leer melden nach (ab v1.9.13, Standard 60 min, 0 = sofort) | 0–1440 min |
 | Alarmzentrale | `CfgSabotageAlwaysAlarm`, `CfgWarnOnArm` | Sabotage auch unscharf Alarm, Warnung bei Störung beim Scharfschalten | Schalter |
-| Kamera | `Aktiv` | Kamera aktiv (alles ein/aus) | Schalter |
-| Kamera | `CfgOnAlarm`, `CfgOnDoor` | Bilder bei Alarm, bei Haustür (Abwesend/Urlaub) | Schalter |
-| Kamera | `CfgCount`, `CfgInterval` | Bilder pro Ereignis (ohne Obergrenze), Abstand (1–30 s) | Schieberegler |
-| Kamera | `CfgOnBell`, `CfgBellCount`, `CfgBellInterval` | Bilder beim Klingeln, Anzahl (ohne Obergrenze), Abstand (1–30 s) | Schalter, Schieberegler |
-| Kamera | `CfgArchiveEnabled` | Haustür-Bilder im Ordner ablegen | Schalter |
-| Kamera | `CfgArchiveCount`, `CfgArchiveInterval`, `CfgArchiveKeepDays` | Bilder pro Öffnen, Abstand (beides ohne Obergrenze), Tagesordner behalten (Standard ab v1.9.21: 3 Tage, 0 = immer, gilt für Haustür und Klingel) | Schieberegler |
-| Kamera | `CfgBellArchiveEnabled`, `CfgBellArchiveCount`, `CfgBellArchiveInterval` | Klingel-Bilder im eigenen Ordner ablegen, Anzahl, Abstand | Schalter, Schieberegler |
 | Klingel | `CfgLockout` | Sperrzeit nach dem Klingeln (0–300 s) | Schieberegler |
 | Klingel | `CfgTextMonitor`, `CfgTextScript` | Telegram-Text bei Erkennung über Anrufmonitor bzw. über `AKLG_Ring` aus einem Skript, `{zeit}` = Uhrzeit | Text |
 | Alarmzentrale | `CfgLogSize`, `CfgLogDetails` | Protokoll: Anzahl Einträge, mit Details | Schieberegler, Schalter |
@@ -211,34 +202,14 @@ Der **Ausgang Alarmanruf** bleibt wie bisher erhalten. Nutzt du den eingebauten 
 - **Warnungen mit Ton (ab v1.9.5):** Eingangsverzögerung, „Quittiert“, „Scharf trotz Störung“ und „Taster abgelehnt“ kommen in Telegram mit Ton, in der App mit Warn-Symbol und bei Pushover mit hoher Priorität. Nur Hinweise sind lautlos. Beim Alarm startet zuerst die Anrufkette, dann gehen die Mitteilungen raus (je Weg höchstens 8 s Wartezeit).
 - **Welcher Weg was meldet (ab v1.9.4):** Je Weg zwei Schalter, „bei Alarm“ (auch Warnungen: Eingangsverzögerung, Quittiert, Scharf trotz Störung) und „bei Hinweisen“ (alles andere). Standard: alles an. Der Hauptschalter „Bei Alarm benachrichtigen“ und „Hinweise senden“ gelten weiter für alle Wege. Geht ein Alarm an keinen Weg, steht „ging an keinen Meldeweg“ als Störung im Protokoll. Kamera- und Klingelbilder laufen unabhängig davon weiter über Telegram.
 
-### Kamerabild per Telegram (ab v1.4)
+### Kamera über das Hikvision-Modul
 
-Das macht die eigene Instanz **Kamera** (wie die Anwesenheitssimulation in der Alarmzentrale unter Verknüpfungen auswählen). Mit ihrer Variable **Kamera aktiv** schaltest du die Bilder ein und aus.
+Bilder und Videos macht das eigene Modul **Hikvision PTZ** (ab Version 3.1, eigene Bibliothek). Ein internes Kamera-Modul gibt es ab v2.0.0 nicht mehr. In der Alarmzentrale unter Verknüpfungen (und in der App unter Einstellungen › Überwachung & Licht) gibt es den Auswahlschalter **Kameraanbindung**:
 
-Bei Alarm und beim Öffnen der Haustür im Modus Abwesend oder Urlaub schickt sie Bilder an die Telegram-Chats, standardmäßig 3 Bilder im Abstand von 5 s. Bei der Haustür kommen die Bilder auch dann, wenn die Tür über dein Handy im WLAN freigegeben wird, so siehst du, wer kommt.
+- **Aus** (Standard): keine Kamera, auch zum vorübergehenden Abschalten.
+- **Hikvision-Modul:** Alarm, Haustür und Klingel gehen an die Instanz, die unter „Externe Kamera“ ausgewählt ist.
 
-**Hikvision-PTZ:** IP-Adresse, Kanal, Benutzer und Passwort eintragen. In der Alarmzentrale bekommt jeder Melder in der Spalte **Kamera-Preset** die Nummer des Presets, das ihn zeigt (z. B. 1 = Wohnen, 2 = Schlafen, 3 = Haustür, 0 = nicht fahren). Bei Auslösung fährt die Kamera das Preset an (`PUT /ISAPI/PTZCtrl/channels/1/presets/<Nr>/goto`), wartet die eingestellte Zeit (Standard 3 s) und holt dann das Bild (`/ISAPI/Streaming/channels/101/picture`). Optional fährt sie danach auf ein Grund-Preset zurück. Anmeldung per Digest, über `https://` auch per Basic. Ab v1.9.21 schickt das Modul das Passwort über unverschlüsseltes `http://` nie mehr als Basic, also nie im Klartext.
-
-**Zertifikat prüfen (ab v1.9.21):** Kann die Kamera `https`, trag die Adresse mit `https://` ein und drücke **„Fingerabdruck speichern“**. Das Modul vergleicht das Zertifikat dann bei jeder Verbindung, bevor es Zugangsdaten sendet. Passt es nicht, wird nichts gesendet, und der Grund steht im Protokoll. Ohne gespeicherten Fingerabdruck warnt das Formular.
-
-**Bilder nur von Meldern im Blick der Kamera (ab v1.9.15):** Bei Alarm (auch Sabotage) gibt es nur Bilder, wenn die Kamera den auslösenden Melder sieht. Das steuert in der Alarmzentrale unter Melder die Spalte **Bilder bei Alarm**: „Automatisch“ (Standard) heißt Bilder bei Meldern mit Kamera-Preset und bei der Haustür (Haken „Verzögert“), „Ja“ immer, „Nein“ nie. Bei allen anderen Meldern bleibt die Kamera stehen, im Protokoll steht „Keine Kamerabilder: Kind ist nicht im Blick der Kamera“. Feste Kamera ohne Presets: bei den Meldern, die sie sieht, „Ja“ wählen.
-
-**Klingel (ab v1.5):** Die Instanz **Klingel** hängt an einem Client Socket zum Anrufmonitor (Port 1012) der FRITZ!Box, an der die Türsprechanlage eingerichtet ist. Klingelt jemand, ruft die Türsprechanlage über ihre ausgehende Rufnummer an. Diese Zeile (`CALL;…;Nebenstelle;Rufnummer;…`) erkennt das Modul und die Kamera schickt Bilder, unabhängig davon, ob die Anlage scharf ist: standardmäßig 3 Bilder im Abstand von 3 s, optional nach dem Anfahren eines eigenen Klingel-Presets. Rufnummern werden nur nach Ziffern verglichen, `+49 30 1234567` und `0301234567` sind gleich. Nach einem Klingeln gilt eine Sperrzeit (Standard 30 s). Interne Klingeltasten, die nur eine Rufgruppe anrufen, meldet die FRITZ!Box nicht im Anrufmonitor. Dafür meldest du Symcon als IP-Telefon an der Box an (Instanz **VoIP**), nimmst es in die Rufgruppe auf und rufst im Verarbeitungsskript der VoIP-Instanz bei `$_IPS['EVENT'] == 'Incoming'` die Funktion `AKLG_Ring` auf. Die Schritt-für-Schritt-Anleitung für beide Wege steht in INSTALLATION.md im Abschnitt „Klingel“. Ab v1.5.2 hat jeder Weg seinen eigenen Telegram-Text („Text: Klingel über Anrufmonitor“, „Text: Klingel über Skript“), z. B. „Klingel Eltern“ und „Klingel Max“. Gespeichert werden ab v1.9.21 nur Zeilen, die zur Türsprechanlage passen, nicht mehr alle Telefonate des Haushalts. Zum Finden der Rufnummer gibt es den Knopf **„Einrichtung starten“**: 10 Minuten lang zeigt „Letzter Eintrag Anrufmonitor“ dann jeden Anruf. Im Debug sind fremde Rufnummern gekürzt. Die Variable **Klingel** ist 10 s lang `true`, damit kannst du auch eigene Ereignisse auslösen.
-
-**Bilder im Ordner ablegen (ab v1.5.4):** Bei **jedem** Öffnen der Haustür (Melder mit Haken „Verzögert“), auch unscharf, legt die Kamera Bilder auf dem Symcon-Rechner ab: `<Ordner>\<Tagesordner>\Haustuer_<HH-MM-SS>_<Nr>.jpg`, z. B. `D:\Pictures\Cams\Eingang_EG\2026-12-08\Haustuer_14-15-00_1.jpg`. Ordner, Format des Tagesordners (PHP-Datumsformat: `Y-m-d`, `d.m.Y`, `Y\m` …), Anzahl und Abstand sind einstellbar (Ordner und Format ab v1.9.21 nur im Formular). Mit „Tagesordner behalten“ werden ältere Tagesordner einmal am Tag gelöscht (Standard ab v1.9.21: 3 Tage, 0 = nie). Bestehende Kameras behalten beim Update ihren bisherigen Wert. Neue Ordner legt das Modul so an, dass andere Benutzer des Rechners sie nicht öffnen können (Rechte 0750, wirkt unter Linux und macOS; unter Windows gelten die Rechte des übergeordneten Ordners). Gelöscht werden nur Ordner, deren Name genau zum Format passt, und darin nur jpg/png-Dateien. Ab v1.5.5 gibt es das Gleiche für die **Klingel** mit eigenem Schalter, eigenem Ordner (z. B. `D:\Pictures\Cams\Klingel\`), eigener Anzahl und eigenem Abstand. Die Dateien heißen `Klingel_<HH-MM-SS>_<Nr>.jpg`. Das Schicken per Telegram beim Klingeln läuft unabhängig davon weiter. Tagesordner-Format und Aufräumen gelten für beide Ordner. Unabhängig davon schickt Telegram bei der Haustür weiterhin nur im Modus Abwesend/Urlaub. Der Schalter „Kamera aktiv“ schaltet auch das Ablegen ab.
-
-**Andere Kameras:** Snapshot-URL (JPEG) oder ein **Medienobjekt** in Symcon (z. B. vom Image Grabber), ohne Schwenken.
-
-Bot-Token und Chat-IDs nimmt die Kamera von der Alarmzentrale, außer du trägst in der Kamera-Instanz eigene ein. Ist die Kamera nicht erreichbar, kommt stattdessen der Text „Kamerabild nicht abrufbar“. Die Bilder werden im Hintergrund geholt, Alarm, Push und Ansage warten nicht darauf. Mit dem Knopf **Bild per Telegram senden** (wahlweise mit Preset) prüfst du die Einstellungen.
-
-### Externe Kamera über das Hikvision-Modul (ab v1.9.17)
-
-In der Alarmzentrale unter Verknüpfungen (und in der App unter Einstellungen › Überwachung & Licht) gibt es den Auswahlschalter **Kameraanbindung**:
-
-- **Intern** (Standard): wie bisher über die Instanz Kamera dieser Bibliothek.
-- **Extern (Hikvision-Modul):** Alarm und Haustür gehen nur noch an die ausgewählte HikvisionPTZ-Instanz (Modul „Hikvision PTZ“, ab v1.9.22 Version 3.1), ab v1.9.22 auch die Klingel. Das interne Kamera-Modul bekommt davon nichts, es entstehen keine doppelten Bilder.
-
-| Ereignis | Aufruf bei „Extern“ |
+| Ereignis | Aufruf |
 | --- | --- |
 | Abwesend, Nacht oder Urlaub ist scharf (nach der Ausgangsverzögerung) | `HIKPTZ_SetArmed(…, true)` |
 | Unscharf | `HIKPTZ_SetArmed(…, false)` |
@@ -246,13 +217,15 @@ In der Alarmzentrale unter Verknüpfungen (und in der App unter Einstellungen �
 | Haustür geöffnet | `HIKPTZ_FireEvent(…, 'door', Meldername, Preset, Video)`. Video je nach Einstellung „Haustür aufnehmen“: nur bei Alarm, beim Öffnen im Modus Abwesend/Urlaub (Standard) oder bei jedem Öffnen |
 | Klingeln (ab v1.9.22) | `HIKPTZ_FireEvent(…, 'bell', 'Klingel', 0, Video)` |
 
-Die Spalten **Kamera-Preset** und **Bilder bei Alarm** der Melder gelten für beide Anbindungen. Anzahl und Abstand der Bilder, Video, Ordner und Aufräumen stellst du im Hikvision-Modul ein.
+Die Spalten **Kamera-Preset** und **Bilder bei Alarm** stellst du je Melder in der Alarmzentrale ein. Anzahl und Abstand der Bilder im Ordner, Video, Ordner und Aufräumen stellst du im Hikvision-Modul ein. Es nimmt die Bilder aus dem laufenden Video, statt sie einzeln bei der Kamera abzurufen.
 
-**Eine Kamera, ein Modul (ab v1.9.22):** Bei „Extern“ macht das interne Kamera-Modul nichts mehr: keine Bilder, keinen Ordner, keinen Schwenk, auch nicht beim Klingeln. Seine Instanz darf eingetragen bleiben oder gelöscht werden. Nur wenn eine zweite Alarmzentrale dieselbe Instanz noch auf „Intern“ nutzt, arbeitet es weiter. Das Hikvision-Modul nimmt die Bilder aus dem laufenden Video, statt sie einzeln bei der Kamera abzurufen.
+**Bilder nur von Meldern im Blick der Kamera (ab v1.9.15):** Bei Alarm (auch Sabotage) gibt es nur Bilder, wenn die Kamera den auslösenden Melder sieht. Das steuert in der Alarmzentrale unter Melder die Spalte **Bilder bei Alarm**: „Automatisch“ (Standard) heißt Bilder bei Meldern mit Kamera-Preset und bei der Haustür (Haken „Verzögert“), „Ja“ immer, „Nein“ nie. Bei allen anderen Meldern bleibt die Kamera stehen, im Protokoll steht „Keine Kamerabilder: Kind ist nicht im Blick der Kamera“. Feste Kamera ohne Presets: bei den Meldern, die sie sieht, „Ja“ wählen.
 
 **Haustür im Ordner:** Jedes Öffnen wird dem Hikvision-Modul gemeldet. Ob es ohne Video Bilder ablegt, steht dort unter „Haustür: bei jedem Öffnen Bilder ablegen“ (Standard aus).
 
-**Klingel (ab v1.9.22):** Einstellung „beim Klingeln“: Nichts, Nur Bilder oder Video und Bilder (Standard), unabhängig davon, ob die Anlage scharf ist. Telegram hat dafür einen eigenen Schalter und eine eigene Anzahl (Standard 5). In der Instanz Klingel die **„Alarmzentrale dieser Wohnung“** eintragen.
+**Klingel (ab v1.9.22):** Einstellung „beim Klingeln“: Nichts, Nur Bilder oder Video und Bilder (Standard), unabhängig davon, ob die Anlage scharf ist. Telegram hat dafür einen eigenen Schalter und eine eigene Anzahl (Standard 5). Bei mehreren Wohnungen in der Instanz Klingel die **„Alarmzentrale dieser Wohnung“** eintragen.
+
+**Klingel (ab v1.5):** Die Instanz **Klingel** hängt an einem Client Socket zum Anrufmonitor (Port 1012) der FRITZ!Box, an der die Türsprechanlage eingerichtet ist. Klingelt jemand, ruft die Türsprechanlage über ihre ausgehende Rufnummer an. Diese Zeile (`CALL;…;Nebenstelle;Rufnummer;…`) erkennt das Modul und meldet es der Alarmzentrale. Die lässt das Hikvision-Modul Bilder machen und schickt sie per Telegram, unabhängig davon, ob die Anlage scharf ist. Rufnummern werden nur nach Ziffern verglichen, `+49 30 1234567` und `0301234567` sind gleich. Nach einem Klingeln gilt eine Sperrzeit (Standard 30 s). Interne Klingeltasten, die nur eine Rufgruppe anrufen, meldet die FRITZ!Box nicht im Anrufmonitor. Dafür meldest du Symcon als IP-Telefon an der Box an (Instanz **VoIP**), nimmst es in die Rufgruppe auf und rufst im Verarbeitungsskript der VoIP-Instanz bei `$_IPS['EVENT'] == 'Incoming'` die Funktion `AKLG_Ring` auf. Die Schritt-für-Schritt-Anleitung für beide Wege steht in INSTALLATION.md im Abschnitt „Klingel“. Ab v1.5.2 hat jeder Weg seinen eigenen Telegram-Text („Text: Klingel über Anrufmonitor“, „Text: Klingel über Skript“), z. B. „Klingel Eltern“ und „Klingel Max“. Gespeichert werden ab v1.9.21 nur Zeilen, die zur Türsprechanlage passen, nicht mehr alle Telefonate des Haushalts. Zum Finden der Rufnummer gibt es den Knopf **„Einrichtung starten“**: 10 Minuten lang zeigt „Letzter Eintrag Anrufmonitor“ dann jeden Anruf. Im Debug sind fremde Rufnummern gekürzt. Die Variable **Klingel** ist 10 s lang `true`, damit kannst du auch eigene Ereignisse auslösen.
 
 **Bilder per Telegram:** Die verschickt die Alarmzentrale: bei Alarm und bei der Haustür im Modus Abwesend/Urlaub (nicht bei „Nur bei Alarm“) und beim Klingeln, bei Alarm nur für Melder im Blick der Kamera. Das erste Bild kommt sofort, bei einem Preset folgt das zweite frühestens nach 3 s (Schwenk). Anzahl (Standard 5, ohne Obergrenze) und Abstand (Standard 5 s) sind unabhängig von den Bildern im Ordner. Läuft gerade eine Alarm-Serie, haben ihre Bilder Vorrang vor Haustür und Klingel. Im Hikvision-Modul muss „Schnappschuss-Bild anlegen“ an sein (Standard). Es gelten Bot-Token und Chat-IDs der Alarmzentrale.
 
@@ -268,11 +241,11 @@ Jede Gruppe hat einen eigenen Schalter (Einstellungen › Protokoll bzw. Formula
 
 - **Melder** (braun): Fenster und Türen auf/zu, nur solange die Anlage scharf ist (auch Ausgangs-/Eingangsverzögerung und Alarm), z. B. „Schlafzimmer 1 geöffnet (Nacht scharf)“. Dazu ein Vermerk, wenn ein Öffnen bewusst keinen Alarm auslöst (Rollladen unten/Schlitz, Melder gesperrt).
 - **Mitteilung** (graublau): was an App, Telegram oder Pushover ging („„ALARM“ an App, Telegram: …“) und jede Alexa-Ansage mit Gerät.
-- **Kamera** (lila): Bilder per Telegram (auch Klingelbilder), Schwenk auf Preset mit Grund, Rückfahrt in die Grundstellung (Info), Haustür-/Klingelbilder im Ordner mit Anzahl und Ort.
+- **Kamera** (lila): Bilder per Telegram (auch Klingelbilder), jede Auslösung mit Melder und Preset, Kamera scharf/unscharf. Abgelegte Bilder und Videos stehen im Protokoll des Hikvision-Moduls.
 - **Klingel** (pink): „Klingel Max, 07:20 (VoIP)“ bzw. Anrufmonitor.
 - **Simulation** (oliv): Anwesenheitssimulation an/aus.
 
-Immer drin, ohne Schalter: Störungen, **Behoben** (grün, „Störung behoben: …“) und alles, was fehlgeschlagen ist: Push, Telegram (mit Hinweis „Token prüfen“ bzw. „Chat-ID prüfen“), Pushover, Ansage, Kameraschwenk, Telegram-Bild (einmal je Serie), Ablage im Ordner.
+Immer drin, ohne Schalter: Störungen, **Behoben** (grün, „Störung behoben: …“) und alles, was fehlgeschlagen ist: Push, Telegram (mit Hinweis „Token prüfen“ bzw. „Chat-ID prüfen“), Pushover, Ansage, Auslösen der Kamera, Telegram-Bild (einmal je Serie).
 
 ### Anwesenheit über UniFi und Geofence (ab v1.9)
 
@@ -348,7 +321,7 @@ Die Variable **Alarmanlage (Alexa)** (`AlexaSchloss`, Profil `~Lock`) wird in de
 
 ## Mehrere Wohnungen (ab v1.9.6)
 
-Jedes Modul kann mehrfach angelegt werden, z. B. je eine Alarmzentrale, Anwesenheit, Simulation, Kamera und Klingel für Erdgeschoss und Keller. Die Instanzen teilen nichts außer den gemeinsamen Variablenprofilen (`ALARM.*`, `APRES.*`, `ASIM.*`, die für alle gleich sind). Sperren, Timer, Attribute, Ordner, Ansage-Dateien und Protokolle sind je Instanz getrennt.
+Jedes Modul kann mehrfach angelegt werden, z. B. je eine Alarmzentrale, Anwesenheit, Simulation und Klingel für Erdgeschoss und Keller. Die Instanzen teilen nichts außer den gemeinsamen Variablenprofilen (`ALARM.*`, `APRES.*`, `ASIM.*`, die für alle gleich sind). Sperren, Timer, Attribute, Ordner, Ansage-Dateien und Protokolle sind je Instanz getrennt.
 
 - **Wohnungsname:** Feld „Name der Wohnung in Mitteilungen“ (leer = Instanzname, bei „Alarmzentrale“ der Name der Kategorie darüber). Bei „Name voranstellen: Automatisch“ steht er vor Push, Telegram, Pushover, Kamerabild-Texten und dem Alarmanruf, sobald es mehr als eine Alarmzentrale gibt; vor Ansagen nur, wenn derselbe Echo bei beiden eingetragen ist. Platzhalter `{wohnung}` in allen Texten.
 - **Störung** nur, wenn zwei Alarmzentralen dieselben Melder, Taster, dasselbe Hinweislicht, dieselbe Anwesenheit oder Simulation eintragen.
@@ -411,28 +384,20 @@ ASIM_TestMusic(int $InstanzID);               // Musik 30 s testen
 ASIM_TestBark(int $InstanzID);                // einmal bellen
 
 ALARM_LogEvent(int $InstanzID, string $Text, string $Art); // eigener Protokolleintrag (alarm, arm, disarm, fault, camera, info)
-ALARM_Doorbell(int $InstanzID, string $Text); // Klingeln an die externe Kamera, false = Kameraanbindung ist Intern (ab v1.9.22)
-ALARM_CameraExternal(int $InstanzID);         // true = Kameraanbindung steht auf Extern (ab v1.9.22)
+ALARM_Doorbell(int $InstanzID, string $Text); // Klingeln an das Hikvision-Modul, false = Kameraanbindung ist aus (ab v1.9.22)
+ALARM_CameraExternal(int $InstanzID);         // true = Kameraanbindung steht auf Hikvision-Modul (ab v1.9.22)
 ALARM_TestCall(int $InstanzID);               // Testanruf bei der ersten Zielnummer (ab v1.6)
 ALARM_VoIPEvent(int $InstanzID, string $Ereignis, int $Verbindung, string $Daten); // aus dem VoIP-Verarbeitungsskript
-
-ACAM_Capture(int $InstanzID, string $Text, int $Preset);   // Bilderserie per Telegram (Preset 0 = nicht fahren)
-ACAM_GotoPreset(int $InstanzID, int $Preset);              // Hikvision-Preset anfahren
-ACAM_Test(int $InstanzID, int $Preset);                    // ein Testbild senden
-ACAM_Doorbell(int $InstanzID);                             // Klingel-Bilder schicken
-ACAM_SaveCertificate(int $InstanzID);                      // Fingerabdruck des Kamera-Zertifikats speichern (ab v1.9.21)
-ACAM_RemoveCertificate(int $InstanzID);                    // Fingerabdruck löschen (ab v1.9.21)
 
 AKLG_Ring(int $InstanzID);                                 // Klingeln (Text "bei Skript"), z. B. aus dem VoIP-Skript
 AKLG_RingText(int $InstanzID, string $Text);               // Klingeln mit eigenem Text
 AKLG_StartSetup(int $InstanzID);                           // 10 min lang alle Anrufe anzeigen, um die Rufnummer zu finden (ab v1.9.21)
 AKLG_VoIPRing(int $InstanzID, int $VoIPInstanz);           // aus dem VoIP-Skript: meldet nur, wenn diese VoIP-Instanz eingetragen ist (ab v1.9.6)
-ACAM_DoorbellText(int $InstanzID, string $Text);           // Klingel-Bilder mit eigenem Text
 ```
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 111 Szenarien (918 Prüfungen), darunter Klingel und Bilder aus dem Video bei externer Kamera, darunter Schlüssel und Sperre beim Geofence, Gäste-WLAN, PIN, darunter externe Kamera über das Hikvision-Modul, darunter Kamerabilder nur von Meldern im Blick der Kamera, darunter Lüften nachts mit Rollladen auf Lüftungsposition, darunter Rollläden nach Ankunft (Tag/Wochenplan), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 102 Szenarien (850 Prüfungen), darunter das Update ohne internes Kamera-Modul, darunter Klingel und Bilder aus dem Video bei externer Kamera, darunter Schlüssel und Sperre beim Geofence, Gäste-WLAN, PIN, darunter externe Kamera über das Hikvision-Modul, darunter Kamerabilder nur von Meldern im Blick der Kamera, darunter Lüften nachts mit Rollladen auf Lüftungsposition, darunter Rollläden nach Ankunft (Tag/Wochenplan), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php

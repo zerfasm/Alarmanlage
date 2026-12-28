@@ -65,8 +65,10 @@ class Alarmzentrale extends IPSModule
         // Verknüpfungen
         $this->RegisterPropertyInteger('PresenceInstance', 0);
         $this->RegisterPropertyInteger('SimulationInstance', 0);
+        // Bis v1.9.22: interne Kamera-Instanz. Steht nicht mehr im Formular, dient nur noch dem Hinweis beim Update
+        // und Klingeln ohne eingetragene Alarmzentrale, die über dieselbe Kamera zugeordnet waren.
         $this->RegisterPropertyInteger('CameraInstance', 0);
-        // Ab v1.9.17: Kameraanbindung 0 = intern (Kamera-Modul dieser Bibliothek), 1 = extern (Modul "HikvisionPTZ")
+        // Kameraanbindung: 0 = aus (bis v1.9.22: internes Kamera-Modul), 1 = Hikvision-Modul ("HikvisionPTZ")
         $this->RegisterPropertyInteger('CameraSource', 0);
         $this->RegisterPropertyInteger('CameraExternal', 0);
         $this->RegisterPropertyInteger('CameraDoor', 1);
@@ -269,6 +271,7 @@ class Alarmzentrale extends IPSModule
     public function GetConfigurationForm()
     {
         $form = (string) file_get_contents(__DIR__ . '/form.json');
+        $form = str_replace('"%KAMERAHINWEIS%"', $this->FormerCameraUnused() ? 'true' : 'false', $form);
         return str_replace('"%PIN%"', json_encode($this->PinText()), $form);
     }
 
@@ -347,6 +350,7 @@ class Alarmzentrale extends IPSModule
             $this->UpdateOpenSensors();
             $this->EvaluateFaults();
         });
+        $this->WarnFormerCamera();
         $this->SyncExternalCamera();
         if ($this->ReadAttributeString('ExtJobs') !== '[]') {
             $this->SetTimerInterval('ExtCamera', 100);
@@ -653,7 +657,7 @@ class Alarmzentrale extends IPSModule
     /**
      * Ab v1.9.6: Name dieser Wohnung für Mitteilungen, z. B. "Erdgeschoss". Leer, wenn er gerade nicht
      * vorangestellt wird (nur eine Alarmzentrale bei "automatisch", oder "nie").
-     * Wird von Klingel und Kamera benutzt.
+     * Wird von der Klingel benutzt.
      */
     public function GetLabel(): string
     {
@@ -794,7 +798,7 @@ class Alarmzentrale extends IPSModule
     }
 
     /**
-     * Eintrag im Ereignisprotokoll, z. B. von der Kamera-, der Anwesenheit-Instanz oder eigenen Skripten.
+     * Eintrag im Ereignisprotokoll, z. B. von der Klingel-, der Anwesenheit-Instanz oder eigenen Skripten.
      * Kategorie: alarm, arm, disarm, fault, resolved, camera, presence, sensor, message, bell, simulation, info.
      */
     public function LogEvent(string $Text, string $Category): bool
@@ -803,15 +807,15 @@ class Alarmzentrale extends IPSModule
         return true;
     }
 
-    /** Ab v1.9.22: true = Kameraanbindung steht auf Extern (für Klingel und Kamera-Modul). */
+    /** Ab v1.9.22: true = Kameraanbindung steht auf Hikvision-Modul (für die Klingel). */
     public function CameraExternal(): bool
     {
         return $this->CameraIsExternal();
     }
 
     /**
-     * Ab v1.9.22, von der Klingel: Bei Kameraanbindung "Extern" nimmt das Hikvision-Modul auf, unabhängig vom Modus.
-     * false = Extern ist nicht gewählt, dann ist das interne Kamera-Modul zuständig.
+     * Ab v1.9.22, von der Klingel: Das Hikvision-Modul nimmt auf, unabhängig vom Modus.
+     * false = Kameraanbindung ist aus.
      */
     public function Doorbell(string $Text): bool
     {
@@ -1190,7 +1194,7 @@ class Alarmzentrale extends IPSModule
             $this->AddLog($s['name'] . ($open ? ' geöffnet' : ' geschlossen') . ' (' . self::STATE_NAMES[$current] . ')', 'sensor');
         }
         if ($open && $s['delayed']) {
-            // Haustür: Kamera legt (wenn eingeschaltet) immer Bilder im Ordner ab, unabhängig vom Modus.
+            // Haustür: Das Hikvision-Modul legt (wenn dort eingeschaltet) immer Bilder im Ordner ab, unabhängig vom Modus.
             $this->Camera('archive', $s['name'] . ' geöffnet', $s['preset'], $s['name']);
         }
         $excluded = json_decode($this->ReadAttributeString('Excluded'), true) ?: [];
@@ -2990,7 +2994,7 @@ class Alarmzentrale extends IPSModule
      */
     private function AddLog(string $text, string $category = 'info'): void
     {
-        // Eigene kurze Sperre: Einträge kommen auch von Anwesenheit, Kamera und Simulation (ab v1.9.5 ohne Verlust).
+        // Eigene kurze Sperre: Einträge kommen auch von Anwesenheit, Klingel und Simulation (ab v1.9.5 ohne Verlust).
         $this->WithLock('Protokoll', function () use ($text, $category) {
             $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
             array_unshift($log, [time(), $text, $category]);
@@ -3050,11 +3054,10 @@ class Alarmzentrale extends IPSModule
         $this->SetVar('Protokoll', $html);
     }
 
-    // ---------------------------------------------------------------- Kamera (eigene Instanz)
+    // ---------------------------------------------------------------- Kamera
 
     /**
-     * Meldet ein Ereignis an die verknüpfte Kamera-Instanz (die entscheidet, ob sie Bilder schickt).
-     * Bei Kameraanbindung "Extern" geht es stattdessen nur an das Hikvision-Modul. $sensor = Name des Melders.
+     * Meldet ein Ereignis an das Hikvision-Modul, wenn die Kameraanbindung an ist. $sensor = Name des Melders.
      */
     private function Camera(string $kind, string $caption, int $preset, string $sensor): void
     {
@@ -3062,24 +3065,7 @@ class Alarmzentrale extends IPSModule
             $this->QueueExternal($kind, $sensor, $preset, $this->WithLabel($caption));
             return;
         }
-        $cid = $this->ReadPropertyInteger('CameraInstance');
-        if ($cid <= 0 || !IPS_InstanceExists($cid) || !function_exists('ACAM_Event')) {
-            $this->SendDebug('Kamera', $kind . ' nicht gemeldet: keine Kamera-Instanz verknüpft (Feld "Kamera-Instanz")', 0);
-            $cameras = IPS_GetInstanceListByModuleID('{9E3B6C41-7A2D-4F58-B1C3-5D8E2A7F0B64}');
-            if ($kind === 'archive' && count($cameras) > 0 && $this->ReadAttributeString('CameraHint') !== date('Y-m-d')) {
-                // Einmal am Tag im Protokoll, damit es auffällt.
-                $this->WriteAttributeString('CameraHint', date('Y-m-d'));
-                $this->AddLog('Haustür-Bilder: keine Kamera-Instanz verknüpft (Alarmzentrale, Feld "Kamera-Instanz")');
-            }
-            return;
-        }
-        $caption = $this->WithLabel($caption);
-        $this->SendDebug('Kamera', $kind . ': ' . $caption, 0);
-        try {
-            ACAM_Event($cid, $kind, $caption, $preset, $this->InstanceID);
-        } catch (Throwable $e) {
-            $this->LogMessage('Kamera: ' . $e->getMessage(), KL_WARNING);
-        }
+        $this->SendDebug('Kamera', $kind . ' nicht gemeldet: Kameraanbindung ist aus', 0);
     }
 
     /**
@@ -3094,7 +3080,7 @@ class Alarmzentrale extends IPSModule
             }
             if ($s['camera'] === 1 || ($s['camera'] !== 2 && ($s['preset'] > 0 || $s['delayed']))) {
                 $this->Camera('alarm', $caption, $s['preset'], $s['name']);
-            } elseif ($this->CameraIsExternal() || $this->ReadPropertyInteger('CameraInstance') > 0) {
+            } elseif ($this->CameraIsExternal()) {
                 $this->AddLog('Keine Kamerabilder: ' . $name . ' ist nicht im Blick der Kamera (Melder, Spalte "Bilder bei Alarm")', 'camera');
             }
             return;
@@ -3106,6 +3092,24 @@ class Alarmzentrale extends IPSModule
     // ---------------------------------------------------------------- Externe Kamera (Modul "HikvisionPTZ", ab v1.9.17)
 
     private const HIKVISION_MODULE = '{3EA937A7-E47C-400F-87E1-3785DE78AF28}';
+
+    /** Bis v1.9.22 war die interne Kamera zuständig, und seit deren Ausbau (v2.0.0) ist noch nichts Neues gewählt. */
+    private function FormerCameraUnused(): bool
+    {
+        return $this->ReadPropertyInteger('CameraInstance') > 0 && !$this->CameraIsExternal();
+    }
+
+    /** Nach dem Update einmal ins Protokoll, damit fehlende Kamerabilder nicht erst beim Alarm auffallen. */
+    private function WarnFormerCamera(): void
+    {
+        if ($this->ReadAttributeString('CameraHint') === '2.0.0') {
+            return;
+        }
+        $this->WriteAttributeString('CameraHint', '2.0.0');
+        if ($this->FormerCameraUnused()) {
+            $this->AddLog('Keine Kamerabilder mehr: Das interne Kamera-Modul gibt es ab Version 2.0.0 nicht mehr. Bitte unter Verknüpfungen die Kameraanbindung auf "Hikvision-Modul" stellen und die Kamera auswählen.', 'fault');
+        }
+    }
 
     private function CameraIsExternal(): bool
     {
@@ -3147,7 +3151,7 @@ class Alarmzentrale extends IPSModule
             'kind' => $kind === 'archive' ? 'door' : $kind, 'name' => $sensor, 'preset' => $preset, 'caption' => $caption,
             'record' => $kind === 'alarm' || ($kind === 'archive' && $door === 2) || ($kind === 'door' && $door === 1) || ($kind === 'bell' && $this->Cfg('CameraBell') === 2),
             'fire' => $kind !== 'door' || $door === 1,
-            // Wie beim internen Kamera-Modul: Telegram bei Alarm und bei der Haustür im Modus Abwesend/Urlaub, nie unscharf.
+            // Telegram bei Alarm und bei der Haustür im Modus Abwesend/Urlaub, nie unscharf.
             // Beim Klingeln immer, wenn eingeschaltet.
             'photo' => $kind === 'bell' ? $this->Cfg('CameraBellTelegram') : $kind !== 'archive'
         ];
@@ -3518,8 +3522,8 @@ class Alarmzentrale extends IPSModule
             [2, 'Nacht', 'Moon', -1]
         ]);
         $this->IntegerProfile('ALARM.KameraQuelle', '', [
-            [0, 'Intern', 'Camera', -1],
-            [1, 'Extern (Hikvision-Modul)', 'Network', -1]
+            [0, 'Aus', 'Cross', -1],
+            [1, 'Hikvision-Modul', 'Camera', -1]
         ]);
         $this->IntegerProfile('ALARM.KameraTuer', '', [
             [0, 'Nur bei Alarm', 'Alert', -1],

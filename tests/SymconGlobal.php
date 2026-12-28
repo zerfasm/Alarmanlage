@@ -45,14 +45,7 @@ function ECHOREMOTE_Announcement($id, $text) { return echo_stub('Announcement', 
 function ASIM_TestBark($id) { return \Sim\Kernel::$modules[$id]->TestBark(); }
 function ALARM_Say($id, $text) { return \Sim\Kernel::$modules[$id]->Say($text); }
 
-function ACAM_Event($id, $kind, $caption, $preset, $source) { return \Sim\Kernel::$modules[$id]->Event($kind, $caption, $preset, $source); }
-function ACAM_Capture($id, $caption, $preset) { return \Sim\Kernel::$modules[$id]->Capture($caption, $preset); }
-function ACAM_Test($id, $preset) { return \Sim\Kernel::$modules[$id]->Test($preset); }
-function ACAM_GotoPreset($id, $p) { return \Sim\Kernel::$modules[$id]->GotoPreset($p); }
 function ALARM_LogEvent($id, $text, $category) { return \Sim\Kernel::$modules[$id]->LogEvent($text, $category); }
-function ACAM_Doorbell($id) { return \Sim\Kernel::$modules[$id]->Doorbell(); }
-function ACAM_DoorbellText($id, $t) { return \Sim\Kernel::$modules[$id]->DoorbellText($t); }
-function ACAM_CleanupArchive($id, $f) { return \Sim\Kernel::$modules[$id]->CleanupArchive($f); }
 
 // ---- VoIP / Text-to-Speech (Alarmanruf)
 final class VoipSim
@@ -96,6 +89,7 @@ function TTS_GenerateFile($id, $text, $file, $format)
         . 'fmt ' . pack('VvvVVvvv', 18, 1, 2, $rate, $rate * 4, 4, 16, 0)
         . 'LIST' . pack('V', 4) . 'INFO'
         . 'data' . pack('V', strlen($pcm)) . $pcm;
+    @mkdir(dirname($file), 0750, true);
     file_put_contents($file, $wav);
     return true;
 }

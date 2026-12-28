@@ -14,7 +14,6 @@ require __DIR__ . '/SymconStub.php';
 loadModule(__DIR__ . '/../Anwesenheit/module.php');
 loadModule(__DIR__ . '/../Anwesenheitssimulation/module.php');
 loadModule(__DIR__ . '/../Alarmzentrale/module.php');
-loadModule(__DIR__ . '/../Kamera/module.php');
 loadModule(__DIR__ . '/../Klingel/module.php');
 
 const S = ['Unscharf', 'Ausgangsverzögerung', 'Abwesend scharf', 'Nacht scharf', 'Urlaub scharf', 'Eingangsverzögerung', 'Alarm'];
@@ -48,7 +47,7 @@ final class World
     public Anwesenheit $pres;
     public Anwesenheitssimulation $sim;
     public Alarmzentrale $alarm;
-    public ?Kamera $cam = null;
+    public int $hik = 0;
     public int $presId;
     public int $simId;
     public int $alarmId;
@@ -787,102 +786,22 @@ function sensorRows(World $w, callable $change): void
     $w->alarm->_setProperty('Sensors', json_encode($rows));
     $w->alarm->ApplyChanges();
 }
-/** Welt mit Kamera-Instanz; Telegram-Daten kommen aus der Alarmzentrale. */
-function cameraWorld(string $start, array $camProps = [], array $home = ['Max', 'Frau', 'Sohn']): World
+/** Welt mit Hikvision-Modul und eingerichtetem Telegram; $props = Eigenschaften der Alarmzentrale. */
+function cameraWorld(string $start, array $props = [], array $home = ['Max', 'Frau', 'Sohn']): World
 {
-    $w = new World($start, ['UseTelegram' => true, 'TelegramToken' => '123:ABC', 'TelegramChatIDs' => '111, 222'], $home);
-    $camId = Kernel::createInstance(0, 'Kamera', '{9E3B6C41-7A2D-4F58-B1C3-5D8E2A7F0B64}');
-    $w->cam = new Kamera($camId);
-    $w->cam->Create();
-    foreach (array_merge(['SnapshotURL' => 'http://192.168.178.50/snapshot.jpg', 'User' => 'admin', 'Password' => 'geheim'], $camProps) as $k => $v) {
-        $w->cam->_setProperty($k, $v);
+    \HikSim::reset();
+    $w = new World($start, ['UseTelegram' => true, 'TelegramToken' => '123:ABC', 'TelegramChatIDs' => '111'], $home);
+    $w->hik = Kernel::createInstance(0, 'Hikvision', '{3EA937A7-E47C-400F-87E1-3785DE78AF28}');
+    $media = Kernel::newId();
+    Kernel::$objects[$media] = ['type' => 5, 'parent' => $w->hik, 'ident' => 'SnapshotMedia', 'name' => 'Schnappschuss'];
+    Kernel::$media[$media] = "\xFF\xD8alt";
+    foreach (array_merge(['CameraSource' => 1, 'CameraExternal' => $w->hik], $props) as $k => $v) {
+        $w->alarm->_setProperty($k, $v);
     }
-    $w->cam->ApplyChanges();
-    $w->alarm->_setProperty('CameraInstance', $camId);
     // Die Test-Kamera sieht die Küche (Spalte "Bilder bei Alarm" = Ja, ab v1.9.15).
     sensorRows($w, fn ($row) => $row['Name'] === 'Küche' ? ['Camera' => 1] : []);
     return $w;
 }
-
-scenario('33. Kamerabild per Telegram bei Alarm');
-$w = cameraWorld('2026-12-07 12:00:00');
-Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
-$w->alarm->RequestAction('Modus', 2);
-Kernel::$http = [];
-$w->open('Küche');
-check(count(telegramPhotos()) === 0, 'Alarm wartet nicht auf die Kamera');
-Kernel::advance(1);
-$photos = telegramPhotos();
-check(count($photos) === 2, 'erstes Bild sofort an beide Chats');
-$fields = $photos[0]['options'][CURLOPT_POSTFIELDS];
-check($fields['chat_id'] === '111' && str_starts_with($fields['caption'], 'ALARM: Küche') && $fields['photo'] instanceof \CURLStringFile && $fields['photo']->data === JPEG, 'Bild mit Bildunterschrift "ALARM: Küche" und JPEG-Inhalt');
-$cam = array_values(array_filter(Kernel::$http, fn ($h) => str_starts_with($h['url'], 'http://192.168.178.50/')));
-check(($cam[0]['options'][CURLOPT_USERPWD] ?? '') === 'admin:geheim', 'Kamera mit Benutzer und Passwort abgefragt');
-Kernel::advance(5);
-Kernel::advance(5);
-check(count(telegramPhotos()) === 6 && str_ends_with(telegramPhotos()[5]['options'][CURLOPT_POSTFIELDS]['caption'], '(3/3)'), '3 Bilder im Abstand von 5 s');
-Kernel::advance(30);
-check(count(telegramPhotos()) === 6, 'danach keine weiteren Bilder');
-check(str_contains($w->a('Protokoll'), 'Kamerabild per Telegram'), 'Kamerabild im Protokoll');
-
-scenario('34. Kamerabild bei Haustür im Abwesend-Modus, abschaltbar');
-$w = cameraWorld('2026-12-07 08:00:00', ['Count' => 1], ['Max']);
-Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
-$w->alarm->RequestAction('Modus', 1);
-Kernel::advance(61);
-check($w->state() === 'Abwesend scharf', 'Abwesend scharf');
-Kernel::$http = [];
-$w->open('Haustür');
-Kernel::advance(1);
-check(count(telegramPhotos()) === 2 && str_starts_with(telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'], 'Haustür geöffnet (Abwesend scharf)'), 'Haustür geöffnet: Bild an Telegram');
-$w->press();
-$w->close('Haustür');
-$w->alarm->RequestAction('Modus', 2);
-Kernel::$http = [];
-$w->open('Haustür');
-Kernel::advance(31);
-check(count(array_filter(telegramPhotos(), fn ($h) => str_starts_with($h['options'][CURLOPT_POSTFIELDS]['caption'], 'Haustür'))) === 0, 'im Nachtmodus kein Haustür-Bild (nur bei Alarm)');
-$w->press();
-$w->close('Haustür');
-$w->cam->RequestAction('CfgOnDoor', false);
-$w->alarm->RequestAction('Modus', 1);
-Kernel::advance(61);
-Kernel::$http = [];
-$w->open('Haustür');
-Kernel::advance(1);
-check(count(telegramPhotos()) === 0, 'Schalter "Kamerabild bei Haustür" aus: kein Bild');
-$w->press();
-$w->close('Haustür');
-$w->alarm->RequestAction('Modus', 2);
-Kernel::$httpReplies = ['http://192.168.178.50/' => [401, 'Unauthorized']];
-Kernel::$http = [];
-$w->open('Küche');
-Kernel::advance(1);
-check(count(telegramPhotos()) === 0 && count(array_filter(telegramTexts(), fn ($h) => str_contains($h['options'][CURLOPT_POSTFIELDS], 'nicht+abrufbar'))) === 2, 'Kamera nicht erreichbar: Text "Kamerabild nicht abrufbar" statt Bild');
-$w->press();
-$w->close('Küche');
-$w->cam->_setProperty('SnapshotURL', '');
-$w->cam->_setProperty('Media', 4711);
-Kernel::$media[4711] = JPEG;
-$w->cam->ApplyChanges();
-check(str_starts_with($w->cam->Test(0), 'Bild gesendet'), 'Knopf "Bild per Telegram senden" mit Medienobjekt');
-$w->cam->RequestAction('Aktiv', false);
-$w->alarm->RequestAction('Modus', 2);
-Kernel::$http = [];
-$w->open('Küche');
-Kernel::advance(20);
-check($w->state() === 'Alarm' && count(telegramPhotos()) === 0, 'Schalter "Kamera aktiv" aus: Alarm ohne Bilder');
-$w->press();
-$w->close('Küche');
-$w->cam->RequestAction('Aktiv', true);
-$w->cam->_setProperty('TelegramToken', '999:XYZ');
-$w->cam->_setProperty('TelegramChatIDs', '333');
-$w->cam->ApplyChanges();
-$w->alarm->RequestAction('Modus', 2);
-Kernel::$http = [];
-$w->open('Küche');
-Kernel::advance(1);
-check(count(telegramPhotos()) === 1 && str_contains(telegramPhotos()[0]['url'], 'bot999:XYZ') && telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['chat_id'] === '333', 'eigener Bot und Chat in der Kamera-Instanz haben Vorrang');
 
 scenario('35. Batterie und Funk: Meldung und Warnung beim Scharfschalten');
 $w = new World('2026-12-07 08:00:00');
@@ -953,45 +872,8 @@ check(substr_count($w->a('Protokoll'), '<tr') === 10, 'Anzahl der Einträge eins
 $w->alarm->RequestAction('ProtokollLeeren', 1);
 check(substr_count($w->a('Protokoll'), '<tr') <= 1, 'Protokoll leeren');
 
-scenario('38. Hikvision-PTZ: Preset je Melder anfahren, dann Bild');
-$w = cameraWorld('2026-12-07 12:00:00', ['SnapshotURL' => '', 'Host' => '192.168.178.60', 'HomePreset' => 3, 'TelegramChatIDs' => '111']);
-$rows = json_decode((fn () => $this->ReadPropertyString('Sensors'))->call($w->alarm), true);
-foreach ($rows as &$row) {
-    $row['Preset'] = ['Haustür' => 3, 'Wohnzimmer' => 1, 'Schlafzimmer 1' => 2, 'Schlafzimmer 2' => 2][$row['Name']] ?? 0;
-}
-unset($row);
-$w->alarm->_setProperty('Sensors', json_encode($rows));
-$w->alarm->ApplyChanges();
-Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/Streaming/' => [200, JPEG]];
-$w->alarm->RequestAction('Modus', 2);
-Kernel::$http = [];
-$w->open('Wohnzimmer');
-Kernel::advance(1);
-$goto = array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/PTZCtrl/')));
-check(count($goto) === 1 && $goto[0]['url'] === 'http://192.168.178.60/ISAPI/PTZCtrl/channels/1/presets/1/goto' && $goto[0]['options'][CURLOPT_CUSTOMREQUEST] === 'PUT' && $goto[0]['options'][CURLOPT_USERPWD] === 'admin:geheim', 'Alarm Wohnzimmer: Kamera fährt Preset 1 an (ISAPI, PUT, mit Anmeldung)');
-check(count(telegramPhotos()) === 0, 'noch kein Bild während die Kamera fährt');
-Kernel::advance(3);
-$pics = array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/picture')));
-check(count(telegramPhotos()) === 1 && $pics[0]['url'] === 'http://192.168.178.60/ISAPI/Streaming/channels/101/picture', 'nach 3 s Bild vom Hikvision-Stream 101 an Telegram');
-Kernel::advance(10);
-$goto = array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/PTZCtrl/')));
-check(count(telegramPhotos()) === 3 && str_contains(end($goto)['url'], '/presets/3/goto'), '3 Bilder, danach zurück auf Preset 3 (Haustür)');
-check(str_contains($w->a('Protokoll'), '(Preset 1)'), 'Preset im Protokoll');
-$w->press();
-$w->close('Wohnzimmer');
-Kernel::$http = [];
-$w->alarm->RequestAction('Modus', 2);
-$w->open('Küche');
-Kernel::advance(1);
-check(count(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/PTZCtrl/'))) === 0 && count(telegramPhotos()) === 1, 'Melder ohne Preset mit "Bilder bei Alarm: Ja": Bild ohne Fahren');
-$w->press();
-Kernel::advance(20);
-Kernel::$http = [];
-check(str_starts_with($w->cam->Test(2), 'Bild gesendet') && str_contains(Kernel::$http[0]['url'], '/presets/2/goto'), 'Knopf "Preset anfahren und Bild senden"');
-
-scenario('39. Klingel über den Anrufmonitor der zweiten FRITZ!Box: mehrere Bilder mit Abstand');
-$w = cameraWorld('2026-12-08 07:20:00', ['SnapshotURL' => '', 'Host' => '192.168.178.60', 'BellPreset' => 3, 'BellCount' => 4, 'BellInterval' => 2, 'TelegramChatIDs' => '111']);
-Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/Streaming/' => [200, JPEG]];
+scenario('39. Klingel über den Anrufmonitor der zweiten FRITZ!Box: Klingeln geht an das Hikvision-Modul');
+$w = cameraWorld('2026-12-08 07:20:00', ['CameraBellPhotos' => 4, 'CameraPhotoInterval' => 2]);
 $socket = Kernel::createInstance(0, 'Client Socket', '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}', ['Host' => '', 'Port' => 0, 'Open' => false]);
 $bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
 Kernel::$objects[$bellId]['parentIO'] = $socket;
@@ -999,7 +881,6 @@ $bell = new Klingel($bellId);
 $bell->Create();
 $bell->_setProperty('Host', '192.168.178.2');
 $bell->_setProperty('Number', '+49 30 1234567');
-$bell->_setProperty('CameraInstance', $w->cam->_id());
 $bell->ApplyChanges();
 check(Kernel::$objects[$socket]['props'] === ['Host' => '192.168.178.2', 'Port' => 1012, 'Open' => true] && Kernel::$objects[$socket]['applied'] === 1, 'Client Socket auf die zweite FRITZ!Box, Port 1012 eingestellt');
 $cm = fn (string $line) => $bell->ReceiveData(json_encode(['DataID' => '{018EF6B5-AB94-40C6-AA53-46943E824ACF}', 'Buffer' => $line]));
@@ -1011,9 +892,7 @@ $cm("08.12.26 07:20:05;CALL;1;11;030123");
 $cm("4567;**9;SIP0;\r\n");
 check($bell->_value('Klingel') === true && str_contains($bell->_value('LetzterAnruf'), '0301234567'), 'Klingel erkannt an der ausgehenden Rufnummer (auch wenn die Zeile in zwei Teilen kommt)');
 Kernel::advance(1);
-$goto = array_values(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '/PTZCtrl/')));
-check(count($goto) === 1 && str_contains($goto[0]['url'], '/presets/3/goto'), 'Kamera fährt auf das Klingel-Preset 3');
-Kernel::advance(3);
+check(hikCalls() === ["FireEvent($w->hik, bell, Klingel, 0, true)"], 'Hikvision-Modul bekommt das Klingeln (Preset stellt es selbst ein)');
 check(count(telegramPhotos()) === 1 && str_starts_with(telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'], 'Es klingelt an der Haustür, 07:20 (1/4)'), 'erstes Klingel-Bild "Es klingelt an der Haustür"');
 $t1 = telegramPhotos()[0]['time'];
 Kernel::advance(10);
@@ -1025,11 +904,12 @@ $cm("08.12.26 07:20:30;CALL;2;11;0301234567;**9;SIP0;\n");
 Kernel::advance(15);
 check(count(telegramPhotos()) === 0, 'Sperrzeit 30 s: zweites Klingeln gleich danach ohne neue Bilder');
 Kernel::advance(30);
-$w->cam->RequestAction('CfgOnBell', false);
+$w->alarm->RequestAction('CfgCameraBell', 0);
+hikCalls();
 $cm("08.12.26 07:21:30;CALL;3;11;0301234567;**9;SIP0;\n");
 Kernel::advance(15);
-check(count(telegramPhotos()) === 0, 'Schalter "Bilder beim Klingeln" aus: keine Bilder');
-$w->cam->RequestAction('CfgOnBell', true);
+check(count(telegramPhotos()) === 0 && hikCalls() === [], 'Einstellung „Nichts“ beim Klingeln: keine Bilder');
+$w->alarm->RequestAction('CfgCameraBell', 2);
 $bell->_setProperty('Number', '');
 $bell->_setProperty('Extension', '');
 $bell->_setProperty('MatchCall', true);
@@ -1046,13 +926,11 @@ Kernel::advance(15);
 check(count(telegramPhotos()) === 4, 'auch erkannt, wenn die Türsprechanlage diese Box anruft (RING)');
 
 scenario('40. Klingel: mehrere Rufnummern, interne Klingeltaste als Anrufer');
-$w = cameraWorld('2026-12-08 10:47:00', ['Count' => 1, 'BellCount' => 1]);
-Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+$w = cameraWorld('2026-12-08 10:47:00', ['CameraBellPhotos' => 1]);
 $bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
 $bell = new Klingel($bellId);
 $bell->Create();
 $bell->_setProperty('Number', '03023125001, 12');
-$bell->_setProperty('CameraInstance', $w->cam->_id());
 $bell->ApplyChanges();
 $cm = fn (string $line) => $bell->ReceiveData(json_encode(['DataID' => '{018EF6B5-AB94-40C6-AA53-46943E824ACF}', 'Buffer' => $line]));
 Kernel::$http = [];
@@ -1060,7 +938,7 @@ $cm("08.12.26 10:47:00;DISCONNECT;0;0;\n");
 check($bell->_value('LetzterAnruf') === '', 'andere Zeilen des Anrufmonitors werden nicht gespeichert (ab v1.9.21)');
 $cm("08.12.26 10:47:05;RING;1;**12;03023125002;SIP0;\n");
 Kernel::advance(1);
-check($bell->_value('Klingel') === true && count(telegramPhotos()) === 2, 'Anrufer "**12" (Klingeltaste 12) erkannt');
+check($bell->_value('Klingel') === true && count(telegramPhotos()) === 1, 'Anrufer "**12" (Klingeltaste 12) erkannt');
 
 scenario('41. Klingel ändert keinen fremden Client Socket (z. B. vom FRITZ!Box-Modul)');
 Kernel::reset(\strtotime('2026-12-08 10:50:00'));
@@ -1081,15 +959,13 @@ $bell->ApplyChanges();
 check(Kernel::$objects[$own]['props']['Host'] === '192.168.10.99' && Kernel::$objects[$own]['props']['Port'] === 1012 && $bell->_status() === 102, 'eigener Socket wird auf 192.168.10.99:1012 gestellt');
 
 scenario('42. Klingel: eigener Text je Taste (Anrufmonitor = Eltern, VoIP-Skript = Max)');
-$w = cameraWorld('2026-12-08 12:45:00', ['Count' => 1, 'BellCount' => 1, 'TelegramChatIDs' => '111']);
-Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
+$w = cameraWorld('2026-12-08 12:45:00', ['CameraBellPhotos' => 1]);
 $bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
 $bell = new Klingel($bellId);
 $bell->Create();
 $bell->_setProperty('Number', '03023125001');
 $bell->_setProperty('TextMonitor', 'Klingel Eltern, {zeit}');
 $bell->_setProperty('TextScript', 'Klingel Max, {zeit}');
-$bell->_setProperty('CameraInstance', $w->cam->_id());
 $bell->ApplyChanges();
 Kernel::$http = [];
 $bell->ReceiveData(json_encode(['Buffer' => "08.12.26 12:45:00;CALL;1;11;03023125001;03023125002;SIP0;\n"]));
@@ -1111,100 +987,6 @@ Kernel::$http = [];
 $bell->RingText('Paketbote');
 Kernel::advance(1);
 check(telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'] === 'Paketbote', 'AKLG_RingText mit eigenem Text');
-
-scenario('43. Kamera: Anzahl der Bilder ohne Obergrenze');
-$w = cameraWorld('2026-12-08 13:10:00', ['Count' => 1, 'TelegramChatIDs' => '111']);
-$w->cam->RequestAction('CfgCount', 250);
-$w->cam->RequestAction('CfgBellCount', 40);
-check(GetValue($w->cam->_vid('CfgCount')) === 250 && GetValue($w->cam->_vid('CfgBellCount')) === 40, 'Bilder pro Ereignis 250, beim Klingeln 40: keine Begrenzung');
-$w->cam->RequestAction('CfgCount', 0);
-check(GetValue($w->cam->_vid('CfgCount')) === 1, 'mindestens 1 Bild');
-$w->cam->RequestAction('CfgInterval', 500);
-check(GetValue($w->cam->_vid('CfgInterval')) === 30, 'andere Regler (Abstand) bleiben begrenzt');
-
-scenario('44. Haustür-Bilder im Ordner ablegen (immer), Tagesordner und Aufräumen');
-$dir = sys_get_temp_dir() . '/alarm-archiv-' . getmypid();
-@mkdir($dir . '/2026-10-01', 0777, true);
-file_put_contents($dir . '/2026-10-01/alt.jpg', JPEG);
-@mkdir($dir . '/Eigene Sachen', 0777, true);
-file_put_contents($dir . '/Eigene Sachen/foto.jpg', JPEG);
-$w = cameraWorld('2026-12-08 14:15:00', ['ArchiveEnabled' => true, 'ArchiveDir' => $dir . '/', 'ArchiveCount' => 3, 'ArchiveInterval' => 2, 'ArchiveKeepDays' => 30, 'OnDoor' => true, 'Count' => 1]);
-Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
-check($w->state() === 'Unscharf', 'Anlage unscharf');
-Kernel::$http = [];
-$w->open('Haustür');
-Kernel::advance(6);
-$files = glob($dir . '/2026-12-08/*.jpg');
-check(count($files) === 3 && basename($files[0]) === 'Haustuer_14-15-00_1.jpg' && file_get_contents($files[0]) === JPEG, 'unscharf: 3 Bilder in ' . basename($dir) . '/2026-12-08/Haustuer_14-15-00_1..3.jpg');
-check(count(telegramPhotos()) === 0, 'unscharf: kein Telegram (wie bisher nur Abwesend/Urlaub)');
-check(!is_dir($dir . '/2026-10-01') && is_file($dir . '/Eigene Sachen/foto.jpg'), 'Aufräumen: Tagesordner älter als 30 Tage gelöscht, fremder Ordner bleibt');
-$w->close('Haustür');
-$w->cam->_setProperty('ArchiveFolderFormat', 'd.m.Y');
-$w->cam->ApplyChanges();
-Kernel::advance(20);
-$w->open('Haustür');
-Kernel::advance(6);
-check(count(glob($dir . '/08.12.2026/*.jpg')) === 3, 'Ordnerformat d.m.Y: 08.12.2026');
-$w->close('Haustür');
-$w->cam->RequestAction('CfgArchiveEnabled', false);
-Kernel::advance(20);
-$w->open('Haustür');
-Kernel::advance(6);
-check(count(glob($dir . '/08.12.2026/*.jpg')) === 3, 'Schalter aus: nichts abgelegt');
-$w->close('Haustür');
-$w->cam->RequestAction('CfgArchiveEnabled', true);
-$w->cam->_setProperty('ArchiveFolderFormat', 'Y-m-d');
-$w->cam->ApplyChanges();
-$w->alarm->RequestAction('Modus', 1);
-Kernel::advance(61);
-Kernel::$http = [];
-$w->open('Haustür');
-Kernel::advance(6);
-check(count(telegramPhotos()) === 2 && count(glob($dir . '/2026-12-08/*.jpg')) === 6, 'Abwesend: Telegram wie bisher und zusätzlich im Ordner');
-array_map('unlink', glob($dir . '/*/*'));
-array_map('rmdir', glob($dir . '/*'));
-@rmdir($dir);
-
-scenario('45. Klingel-Bilder: per Telegram und zusätzlich im eigenen Ordner');
-$base = sys_get_temp_dir() . '/alarm-klingel-' . getmypid();
-@mkdir($base . '/Klingel/2026-09-01', 0777, true);
-file_put_contents($base . '/Klingel/2026-09-01/alt.jpg', JPEG);
-$w = cameraWorld('2026-12-08 14:30:00', [
-    'ArchiveEnabled' => true, 'ArchiveDir' => $base . '/Haustuer', 'ArchiveKeepDays' => 30,
-    'BellArchiveEnabled' => true, 'BellArchiveDir' => $base . '/Klingel\\', 'BellArchiveCount' => 4, 'BellArchiveInterval' => 1,
-    'BellCount' => 2, 'BellInterval' => 3, 'TelegramChatIDs' => '111'
-]);
-Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
-$bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
-$bell = new Klingel($bellId);
-$bell->Create();
-$bell->_setProperty('TextScript', 'Klingel Max, {zeit}');
-$bell->_setProperty('CameraInstance', $w->cam->_id());
-$bell->ApplyChanges();
-Kernel::$http = [];
-$bell->Ring();
-Kernel::advance(6);
-$files = glob($base . '/Klingel/2026-12-08/*.jpg');
-check(count(telegramPhotos()) === 2 && telegramPhotos()[0]['options'][CURLOPT_POSTFIELDS]['caption'] === 'Klingel Max, 14:30 (1/2)', 'Telegram wie gehabt: 2 Bilder "Klingel Max"');
-check(count($files) === 4 && basename($files[0]) === 'Klingel_14-30-00_1.jpg', 'zusätzlich 4 Bilder in Klingel/2026-12-08/Klingel_14-30-00_1..4.jpg');
-check(!is_dir($base . '/Haustuer/2026-12-08'), 'Haustür-Ordner bleibt leer (getrennte Ordner)');
-check(!is_dir($base . '/Klingel/2026-09-01'), 'Aufräumen gilt auch für den Klingel-Ordner');
-Kernel::advance(40);
-$w->cam->RequestAction('CfgOnBell', false);
-Kernel::$http = [];
-$bell->Ring();
-Kernel::advance(6);
-check(count(telegramPhotos()) === 0 && count(glob($base . '/Klingel/2026-12-08/*.jpg')) === 8, 'Telegram beim Klingeln aus: wird trotzdem abgelegt');
-Kernel::advance(40);
-$w->cam->RequestAction('CfgBellArchiveEnabled', false);
-$bell->Ring();
-Kernel::advance(6);
-check(count(glob($base . '/Klingel/2026-12-08/*.jpg')) === 8, 'Schalter Klingel-Ordner aus: nichts abgelegt');
-array_map('unlink', glob($base . '/*/*/*'));
-array_map('rmdir', glob($base . '/*/*'));
-array_map('rmdir', glob($base . '/*'));
-@rmdir($base);
-
 
 // ---------------------------------------------------------------- 46 Alarmanruf über VoIP
 scenario('46. Alarmanruf: Anrufkette, Bestätigung mit Taste 1');
@@ -1440,10 +1222,9 @@ check($w->a('CfgExitDelay') === 40, 'ohne Ordner wieder direkt bedienbar');
 
 
 
-scenario('53. Simulation und Kamera: Einstellungen in Ordnern (v1.8)');
-$w = cameraWorld('2026-12-08 16:00:00');
-foreach (['Simulation' => [$w->sim, $w->simId, 27, ['Aktiv', 'Urlaub', 'Status'], ['CfgSunsetOffset' => 'Zeiten', 'CfgMusicVolume' => 'Musik', 'CfgBarkValue' => 'Hundebellen', 'CfgAudioVacationOnly' => 'Urlaub', 'CfgMaxOff' => 'Lichter'], 'CfgMusicVolume', 'Einstellung: Musik Lautstärke', 'Lautstärke'],
-          'Kamera' => [$w->cam, $w->cam->_id(), 14, ['Aktiv', 'Status', 'LetztesArchivbild'], ['CfgCount' => 'Alarm & Haustür', 'CfgBellArchiveCount' => 'Klingel', 'CfgArchiveKeepDays' => 'Ablage allgemein'], 'CfgBellArchiveCount', 'Einstellung: Klingel-Ordner-Bilder pro Klingeln', 'Bilder pro Klingeln']] as $label => [$mod, $iid, $nCfg, $directIdents, $expect, $renIdent, $oldName, $newName]) {
+scenario('53. Simulation: Einstellungen in Ordnern (v1.8)');
+$w = new World('2026-12-08 16:00:00');
+foreach (['Simulation' => [$w->sim, $w->simId, 27, ['Aktiv', 'Urlaub', 'Status'], ['CfgSunsetOffset' => 'Zeiten', 'CfgMusicVolume' => 'Musik', 'CfgBarkValue' => 'Hundebellen', 'CfgAudioVacationOnly' => 'Urlaub', 'CfgMaxOff' => 'Lichter'], 'CfgMusicVolume', 'Einstellung: Musik Lautstärke', 'Lautstärke']] as $label => [$mod, $iid, $nCfg, $directIdents, $expect, $renIdent, $oldName, $newName]) {
     // Ausgangslage wie bis v1.7: Ordner aus, alter Name
     $mod->_setProperty('UseFolders', false);
     $mod->ApplyChanges();
@@ -1474,8 +1255,6 @@ foreach (['Simulation' => [$w->sim, $w->simId, 27, ['Aktiv', 'Urlaub', 'Status']
     $mod->ApplyChanges();
     check(count(Kernel::$objects) === $count, $label . ': erneutes Übernehmen ohne Duplikate');
 }
-visuAction($before['CfgArchiveKeepDays'], 14);
-check($w->cam->_value('CfgArchiveKeepDays') === 14, 'Kamera: Einstellung im Ordner in der App änderbar');
 visuAction($w->sim->_vid('CfgMusicVolume'), 45);
 check($w->sim->_value('CfgMusicVolume') === 45, 'Simulation: Einstellung im Ordner in der App änderbar');
 visuAction($w->sim->_vid('Aktiv'), true);
@@ -1504,30 +1283,6 @@ check($kids === $subs && count($kids) === 9 && Kernel::$objects[$new]['name'] ==
 check($w->alarm->_vid('CfgExitDelay') === $exit && IPS_GetName(IPS_GetParent($exit)) === 'Scharfschalten', 'Einstellungs-Variablen unverändert');
 visuAction($exit, 25);
 check($w->a('CfgExitDelay') === 25, 'weiter in der App änderbar');
-
-scenario('55. Haustür-Ablage: Test-Knopf und sichtbare Gründe (v1.8.2)');
-$dir = sys_get_temp_dir() . '/alarm-diag-' . getmypid();
-$w = cameraWorld('2026-12-08 17:00:00', ['ArchiveEnabled' => false, 'ArchiveDir' => $dir . '\\']);
-Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
-check(str_contains($w->cam->TestArchive('door'), 'Schalter "Im Ordner ablegen (jedes Öffnen)" ist aus'), 'Test-Knopf nennt den ausgeschalteten Schalter');
-$w->cam->RequestAction('CfgArchiveEnabled', true);
-$msg = $w->cam->TestArchive('door');
-check(str_starts_with($msg, 'Testbild gespeichert') && count(glob($dir . '/2026-12-08/Haustuer_*.jpg')) === 1, 'Test-Knopf legt ein Haustür-Bild ab: ' . $msg);
-$w->cam->_setProperty('ArchiveDir', '');
-$w->cam->ApplyChanges();
-$w->open('Haustür');
-Kernel::advance(3);
-check(str_contains($w->cam->_value('Status'), 'kein Bildordner'), 'Schalter an, aber kein Ordner: Grund im Status der Kamera');
-$w->close('Haustür');
-$w->alarm->_setProperty('CameraInstance', 0);
-$w->alarm->ApplyChanges();
-Kernel::advance(20);
-$w->open('Haustür');
-check(str_contains($w->a('Protokoll'), 'keine Kamera-Instanz verknüpft'), 'Alarmzentrale ohne Kamera-Verknüpfung: Hinweis im Protokoll');
-array_map('unlink', glob($dir . '/*/*'));
-array_map('rmdir', glob($dir . '/*'));
-@rmdir($dir);
-
 
 scenario('56. Quittieren in der Eingangsverzögerung (Abwesend/Urlaub): sofort unscharf, nichts folgt (v1.8.3)');
 foreach ([false, true] as $vac) {
@@ -1661,7 +1416,7 @@ check(str_contains($w->p('Protokoll'), 'FRITZ!Box-Daten wieder in Ordnung'), 'ne
 
 
 scenario('60. Protokoll vollständig: Melder, Mitteilungen, Ansagen, Kamera, Klingel, Störung behoben, Simulation (v1.8.8)');
-$w = cameraWorld('2026-12-09 12:00:00', ['SnapshotURL' => '', 'Host' => '192.168.178.60', 'HomePreset' => 3, 'TelegramChatIDs' => '111', 'Count' => 1], ['Max']);
+$w = cameraWorld('2026-12-09 12:00:00', ['CameraPhotos' => 2, 'CameraPhotoInterval' => 1], ['Max']);
 $log = fn () => $w->a('Protokoll');
 $rows = json_decode((fn () => $this->ReadPropertyString('Sensors'))->call($w->alarm), true);
 foreach ($rows as &$row) {
@@ -1672,7 +1427,6 @@ $w->alarm->_setProperty('Sensors', json_encode($rows));
 $flur = echoDevice('Echo Flur', 30);
 $w->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'Flur', 'InstanceID' => $flur]]));
 $w->alarm->ApplyChanges();
-Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/' => [200, JPEG]];
 // Melder nur solange scharf
 $w->open('Wohnzimmer');
 $w->close('Wohnzimmer');
@@ -1686,36 +1440,18 @@ check(str_contains($log(), 'Schlafzimmer 1 geöffnet (Nacht scharf)'), 'scharf: 
 check(str_contains($log(), 'Schlafzimmer 1 geöffnet: kein Alarm, Rollladen unten'), 'Vermerk, warum kein Alarm');
 $w->close('Schlafzimmer 1');
 check(str_contains($log(), 'Schlafzimmer 1 geschlossen (Nacht scharf)'), 'scharf: geschlossen');
-// Alarm: Mitteilungen, Kamera-Schwenk, Telegram-Fehler
+// Alarm: Mitteilungen, Kamera, Telegram-Fehler
 Kernel::$httpReplies['https://api.telegram.org/'] = [401, '{"ok":false}'];
 $w->open('Küche');
 Kernel::advance(1);
 check(str_contains($log(), '„ALARM“ an App: ALARM: Küche'), 'Mitteilung: was an welchen Weg ging');
 check(str_contains($log(), 'Telegram fehlgeschlagen (HTTP 401, Token prüfen): ALARM'), 'Telegram-Fehler mit Hinweis');
-check(str_contains($log(), 'Kamera schwenkt auf Preset 2: ALARM: Küche'), 'Kamera-Schwenk im Protokoll');
+check(str_contains($log(), 'Externe Kamera ausgelöst: Küche (Preset 2)'), 'Kamera mit Preset im Protokoll');
 Kernel::advance(5);
-check(str_contains($log(), 'Telegram-Bild fehlgeschlagen (HTTP 401, Benutzer/Passwort prüfen): ALARM: Küche'), 'Telegram-Bild fehlgeschlagen im Protokoll');
+check(str_contains($log(), 'Telegram-Bild fehlgeschlagen (HTTP 401, Token prüfen): ALARM: Küche'), 'Telegram-Bild fehlgeschlagen im Protokoll');
 check(substr_count($log(), 'Telegram-Bild fehlgeschlagen') === 1, 'nur einmal je Bilderserie');
-check(str_contains($log(), 'Kamera zurück in Grundstellung (Preset 3)'), 'Rückfahrt in Grundstellung (Info)');
 unset(Kernel::$httpReplies['https://api.telegram.org/']);
-// PTZ-Fehler
-Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/PTZCtrl/' => [401, ''], 'http://192.168.178.60/ISAPI/' => [200, JPEG]];
-ACAM_GotoPreset($w->cam->_id(), 1);
-check(str_contains($log(), 'Kamera konnte Preset 1 nicht anfahren (HTTP 401, Benutzer/Passwort prüfen'), 'fehlgeschlagener Schwenk im Protokoll');
-Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/' => [200, JPEG]];
-// Ablage im Ordner
-$dir = sys_get_temp_dir() . '/alarm-log60-' . getmypid();
-$w->cam->_setProperty('ArchiveDir', $dir);
-$w->cam->ApplyChanges();
-$w->cam->RequestAction('CfgArchiveEnabled', true);
-$w->cam->RequestAction('CfgArchiveCount', 2);
 $w->alarm->RequestAction('Quittieren', 1);
-$w->open('Haustür');
-Kernel::advance(10);
-check(str_contains($log(), 'Haustür: 2 Bilder abgelegt in ' . $dir), 'Haustür-Bilder im Ordner: Anzahl und Ort');
-array_map('unlink', glob($dir . '/*/*.jpg'));
-array_map('rmdir', glob($dir . '/*'));
-@rmdir($dir);
 // Klingel
 $bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
 $bell = new Klingel($bellId);
@@ -1737,14 +1473,14 @@ check(str_contains($log(), 'Anwesenheitssimulation an'), 'Simulation an');
 $w->alarm->RequestAction('Modus', 0);
 check(str_contains($log(), 'Anwesenheitssimulation aus'), 'Simulation aus');
 // Schalter je Gruppe, Fehler bleiben
-foreach (['CfgLogSensors' => 'geöffnet (', 'CfgLogMessages' => '„ALARM“ an App', 'CfgLogCamera' => 'Kamera schwenkt', 'CfgLogBell' => 'Klingel Max', 'CfgLogSimulation' => '>Anwesenheitssimulation an<'] as $cfg => $needle) {
+foreach (['CfgLogSensors' => 'geöffnet (', 'CfgLogMessages' => '„ALARM“ an App', 'CfgLogCamera' => 'Externe Kamera ausgelöst', 'CfgLogBell' => '(Skript)', 'CfgLogSimulation' => '>Anwesenheitssimulation an<'] as $cfg => $needle) {
     $w->alarm->RequestAction($cfg, false);
     check(!str_contains($log(), $needle), $cfg . ' aus: ausgeblendet');
     $w->alarm->RequestAction($cfg, true);
 }
 $w->alarm->RequestAction('CfgLogMessages', false);
 $w->alarm->RequestAction('CfgLogCamera', false);
-check(str_contains($log(), 'Telegram fehlgeschlagen') && str_contains($log(), 'Kamera konnte Preset 1 nicht'), 'Fehler stehen immer drin');
+check(str_contains($log(), 'Telegram fehlgeschlagen') && str_contains($log(), 'Telegram-Bild fehlgeschlagen'), 'Fehler stehen immer drin');
 check(!str_contains($w->a('LetztesEreignis'), 'Klingel') && !str_contains($w->a('LetztesEreignis'), 'Simulation'), 'Letztes Ereignis bleibt bei den wichtigen Ereignissen');
 
 
@@ -2360,19 +2096,6 @@ $w->alarm->RequestAction('Gastmodus', true);
 Kernel::advance(180);
 check($w->state() === 'Unscharf' && str_contains($w->a('Protokoll'), 'Gastmodus an, nicht scharf'), 'mit Schalter: Gastmodus sperrt den Nacht-Zeitplan');
 
-scenario('76. Klingel überschreibt die Alarm-Bilderserie nicht mehr (v1.9.5, M4)');
-$w = cameraWorld('2026-12-07 12:00:00', ['Count' => 4, 'Interval' => 5, 'BellCount' => 2, 'BellInterval' => 2]);
-Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
-$w->alarm->RequestAction('Modus', 2);
-Kernel::$http = [];
-$w->open('Küche');
-Kernel::advance(2);
-$w->cam->DoorbellText('Klingel Max');
-Kernel::advance(40);
-$captions = array_map(fn ($h) => $h['options'][CURLOPT_POSTFIELDS]['caption'], array_values(array_filter(telegramPhotos(), fn ($h) => $h['options'][CURLOPT_POSTFIELDS]['chat_id'] === '111')));
-check(count($captions) === 6 && str_contains($captions[3], '(4/4)') && str_starts_with($captions[4], 'Klingel Max (1/2)'), 'erst alle 4 Alarmbilder, dann die 2 Klingelbilder');
-$w->press();
-
 scenario('77. Geofence-WebHook: Sperre nach Fehlversuchen, Wartezeit begrenzt (v1.9.5, M5)');
 $w = unifiWorld('2026-12-10 13:00:00', ['Max']);
 Kernel::createInstance(0, 'WebHook Control', '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}', ['Hooks' => '[]']);
@@ -2409,7 +2132,7 @@ for ($i = 0; $i < 3; $i++) {
 }
 check(count(array_filter(Kernel::$notifications, fn ($n) => str_contains($n, 'Nicht erreichbar'))) === 1, 'flatternde Funkverbindung: nur eine Mitteilung');
 
-scenario('79. Kleinigkeiten: Sabotage gesperrt angezeigt, Zielnummern, Bilddateien, Kamera aus, Musiktest (v1.9.5, C2-C6)');
+scenario('79. Kleinigkeiten: Sabotage gesperrt angezeigt, Zielnummern, Musiktest (v1.9.5, C2-C6)');
 $w = new World('2026-12-07 12:00:00', ['MaxFalseTriggers' => 1]);
 $w->alarm->RequestAction('Modus', 2);
 Kernel::flush();
@@ -2422,21 +2145,6 @@ $w->alarm->_setProperty('CallNumbers', 'Max2 0171 1234567, 0160 7654321, Oma: 03
 $w->alarm->ApplyChanges();
 $numbers = (fn () => $this->CallNumbers())->call($w->alarm);
 check($numbers === [['name' => 'Max2', 'number' => '01711234567'], ['name' => '01607654321', 'number' => '01607654321'], ['name' => 'Oma', 'number' => '03012345']], 'Name mit Ziffer und Nummer mit Leerzeichen richtig getrennt');
-$dir = sys_get_temp_dir() . '/alarm-archiv-c4-' . getmypid();
-$w = cameraWorld('2026-12-08 23:59:58', ['ArchiveEnabled' => true, 'ArchiveDir' => $dir, 'ArchiveCount' => 2, 'ArchiveInterval' => 3]);
-Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
-$w->open('Haustür');
-Kernel::advance(6);
-check(count(glob($dir . '/2026-12-08/*.jpg')) === 2 && !is_dir($dir . '/2026-12-09'), 'Serie über Mitternacht bleibt im Tagesordner ihres Beginns');
-(fn () => $this->SaveImage('door', JPEG, \strtotime('2026-12-08 23:59:58'), 1))->call($w->cam);
-check(count(glob($dir . '/2026-12-08/*.jpg')) === 3, 'gleicher Dateiname: kein Überschreiben (Haustuer_…_1-2.jpg)');
-$w->close('Haustür');
-Kernel::advance(40);
-$w->open('Haustür');
-$w->cam->RequestAction('Aktiv', false);
-$before = count(glob($dir . '/2026-12-09/*.jpg'));
-Kernel::advance(10);
-check(count(glob($dir . '/2026-12-09/*.jpg')) === $before, 'Kamera aus stoppt auch die laufende Ablage');
 $w = new World('2026-12-07 12:00:00');
 $wz = echoDevice('Echo Wohnzimmer', 30);
 $w->sim->_setProperty('EchoDevices', json_encode([['Name' => '', 'InstanceID' => $wz, 'Music' => true, 'Bark' => false]]));
@@ -2587,10 +2295,9 @@ $k->alarm->RequestAction('Modus', 0);
 check(count(echoCalls('TextToSpeech(' . $eg . ', Alarmanlage Keller ist aus.)')) === 1, 'Platzhalter {wohnung} im Text: kein doppelter Name');
 
 scenario('83. Zwei Wohnungen: Klingel, Kamera, Geofence-Adresse und Personen in beiden Listen (v1.9.6)');
-$w = cameraWorld('2026-12-18 10:00:00', ['SnapshotURL' => 'http://192.168.178.50/snapshot.jpg', 'TelegramChatIDs' => '111']);
+$w = cameraWorld('2026-12-18 10:00:00', []);
 $w->alarm->_setProperty('MessageLabel', 'Erdgeschoss');
 $w->alarm->ApplyChanges();
-Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
 $k = new Keller($w);
 $voipEG = Kernel::createInstance(0, 'VoIP EG', '{VOIP}');
 $socket = Kernel::createInstance(0, 'Client Socket', '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}', ['Host' => '192.168.10.99', 'Port' => 1012, 'Open' => true]);
@@ -2598,7 +2305,7 @@ $bellEG = new Klingel($eId = Kernel::createInstance(0, 'Klingel EG', '{CD23C559-
 Kernel::$objects[$eId]['parentIO'] = $socket;
 $bellEG->Create();
 $bellEG->_setProperty('VoIPInstance', $voipEG);
-$bellEG->_setProperty('CameraInstance', $w->cam->_id());
+$bellEG->_setProperty('AlarmInstance', $w->alarmId);
 $bellEG->_setProperty('TextScript', 'Klingel Max, {zeit}');
 $bellEG->ApplyChanges();
 $bellKG = new Klingel($kId = Kernel::createInstance(0, 'Klingel KG', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}'));
@@ -3349,8 +3056,7 @@ $w->open('Schlafzimmer 1');
 check($w->state() === 'Alarm', 'Lüften-Zeit 0: Rollladen schon oben gemeldet -> Alarm');
 
 scenario('93. Kamerabilder bei Alarm nur von Meldern im Blick der Kamera (v1.9.15)');
-$w = cameraWorld('2026-12-21 12:00:00', ['SnapshotURL' => '', 'Host' => '192.168.178.60', 'TelegramChatIDs' => '111', 'Count' => 1]);
-Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/' => [200, JPEG]];
+$w = cameraWorld('2026-12-21 12:00:00', ['CameraPhotos' => 1, 'CameraDoor' => 0]);
 $presets = ['Wohnzimmer' => 1, 'Schlafzimmer 1' => 2];
 sensorRows($w, function ($row) use ($presets) {
     return ['Preset' => $presets[$row['Name']] ?? 0, 'Camera' => 0];
@@ -3362,11 +3068,12 @@ $trigger = function (string $name, int $mode = 2) use ($w): array {
     $w->alarm->RequestAction('Modus', $mode);
     Kernel::advance(120);
     Kernel::$http = [];
+    hikCalls();
     $w->open($name);
     $alarm = $w->state() === 'Alarm';
     Kernel::advance(10);
     $w->close($name);
-    return [$alarm, count(telegramPhotos()), count(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '192.168.178.60')))];
+    return [$alarm, count(telegramPhotos()), count(array_filter(hikCalls(), fn ($c) => str_starts_with($c, 'FireEvent')))];
 };
 check($trigger('Küche') === [true, 0, 0], 'Fenster ohne Preset (wie „Kind“): Alarm, aber Kamera wird gar nicht angesprochen');
 check(str_contains($w->a('Protokoll'), 'Keine Kamerabilder: Küche ist nicht im Blick der Kamera'), 'Grund steht im Protokoll');
@@ -3375,7 +3082,6 @@ $w->set($w->shutter['Schlafzimmer 1'], 1.0);
 Kernel::advance(120);
 check(array_slice($trigger('Schlafzimmer 1'), 0, 2) === [true, 1], 'Schlafen mit Preset: Bild');
 // Haustür ohne Preset (nur Haken "Verzögert"): Alarm nach der Eingangsverzögerung
-$w->cam->RequestAction('CfgOnDoor', false);
 $w->alarm->RequestAction('Modus', 0);
 Kernel::advance(60);
 $w->alarm->RequestAction('Modus', 2);
@@ -3439,29 +3145,19 @@ Kernel::advance(120);
 $w->open('Küche');
 check(str_contains($log(), 'Küche geöffnet: kein Rollladen eingetragen'), 'Fenster ohne Rollladen: Vermerk im Protokoll');
 
-/** Alarmzentrale mit interner Kamera UND Hikvision-Modul; Kameraanbindung steht auf Extern. */
+/** Wie cameraWorld, die Kamera sieht Wohnzimmer, Schlafzimmer 1 und Haustür (Presets 1 bis 3). */
 function externalWorld(string $start): array
 {
-    \HikSim::reset();
-    $w = cameraWorld($start, ['SnapshotURL' => '', 'Host' => '192.168.178.60', 'TelegramChatIDs' => '111', 'Count' => 1]);
-    Kernel::$httpReplies = ['http://192.168.178.60/ISAPI/' => [200, JPEG]];
+    $w = cameraWorld($start);
     $presets = ['Wohnzimmer' => 1, 'Schlafzimmer 1' => 2, 'Haustür' => 3];
     sensorRows($w, fn ($row) => ['Preset' => $presets[$row['Name']] ?? 0, 'Camera' => 0]);
-    $hik = Kernel::createInstance(0, 'Hikvision', '{3EA937A7-E47C-400F-87E1-3785DE78AF28}');
-    $media = Kernel::newId();
-    Kernel::$objects[$media] = ['type' => 5, 'parent' => $hik, 'ident' => 'SnapshotMedia', 'name' => 'Schnappschuss'];
-    Kernel::$media[$media] = "\xFF\xD8alt";
-    $w->alarm->_setProperty('CameraSource', 1);
-    $w->alarm->_setProperty('CameraExternal', $hik);
-    $w->alarm->ApplyChanges();
-    return [$w, $hik];
+    return [$w, $w->hik];
 }
 /** Aufrufe an das Hikvision-Modul seit dem letzten Nachsehen. */
 function hikCalls(): array { $c = \HikSim::$calls; \HikSim::$calls = []; return $c; }
 
 scenario('95. Externe Kamera (Hikvision-Modul): Scharf/Unscharf und Aufnahme bei Alarm (v1.9.17)');
 [$w, $hik] = externalWorld('2026-12-23 12:00:00');
-$cam = fn () => count(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '192.168.178.60')));
 Kernel::advance(5);
 check(hikCalls() === [], 'unscharf: kein Aufruf');
 $w->alarm->RequestAction('Modus', 1);
@@ -3474,7 +3170,6 @@ $w->open('Wohnzimmer');
 check(hikCalls() === [], 'Alarm wartet nicht auf die Kamera');
 Kernel::advance(2);
 check(hikCalls() === ["FireEvent($hik, alarm, Wohnzimmer, 1, true)"], 'Alarm Wohnzimmer: Auslöser mit Art, Name, Preset und Video');
-check($cam() === 0, 'internes Kamera-Modul macht nichts doppelt');
 check(str_contains($w->a('Protokoll'), 'Externe Kamera ausgelöst: Wohnzimmer (Preset 1)'), 'Eintrag im Protokoll');
 $w->close('Wohnzimmer');
 Kernel::advance(200);
@@ -3500,12 +3195,10 @@ $w->alarm->RequestAction('Modus', 2);
 Kernel::advance(2);
 check(hikCalls() === [], 'aus und sofort wieder scharf: kein unnötiges Umschalten');
 
-scenario('96. Externe Kamera: Haustür, Klingel, Umschalten, fehlende Instanz (v1.9.17)');
+scenario('96. Externe Kamera: Haustür, Klingel, Ausschalten, fehlende Instanz (v1.9.17)');
 [$w, $hik] = externalWorld('2026-12-23 12:00:00');
-$w->cam->RequestAction('CfgArchiveEnabled', true);
 $w->alarm->RequestAction('CfgSuppressIfPresent', false);
 $fire = "FireEvent($hik, door, Haustür, 3, true)";
-$internal = fn () => count(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '192.168.178.60')));
 $pics = "FireEvent($hik, door, Haustür, 3, false)";
 $alarm = "FireEvent($hik, alarm, Haustür, 3, true)";
 $w->open('Haustür');
@@ -3521,7 +3214,6 @@ Kernel::advance(2);
 check(hikCalls() === [$fire], 'Haustür im Modus Abwesend: Aufnahme gleich beim Öffnen');
 Kernel::advance(40);
 check($w->state() === 'Alarm' && hikCalls() === [$alarm], 'nach der Eingangsverzögerung: Aufnahme wird bei Alarm verlängert, Hikvision bleibt scharf');
-check(count(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '192.168.178.60'))) === 0, 'interne Haustür-Bilder und Ablage laufen nicht mit');
 $w->close('Haustür');
 $w->alarm->RequestAction('CfgCameraDoor', 2);
 $w->alarm->RequestAction('Modus', 0);
@@ -3549,13 +3241,10 @@ check(hikCalls() === [$pics], 'nur bei Alarm: beim Öffnen noch kein Video');
 Kernel::advance(40);
 check(hikCalls() === [$alarm], 'nur bei Alarm: Aufnahme bei Alarm');
 $w->close('Haustür');
-// Klingel: ab v1.9.22 ebenfalls über das Hikvision-Modul, auch wenn noch jemand das interne Kamera-Modul aufruft
-$w->cam->RequestAction('CfgOnBell', true);
-$w->cam->RequestAction('CfgBellArchiveEnabled', true);
-Kernel::$http = [];
-\ACAM_DoorbellText($w->cam->_id(), 'Klingel Max');
+// Klingel: ab v1.9.22 ebenfalls über das Hikvision-Modul
+\ALARM_Doorbell($w->alarmId, 'Klingel Max');
 Kernel::advance(10);
-check(hikCalls() === ["FireEvent($hik, bell, Klingel, 0, true)"] && $internal() === 0, 'Klingel geht an das Hikvision-Modul, intern bleibt still');
+check(hikCalls() === ["FireEvent($hik, bell, Klingel, 0, true)"], 'Klingel geht an das Hikvision-Modul');
 // Umschalten im scharfen Zustand
 $w->alarm->RequestAction('Modus', 0);
 $w->alarm->RequestAction('Modus', 2);
@@ -3563,11 +3252,11 @@ Kernel::advance(2);
 hikCalls();
 $w->alarm->RequestAction('CfgCameraSource', 0);
 Kernel::advance(2);
-check(hikCalls() === ["SetArmed($hik, false)"], 'auf Intern umgeschaltet: Hikvision wieder unscharf');
+check(hikCalls() === ["SetArmed($hik, false)"], 'ausgeschaltet: Hikvision wieder unscharf');
 Kernel::$http = [];
 $w->open('Wohnzimmer');
 Kernel::advance(10);
-check(hikCalls() === [] && count(telegramPhotos()) === 1, 'Intern: Bild per Telegram wie bisher, Hikvision-Modul bleibt still');
+check(hikCalls() === [] && telegramPhotos() === [], 'Kameraanbindung aus: Alarm ohne Kamera');
 $w->close('Wohnzimmer');
 $w->alarm->RequestAction('Modus', 0);
 $w->alarm->RequestAction('CfgCameraSource', 1);
@@ -3596,7 +3285,7 @@ check($w->state() === 'Alarm' && hikCalls() === [] && str_contains($w->a('Protok
 $w->alarm->RequestAction('Modus', 0);
 Kernel::advance(2);
 // Falsche Instanz
-$w->alarm->_setProperty('CameraExternal', $w->cam->_id());
+$w->alarm->_setProperty('CameraExternal', $w->simId);
 $w->alarm->ApplyChanges();
 $w->alarm->RequestAction('Modus', 2);
 Kernel::advance(2);
@@ -3645,7 +3334,6 @@ check(count(telegramPhotos()) === 1, 'danach im eingestellten Abstand');
 Kernel::advance(30);
 check(count(array_unique($bytes())) === 5 && \HikSim::$snapshots === 5, '5 verschiedene Bilder, danach Schluss');
 check(str_starts_with($captions()[0], 'ALARM: Wohnzimmer') && str_ends_with($captions()[4], '(5/5)'), 'Bildunterschrift: ' . $captions()[4]);
-check(count(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '192.168.178.60'))) === 0, 'Bilder kommen nicht vom internen Kamera-Modul');
 check(str_contains($w->a('Protokoll'), 'Kamerabild per Telegram: ALARM: Wohnzimmer'), 'Eintrag im Protokoll');
 $w->close('Wohnzimmer');
 $arm();
@@ -3965,23 +3653,6 @@ check(count($fails()) === 50 && isset($fails()['203.0.113.9']), 'höchstens 50 A
 $w->pres->_setAttribute('HookFails', '{"n":5,"first":1,"until":9999999999}');
 check(str_starts_with($good('192.168.10.20'), 'OK'), 'alte gemeinsame Sperre aus v1.9.20 wird ignoriert');
 
-scenario('103. Kamera: Fingerabdruck und Basic nur über https (v1.9.21)');
-$w = cameraWorld('2026-12-27 12:00:00', ['SnapshotURL' => '', 'Host' => '192.168.10.60', 'User' => 'cam', 'Password' => 'test']);
-ACAM_GotoPreset($w->cam->_id(), 1);
-$last = fn () => end(Kernel::$http)['options'];
-check($last()[CURLOPT_HTTPAUTH] === CURLAUTH_ANYSAFE && ($last()[CURLOPT_HTTPAUTH] & CURLAUTH_BASIC) === 0, 'http: Basic ist ausgeschlossen');
-$w->cam->_setProperty('Host', 'https://192.168.10.60');
-$w->cam->ApplyChanges();
-ACAM_GotoPreset($w->cam->_id(), 1);
-check(($last()[CURLOPT_HTTPAUTH] & CURLAUTH_BASIC) !== 0 && !isset($last()[CURLOPT_PINNEDPUBLICKEY]), 'https ohne Fingerabdruck: Basic erlaubt, nichts zu vergleichen');
-check(str_contains($w->cam->GetConfigurationForm(), 'Fingerabdruck'), 'Warnung im Formular');
-$w->cam->_setAttribute('CertPins', json_encode(['192.168.10.60:443' => ['AAAA', 'AABB', time()]]));
-ACAM_GotoPreset($w->cam->_id(), 1);
-check(($last()[CURLOPT_PINNEDPUBLICKEY] ?? '') === 'sha256//AAAA', 'mit Fingerabdruck wird bei jeder Verbindung verglichen');
-Kernel::$httpReplies = ['https://192.168.10.60/' => [0, '', null, 90]];
-ACAM_GotoPreset($w->cam->_id(), 1);
-check(str_contains($w->a('Protokoll'), 'Zertifikat'), 'anderes Zertifikat: Grund steht im Protokoll');
-
 scenario('104. PIN für Entschärfen und Quittieren (v1.9.21)');
 $w = new World('2026-12-27 12:00:00', ['EntryDelay' => 30, 'ExitDelay' => 10], []);
 $tap = function (string $ident, $value) use (&$w) { visuAction($w->alarm->_vid($ident), $value); };
@@ -4032,11 +3703,11 @@ Kernel::advance(11);
 $tap('Quittieren', 1);
 check($w->state() === 'Unscharf' && @IPS_GetObjectIDByIdent('PinEingabe', $w->alarmId) === false, 'PIN gelöscht: wieder wie vorher');
 
-scenario('105. Rufnummern und Bildordner nur in der Konsole, Werte bleiben beim Update (v1.9.21)');
-$w = cameraWorld('2026-12-27 12:00:00', ['ArchiveDir' => 'D:\\Alt\\']);
+scenario('105. Rufnummern nur in der Konsole, Werte bleiben beim Update (v1.9.21)');
+$w = new World('2026-12-27 12:00:00');
 $w->alarm->_setProperty('CallNumbers', 'Max 0171 1234567');
 $w->alarm->ApplyChanges();
-check($w->alarm->GetVariableID('CfgCallNumbers') === 0 && @IPS_GetObjectIDByIdent('CfgArchiveDir', $w->cam->_id()) === false, 'keine Variablen mehr für Nummern und Ordner');
+check($w->alarm->GetVariableID('CfgCallNumbers') === 0, 'keine Variable mehr für die Nummern');
 // Stand bis v1.9.20 nachstellen: Variable mit anderem Wert als im Formular, im Ordner bzw. direkt an der Instanz
 $legacy = function (int $iid, string $folder, string $prop, string $value, string $seed) {
     $vid = Kernel::newId();
@@ -4047,14 +3718,12 @@ $legacy = function (int $iid, string $folder, string $prop, string $value, strin
     return $vid;
 };
 $old = $legacy($w->alarmId, 'OrdnerAlarmanruf', 'CallNumbers', 'Oma 030 12345', 'Max 0171 1234567');
-$dir = $legacy($w->cam->_id(), '', 'ArchiveDir', 'D:\\Neu\\', 'D:\\Alt\\');
 $w->alarm->ApplyChanges();
-$w->cam->ApplyChanges();
 $numbers = fn () => (fn () => $this->Cfg('CallNumbers'))->call($w->alarm);
 check($numbers() === 'Oma 030 12345', 'bis zur Übernahme gilt die alte Variable');
 Kernel::advance(3);
-check(IPS_GetProperty($w->alarmId, 'CallNumbers') === 'Oma 030 12345' && IPS_GetProperty($w->cam->_id(), 'ArchiveDir') === 'D:\\Neu\\', 'Werte stehen jetzt im Formular');
-check(!IPS_VariableExists($old) && !IPS_VariableExists($dir) && $numbers() === 'Oma 030 12345', 'alte Variablen sind weg, die Werte gelten weiter');
+check(IPS_GetProperty($w->alarmId, 'CallNumbers') === 'Oma 030 12345', 'Werte stehen jetzt im Formular');
+check(!IPS_VariableExists($old) && $numbers() === 'Oma 030 12345', 'alte Variablen sind weg, die Werte gelten weiter');
 $thrown = false;
 try {
     $w->alarm->RequestAction('CfgCallNumbers', '0900 1');
@@ -4140,7 +3809,7 @@ Kernel::advance(60);
 check(str_contains($w->alarm->_getAttribute('Log'), 'Bleibt'), '0 = nur nach Anzahl');
 
 scenario('108. Klingel speichert nur Anrufe der Türsprechanlage, Einrichtung zeitlich begrenzt (v1.9.21)');
-$w = cameraWorld('2026-12-27 10:00:00', ['Count' => 1, 'BellCount' => 1]);
+$w = cameraWorld('2026-12-27 10:00:00', []);
 $bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
 $bell = new Klingel($bellId);
 $bell->Create();
@@ -4174,49 +3843,15 @@ SetValue($bell->_vid('LetzterAnruf'), '26.12.26 09:00:00;RING;1;040987654321;030
 $bell->ApplyChanges();
 check($last() === '', 'fremder Eintrag aus v1.9.20 wird beim Update gelöscht');
 
-scenario('109. Bilder: 3 Tage behalten, bestehende Einstellung bleibt beim Update (v1.9.21)');
-$dir = sys_get_temp_dir() . '/keep' . getmypid();
-$w = cameraWorld('2026-12-27 12:00:00', ['ArchiveEnabled' => true, 'ArchiveDir' => $dir, 'ArchiveCount' => 1]);
-Kernel::$httpReplies = ['http://192.168.178.50/' => [200, JPEG]];
-check($w->cam->_value('CfgArchiveKeepDays') === 3, 'neue Kamera: 3 Tage');
-$w->open('Haustür');
-Kernel::advance(3);
-check(is_dir($dir . '/2026-12-27') && (fileperms($dir . '/2026-12-27') & 0777 & ~0750) === 0, 'Tagesordner ohne Rechte für andere');
-// Stand v1.9.20: Vorgabe 0, alter Tagesordner vorhanden; $var = Wert der Variable
-foreach ([0, 30] as $var) {
-    @mkdir($dir . '/2026-12-10');
-    $w->cam->_setAttribute('KeepDaysChecked', false);
-    $w->cam->_setAttribute('SettingsSeed', json_encode(['ArchiveKeepDays' => 0] + json_decode($w->cam->_getAttribute('SettingsSeed'), true)));
-    SetValue($w->cam->_vid('CfgArchiveKeepDays'), $var);
-    $w->cam->ApplyChanges();
-    $w->cam->ApplyChanges();
-    ACAM_CleanupArchive($w->cam->_id(), true);
-    check($w->cam->_value('CfgArchiveKeepDays') === $var && is_dir($dir . '/2026-12-10'), 'Update: Wert ' . $var . ' bleibt, vorhandene Bilder bleiben');
-    check($var > 0 || str_contains($w->cam->GetConfigurationForm(), 'NIE'), 'Formular warnt bei "nie löschen"');
-}
-$w->cam->_setProperty('ArchiveKeepDays', 5);
-$w->cam->ApplyChanges();
-check($w->cam->_value('CfgArchiveKeepDays') === 5, 'danach gilt ein neuer Formularwert wie gewohnt');
-array_map('unlink', glob($dir . '/*/*'));
-array_map('rmdir', glob($dir . '/*'));
-rmdir($dir);
-
-scenario('110. Klingel bei externer Kamera: Hikvision-Modul nimmt auf, interne Kamera bleibt still (v1.9.22)');
+scenario('110. Klingel bei externer Kamera: Hikvision-Modul nimmt auf (v1.9.22)');
 [$w, $hik] = externalWorld('2026-12-28 10:00:00');
 $w->alarm->_setProperty('TelegramChatIDs', '111');
 $w->alarm->ApplyChanges();
-$dir = sys_get_temp_dir() . '/alarm-ext-' . getmypid();
-foreach (['ArchiveEnabled' => true, 'BellArchiveEnabled' => true, 'ArchiveDir' => $dir . '\\', 'BellArchiveDir' => $dir . '\\', 'BellPreset' => 3, 'HomePreset' => 1] as $k => $v) {
-    $w->cam->_setProperty($k, $v);
-}
-$w->cam->ApplyChanges();
-$internal = fn () => count(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '192.168.178.60')));
 $captions = fn () => array_map(fn ($h) => $h['options'][CURLOPT_POSTFIELDS]['caption'], telegramPhotos());
 $bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}');
 $bell = new Klingel($bellId);
 $bell->Create();
 $bell->_setProperty('Number', '03023125001');
-$bell->_setProperty('CameraInstance', $w->cam->_id());
 $bell->ApplyChanges();
 $ring = function () use ($bell): void {
     Kernel::advance(40);
@@ -4233,12 +3868,6 @@ check(hikCalls() === ["FireEvent($hik, bell, Klingel, 0, true)"], 'Klingeln unsc
 check(count(telegramPhotos()) === 1, 'erstes Klingel-Bild sofort per Telegram');
 Kernel::advance(30);
 check(count(telegramPhotos()) === 3 && str_starts_with($captions()[0], 'Es klingelt an der Haustür'), 'eigene Anzahl Klingel-Bilder: ' . $captions()[2]);
-check($internal() === 0 && !is_dir($dir), 'interne Kamera: kein Bild, kein Ordner, kein Schwenk');
-$w->open('Haustür');
-Kernel::advance(10);
-$w->close('Haustür');
-check($internal() === 0 && !is_dir($dir), 'auch beim Öffnen der Haustür nicht');
-check(str_contains($w->cam->TestArchive('bell'), 'steht auf Extern'), 'Test-Knopf der internen Kamera nennt den Grund');
 $w->alarm->RequestAction('CfgCameraBell', 1);
 $ring();
 Kernel::advance(2);
@@ -4250,20 +3879,11 @@ check(count(hikCalls()) === 1 && telegramPhotos() === [], 'Klingel ohne Telegram
 $w->alarm->RequestAction('CfgCameraBell', 0);
 $ring();
 Kernel::advance(10);
-check(hikCalls() === [] && telegramPhotos() === [] && $internal() === 0, 'Einstellung „Nichts“: auch die interne Kamera springt nicht ein');
+check(hikCalls() === [] && telegramPhotos() === [], 'Einstellung „Nichts“: weder Aufnahme noch Telegram');
 $w->alarm->RequestAction('CfgCameraBell', 2);
 $w->alarm->RequestAction('CfgCameraBellTelegram', true);
-// Interne Kamera-Instanz gelöscht, Alarmzentrale in der Klingel eingetragen
-unset(Kernel::$modules[$w->cam->_id()]);
-IPS_DeleteInstance($w->cam->_id());
-$w->alarm->_setProperty('CameraInstance', 0);
-$w->alarm->ApplyChanges();
-$bell->_setProperty('CameraInstance', 0);
 $bell->_setProperty('AlarmInstance', $w->alarmId);
 $bell->ApplyChanges();
-$ring();
-Kernel::advance(10);
-check(count(hikCalls()) === 1 && count(telegramPhotos()) > 0, 'interne Kamera-Instanz gelöscht: Klingel funktioniert weiter');
 // Zweite Alarmzentrale auch extern, Klingel nicht zugeordnet: nicht raten
 $otherId = Kernel::createInstance(0, 'Alarmzentrale KG', '{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
 $other = new Alarmzentrale($otherId);
@@ -4280,13 +3900,12 @@ $ring();
 Kernel::advance(10);
 check(hikCalls() === [] && str_contains(implode("\n", Kernel::$log), 'Alarmzentrale dieser Wohnung'), 'nicht zugeordnet: keine Aufnahme, Hinweis nennt das Feld');
 
-scenario('111. Externe Kamera: Bilder aus dem Video, Vorrang, gemeinsame Kamera, Umschalten (v1.9.22)');
+scenario('111. Externe Kamera: Bilder aus dem Video, Vorrang (v1.9.22)');
 [$w, $hik] = externalWorld('2026-12-28 10:00:00');
 $w->alarm->_setProperty('TelegramChatIDs', '111');
 $w->alarm->ApplyChanges();
 $bytes = fn () => array_map(fn ($h) => $h['options'][CURLOPT_POSTFIELDS]['photo']->data, telegramPhotos());
 $captions = fn () => array_map(fn ($h) => $h['options'][CURLOPT_POSTFIELDS]['caption'], telegramPhotos());
-$internal = fn () => count(array_filter(Kernel::$http, fn ($h) => str_contains($h['url'], '192.168.178.60')));
 $w->alarm->RequestAction('CfgCameraPhotos', 4);
 $w->alarm->RequestAction('CfgCameraPhotoInterval', 1);
 $w->alarm->RequestAction('Modus', 2);
@@ -4315,29 +3934,49 @@ check(count($captions()) === 4 && count(array_filter($captions(), fn ($c) => str
 check(str_contains($w->a('Protokoll'), 'die Bilder zum Alarm haben Vorrang'), 'Grund steht im Protokoll');
 $w->close('Wohnzimmer');
 $w->alarm->RequestAction('Modus', 0);
-// Zweite Alarmzentrale nutzt dieselbe interne Kamera und steht auf Intern
-$otherId = Kernel::createInstance(0, 'Alarmzentrale KG', '{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}');
-$other = new Alarmzentrale($otherId);
-$other->Create();
-$other->_setProperty('CameraInstance', $w->cam->_id());
-$other->ApplyChanges();
-Kernel::$http = [];
-$w->cam->Capture('Test', 0);
-Kernel::advance(3);
-check($internal() > 0, 'eine Alarmzentrale nutzt die Kamera noch intern: Kamera-Modul arbeitet weiter');
-$other->RequestAction('CfgCameraSource', 1);
-Kernel::advance(20);
-Kernel::$http = [];
-check($w->cam->Capture('Test', 0) === false, 'beide auf Extern: auch eigene Skripte bekommen keine internen Bilder mehr');
-// Umschalten, während intern eine Serie läuft
-$w->alarm->RequestAction('CfgCameraSource', 0);
-$w->cam->RequestAction('CfgCount', 10);
-$w->cam->Capture('Serie', 0);
-Kernel::advance(3);
+
+scenario('112. Update ohne internes Kamera-Modul: Hinweis, alte Verknüpfungen stören nicht (v2.0.0)');
+// Wie nach dem Update: alte Kamera-Instanz ist weg, ihre ID steht noch in Alarmzentrale und Klingel
+$former = 54321;
+$w = cameraWorld('2026-12-28 12:00:00', ['CameraSource' => 0, 'CameraInstance' => $former]);
+$w->alarm->_setAttribute('CameraHint', '');
+$w->alarm->ApplyChanges();
+$note = 'Das interne Kamera-Modul gibt es ab Version 2.0.0 nicht mehr';
+$formHint = function (Alarmzentrale $alarm): bool {
+    $items = json_decode($alarm->GetConfigurationForm(), true)['elements'][0]['items'];
+    return array_values(array_filter($items, fn ($i) => str_starts_with($i['caption'] ?? '', 'Achtung: Es gibt keine Kamerabilder')))[0]['visible'];
+};
+check(substr_count($w->a('Protokoll'), $note) === 1 && $formHint($w->alarm) === true, 'stand auf Intern: Störung im Protokoll und Hinweis im Formular');
+$w->alarm->ApplyChanges();
+check(substr_count($w->a('Protokoll'), $note) === 1, 'nur einmal im Protokoll');
+$w->alarm->RequestAction('Modus', 2);
+$w->open('Küche');
+Kernel::advance(10);
+check($w->state() === 'Alarm' && hikCalls() === [] && telegramPhotos() === [], 'Alarm läuft ohne Kamera normal');
+$w->close('Küche');
+$w->alarm->RequestAction('Modus', 0);
 $w->alarm->RequestAction('CfgCameraSource', 1);
-Kernel::$http = [];
-Kernel::advance(60);
-check($internal() === 0, 'Umschalten auf Extern beendet eine laufende interne Serie');
+check($formHint($w->alarm) === false, 'auf Hikvision-Modul gestellt: Hinweis im Formular ist weg');
+$fresh = new World('2026-12-28 12:00:00');
+check(!str_contains($fresh->a('Protokoll'), $note) && $formHint($fresh->alarm) === false, 'nie eine Kamera gehabt: kein Hinweis');
+$w = cameraWorld('2026-12-28 12:00:00', ['CameraInstance' => $former]);
+$w->alarm->_setAttribute('CameraHint', '');
+$w->alarm->ApplyChanges();
+check(!str_contains($w->a('Protokoll'), $note), 'stand schon auf Extern: kein Hinweis');
+// Klingel ohne eingetragene Alarmzentrale findet ihre Wohnung weiter über die alte Kamera-ID
+$other = new Alarmzentrale($otherId = Kernel::createInstance(0, 'Alarmzentrale KG', '{C84C57CF-6DD8-43D0-9B4E-DDB2B2D12434}'));
+$other->Create();
+$other->_setProperty('CameraSource', 1);
+$other->_setProperty('CameraExternal', $w->hik);
+$other->ApplyChanges();
+$bell = new Klingel($bellId = Kernel::createInstance(0, 'Klingel', '{CD23C559-729E-44C1-A6DB-2C69C34EEE19}'));
+$bell->Create();
+$bell->_setProperty('CameraInstance', $former);
+$bell->ApplyChanges();
+hikCalls();
+check($bell->Ring() === true, 'Klingeln wird gemeldet');
+Kernel::advance(2);
+check(hikCalls() === ["FireEvent($w->hik, bell, Klingel, 0, true)"], 'zwei Wohnungen: Zuordnung über die frühere Kamera bleibt, genau eine Aufnahme');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);
