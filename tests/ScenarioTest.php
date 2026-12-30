@@ -4330,5 +4330,45 @@ hook($w, [], ['key' => geoKey($w, 'Max'), 'event' => 'enter'], null);
 $max = array_values(array_filter(json_decode(APRES_GetPersons($w->presId), true), fn ($p) => $p['name'] === 'Max'))[0];
 check($w->p('U' . MAC['Max']) === true && $max['geofenceAt'] === Kernel::$now, '„betreten“ zählt, auch als Nachweis bei der Ankunft');
 
+scenario('120. Formular und Einstellungs-Variable zeigen denselben Wert (v2.0.7)');
+$w = unifiWorld('2026-12-10 10:00:00', ['Max']);
+$w->pres->_setProperty('AwayDelay', 1);
+$w->pres->ApplyChanges();
+check($w->p('CfgAwayDelay') === 1, 'Formular 1: Übernehmen setzt die Variable');
+$w->pres->RequestAction('CfgAwayDelay', 7);
+Kernel::advance(2);
+$w->pres->RequestAction('CfgGeofenceBridge', 15);
+Kernel::advance(4);
+check(IPS_GetProperty($w->presId, 'AwayDelay') === 1, 'erst abwarten, ob noch etwas verstellt wird');
+Kernel::advance(2);
+check(IPS_GetProperty($w->presId, 'AwayDelay') === 7 && IPS_GetProperty($w->presId, 'GeofenceBridge') === 15, 'in der App geändert: steht kurz danach im Formular');
+check($w->p('CfgAwayDelay') === 7 && $w->pres->_timer('FormSync')['interval'] === 0, 'Wert gilt unverändert, danach Ruhe');
+$w->pres->_setProperty('AwayDelay', 1);
+$w->pres->ApplyChanges();
+check($w->p('CfgAwayDelay') === 1, 'wieder 1 im Formular: Variable folgt (blieb bis 2.0.6 auf 7)');
+// Bestand vor dem Update: Formular 1, Variable 7, beide schon auseinander
+$seed = json_decode($w->pres->_getAttribute('SettingsSeed'), true);
+SetValue(IPS_GetObjectIDByIdent('CfgAwayDelay', $w->presId), 7);
+$w->pres->_setAttribute('SettingsSeed', json_encode(['AwayDelay' => 1] + $seed));
+$w->pres->ApplyChanges();
+Kernel::advance(6);
+check(IPS_GetProperty($w->presId, 'AwayDelay') === 7 && $w->p('CfgAwayDelay') === 7, 'nach dem Update zeigt das Formular den Wert, der wirklich gilt');
+// Alarmzentrale: Uhrzeit, Schalter, Text, und nicht mitten im Countdown
+$w->alarm->RequestAction('CfgNightStart', '22:15');
+$w->alarm->RequestAction('CfgNightAuto', false);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(20);
+check($w->state() === 'Ausgangsverzögerung' && IPS_GetProperty($w->alarmId, 'NightAuto') === true, 'während der Ausgangsverzögerung noch nicht: ' . $w->state());
+Kernel::advance(120);
+check($w->state() === 'Abwesend scharf', 'Scharfschalten läuft normal zu Ende');
+check(IPS_GetProperty($w->alarmId, 'NightAuto') === false && json_decode(IPS_GetProperty($w->alarmId, 'NightStart'), true) === ['hour' => 22, 'minute' => 15, 'second' => 0], 'danach Schalter und Uhrzeit im Formular');
+check($w->state() === 'Abwesend scharf' && (fn () => $this->Cfg('NightStart'))->call($w->alarm) === 22 * 3600 + 15 * 60, 'Zustand und Werte unverändert');
+// alle Einstellungen aller Module: nach dem Abgleich ist nichts mehr offen
+foreach (Kernel::$modules as $mod) {
+    if (method_exists($mod, 'OnFormSync')) {
+        check((fn () => $this->SettingsNotInForm())->call($mod) === [], get_class($mod) . ': Formular und Variablen gleich');
+    }
+}
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

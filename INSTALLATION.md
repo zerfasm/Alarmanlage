@@ -534,6 +534,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
 
+**Version 2.0.7: Formular und Regler zeigen denselben Wert.** Nach dem Update gilt weiter der Wert, der bisher wirksam war (der Regler). Er steht nach einigen Sekunden auch im Formular. Bitte die Zeiten im Formular einmal ansehen und bei Bedarf ändern, danach „Übernehmen“.
+
 **Version 2.0.6: „… im Umfeld“ als Geofence-Variable eingetragen.** Diese Variable schreibt das Modul selbst. Ist sie in der Spalte „Geofence-Variable“ eingetragen, wird der Eintrag jetzt nicht beachtet, und das Protokoll weist beim Übernehmen darauf hin. Empfohlen: Spalte leeren.
 
 **Version 2.0.5: Gehen wird trotz alter Geofence-Variable erkannt.** Nach dem Update ist nichts einzustellen. Empfohlen: Anwesenheit › Personenliste › Spalte „Geofence-Variable“ bei allen leeren, deren App direkt an die Anwesenheit meldet. Probe: weggehen, nach „Zone verlassen“ und WLAN weg steht nach der Karenzzeit „gegangen“ im Protokoll, ohne „Geofence meldet zuhause“.

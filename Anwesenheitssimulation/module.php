@@ -122,6 +122,7 @@ class Anwesenheitssimulation extends IPSModule
         $this->RegisterVariableString('Status', 'Status', '', 30);
 
         $this->RegisterTimer('Tick', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Tick\', 0);');
+        $this->RegisterTimer('FormSync', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'T_FormSync\', 0);');
         $this->RegisterTimer('EchoRestore', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'EchoRestore\', 0);');
         $this->RegisterTimer('TestMusicStop', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'TestMusicStop\', 0);');
     }
@@ -152,8 +153,19 @@ class Anwesenheitssimulation extends IPSModule
         $this->SetTimerInterval('Tick', $this->GetVar('Aktiv') ? 60 * 1000 : 0);
     }
 
+    /** ApplyChanges würfelt den Lichterplan neu, deshalb erst nach der Simulation übernehmen. */
+    protected function FormSyncBusy(): bool
+    {
+        return (bool) $this->GetVar('Aktiv');
+    }
+
     public function RequestAction($Ident, $Value)
     {
+        if ($Ident === 'T_FormSync') {
+            // Ruft ApplyChanges auf, daher ohne Sperre (ab v2.0.7).
+            $this->OnFormSync();
+            return;
+        }
         // Ab v1.9.5 gesperrt: Minutentakt, Start/Stop von der Alarmzentrale und Bedienung laufen sonst gleichzeitig.
         $this->WithLock('Simulation', function () use ($Ident, $Value) {
             $this->HandleRequest((string) $Ident, $Value);

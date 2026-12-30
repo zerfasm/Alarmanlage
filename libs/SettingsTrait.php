@@ -9,6 +9,7 @@ declare(strict_types=1);
  * Der Formularwert ist der Startwert: Er wird in die Variable geschrieben, wenn sie neu angelegt wird
  * oder wenn sich der Wert im Formular ändert. Danach gilt immer die Variable, sie lässt sich in der
  * App, per Skript (RequestAction) oder in der Konsole ändern.
+ * Ab v2.0.7 wird eine solche Änderung kurz danach auch ins Formular übernommen, beide zeigen denselben Wert.
  *
  * Typen: 'int' (ab 0), 'sint' (auch negativ), 'bool', 'string', 'time' (Uhrzeit).
  *
@@ -152,6 +153,78 @@ trait SettingsTrait
             }
         }
         $this->WriteAttributeString('SettingsSeed', json_encode($seed));
+        $this->ScheduleFormSync();
+    }
+
+    /** Ab v2.0.7: Gerade ungünstig für ApplyChanges (z. B. Countdown läuft)? Dann später abgleichen. */
+    protected function FormSyncBusy(): bool
+    {
+        return false;
+    }
+
+    /** Einstellungen, deren Variable vom Formular abweicht: Eigenschaft => Wert fürs Formular. */
+    private function SettingsNotInForm(): array
+    {
+        $result = [];
+        foreach ($this->SettingDefinitions() as $prop => [$type]) {
+            $value = $this->Cfg($prop);
+            switch ($type) {
+                case 'bool':
+                    $form = $this->ReadPropertyBoolean($prop);
+                    break;
+                case 'string':
+                    $form = $this->ReadPropertyString($prop);
+                    break;
+                case 'time':
+                    $form = $this->TimeJsonToSeconds($this->ReadPropertyString($prop));
+                    break;
+                default:
+                    $form = $this->ReadPropertyInteger($prop);
+            }
+            if ($value !== $form) {
+                $result[$prop] = $type === 'time' ? json_encode(['hour' => intdiv($value, 3600), 'minute' => intdiv($value % 3600, 60), 'second' => 0]) : $value;
+            }
+        }
+        return $result;
+    }
+
+    /** Einige Sekunden warten, damit mehrere Änderungen hintereinander nur einmal übernommen werden. */
+    private function ScheduleFormSync(): void
+    {
+        $this->SetTimerInterval('FormSync', count($this->SettingsNotInForm()) > 0 ? 5000 : 0);
+    }
+
+    /**
+     * Timer (ab v2.0.7): in der App geänderte Einstellungen ins Formular übernehmen. Es gilt immer die Variable, am
+     * Verhalten ändert sich dadurch nichts. Muss außerhalb jeder Sperre laufen, ruft ApplyChanges auf.
+     */
+    protected function OnFormSync(): void
+    {
+        if (IPS_GetKernelRunlevel() !== KR_READY) {
+            return;
+        }
+        if ($this->FormSyncBusy() || IPS_HasChanges($this->InstanceID)) {
+            $this->SetTimerInterval('FormSync', 60000);
+            return;
+        }
+        $this->SetTimerInterval('FormSync', 0);
+        $changed = $this->SettingsNotInForm();
+        if (count($changed) === 0) {
+            return;
+        }
+        // Vorher merken, dass diese Formularwerte schon übernommen sind: ApplyChanges fasst die Variablen dann nicht an.
+        $seed = json_decode($this->ReadAttributeString('SettingsSeed'), true);
+        $seed = is_array($seed) ? $seed : [];
+        $definitions = $this->SettingDefinitions();
+        foreach ($changed as $prop => $value) {
+            $seed[$prop] = $definitions[$prop][0] === 'time' ? $this->TimeJsonToSeconds($value) : $value;
+            IPS_SetProperty($this->InstanceID, $prop, $value);
+        }
+        $this->WriteAttributeString('SettingsSeed', json_encode($seed));
+        IPS_ApplyChanges($this->InstanceID);
+        // Ließ sich ein Wert nicht übernehmen, nicht endlos wiederholen. Neue Änderungen bekommen einen neuen Anlauf.
+        $left = $this->SettingsNotInForm();
+        $this->SetTimerInterval('FormSync', count($left) > 0 && $left !== $changed ? 5000 : 0);
     }
 
     /**
@@ -282,6 +355,7 @@ trait SettingsTrait
                 }
                 $this->SetVar($ident, $value);
         }
+        $this->ScheduleFormSync();
         return true;
     }
 

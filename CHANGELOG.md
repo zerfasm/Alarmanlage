@@ -2,6 +2,26 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
+## 2.0.7 – 30.12.2026
+
+Grundlage: 2.0.6.
+
+### Behoben
+- **Formular und Einstellungs-Variable zeigten verschiedene Werte:** Wurde eine Einstellung in der App geändert, blieb im Formular der alte Wert stehen (z. B. Karenzzeit 1 im Formular, wirksam 7). „Übernehmen“ mit dem unveränderten alten Wert tat nichts. Jetzt wird jede Änderung in der App nach etwa 5 s ins Formular übernommen. Gilt für alle Einstellungen in Alarmzentrale, Anwesenheit, Anwesenheitssimulation und Klingel. *Warum:* Man sah im Formular nicht, was wirklich gilt.
+- **„Übernehmen“ verschob den Nacht-Zeitplan** um bis zu eine Minute, weil der Minutentakt neu begann. Er läuft jetzt weiter.
+
+### Geändert
+- Das Feld der Anwesenheit heißt im Formular jetzt wie der Regler: „Karenzzeit (abwesend nach)“. *Warum:* Es ist ein und dieselbe Zeit.
+
+### Gut zu wissen
+- Alarmzentrale: kein Abgleich während Ausgangs-/Eingangsverzögerung und Alarm. Simulation: erst, wenn sie aus ist.
+
+### Nach dem Update einstellen
+- Es gilt weiter der bisher wirksame Wert (der Regler), das Formular passt sich an. Zeiten im Formular einmal ansehen und bei Bedarf ändern.
+
+### Geänderte Dateien
+- `libs/SettingsTrait.php`, `Alarmzentrale/module.php`, `Alarmzentrale/form.json`, `Anwesenheit/module.php`, `Anwesenheit/form.json`, `Anwesenheitssimulation/module.php`, `Klingel/module.php`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`
+
 ## 2.0.6 – 30.12.2026
 
 Grundlage: 2.0.5.

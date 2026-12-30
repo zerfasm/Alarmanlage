@@ -124,9 +124,9 @@ Die Schalter unter „Darstellung“ im Formular und das versteckte Aktionsskrip
 
 - `IPS_GetObjectIDByIdent('…', <Alarmzentrale>)` findet Variablen in Ordnern nicht. Nimm stattdessen `ALARM_GetVariableID(<Alarmzentrale>, '…')` oder für Änderungen `IPS_RequestAction(<Alarmzentrale>, '…', Wert)`.
 
-- Die **Variable hat Vorrang**.
-- Der Wert im **Formular ist der Startwert**. Er wird übernommen, wenn die Variable neu angelegt wird oder wenn du ihn im Formular änderst und speicherst.
-- Ein Wert, den du in der App gesetzt hast, bleibt beim Speichern erhalten, solange du den Formularwert nicht änderst.
+- **Formular und Variable zeigen denselben Wert** (ab v2.0.7). Es reicht, ihn an einer Stelle zu ändern.
+- Im Formular geändert: gilt mit „Übernehmen“ sofort, die Variable folgt.
+- In der App geändert: gilt sofort, das Formular folgt nach etwa 5 s (Alarmzentrale: nicht während Ausgangs-/Eingangsverzögerung und Alarm; Simulation: erst, wenn sie aus ist). Ein offenes Formular danach neu öffnen.
 
 | Instanz | Ident | Einstellung | Einheit |
 | --- | --- | --- | --- |
@@ -398,7 +398,7 @@ AKLG_VoIPRing(int $InstanzID, int $VoIPInstanz);           // aus dem VoIP-Skrip
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 109 Szenarien (938 Prüfungen), darunter der Batteriemonitor der Meldezentrale, darunter das Update ohne internes Kamera-Modul, darunter Klingel und Bilder aus dem Video bei externer Kamera, darunter Schlüssel und Sperre beim Geofence, Gäste-WLAN, PIN, darunter externe Kamera über das Hikvision-Modul, darunter Kamerabilder nur von Meldern im Blick der Kamera, darunter Lüften nachts mit Rollladen auf Lüftungsposition, darunter Rollläden nach Ankunft (Tag/Wochenplan), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 110 Szenarien (951 Prüfungen), darunter der Batteriemonitor der Meldezentrale, darunter das Update ohne internes Kamera-Modul, darunter Klingel und Bilder aus dem Video bei externer Kamera, darunter Schlüssel und Sperre beim Geofence, Gäste-WLAN, PIN, darunter externe Kamera über das Hikvision-Modul, darunter Kamerabilder nur von Meldern im Blick der Kamera, darunter Lüften nachts mit Rollladen auf Lüftungsposition, darunter Rollläden nach Ankunft (Tag/Wochenplan), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php

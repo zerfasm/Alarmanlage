@@ -275,6 +275,7 @@ class Alarmzentrale extends IPSModule
             $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'T_' . $timer . '\', 0);');
         }
         $this->RegisterTimer('ConsoleSettings', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'T_ConsoleSettings\', 0);');
+        $this->RegisterTimer('FormSync', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'T_FormSync\', 0);');
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
     }
 
@@ -348,8 +349,12 @@ class Alarmzentrale extends IPSModule
             $this->RegisterMessage($vacation, VM_UPDATE);
         }
 
-        $this->SetTimerInterval('Schedule', 60 * 1000);
-        $this->SetTimerInterval('Watchdog', 60 * 1000);
+        // Laufende Minutentakte nicht neu beginnen, sonst verschiebt jedes Übernehmen den Nacht-Zeitplan (ab v2.0.7).
+        foreach (['Schedule', 'Watchdog'] as $timer) {
+            if ($this->GetTimerInterval($timer) !== 60 * 1000) {
+                $this->SetTimerInterval($timer, 60 * 1000);
+            }
+        }
 
         if (count($this->GetSensors()) === 0) {
             $this->SetStatus(201);
@@ -550,8 +555,19 @@ class Alarmzentrale extends IPSModule
         }
     }
 
+    /** Während Ausgang, Eingangsverzögerung und Alarm nichts übernehmen, sondern danach. */
+    protected function FormSyncBusy(): bool
+    {
+        return in_array($this->GetVar('Zustand'), [self::S_EXIT, self::S_ENTRY, self::S_ALARM], true);
+    }
+
     public function RequestAction($Ident, $Value)
     {
+        if ($Ident === 'T_FormSync') {
+            // Ruft ApplyChanges auf, daher ohne Sperre (ab v2.0.7).
+            $this->OnFormSync();
+            return;
+        }
         // Ab v1.9.17: Aufrufe an die externe Kamera ohne Zustands-Sperre, sie warten auf die Antwort der Kamera.
         if ($Ident === 'T_ExtCamera') {
             $this->OnExternalJobs();

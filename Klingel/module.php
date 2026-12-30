@@ -55,6 +55,7 @@ class Klingel extends IPSModule
         $this->RegisterVariableInteger('LetzteKlingel', 'Letztes Klingeln', '~UnixTimestamp', 20);
         $this->RegisterVariableString('LetzterAnruf', 'Letzter Eintrag Anrufmonitor', '', 30);
         $this->RegisterTimer('Setup', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Setup\', 0);');
+        $this->RegisterTimer('FormSync', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'T_FormSync\', 0);');
         $this->RegisterVariableString('LetzteMeldung', 'Letzte Klingel-Meldung', '', 25);
 
         $this->RegisterTimer('Reset', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Reset\', 0);');
@@ -76,6 +77,11 @@ class Klingel extends IPSModule
 
     public function RequestAction($Ident, $Value)
     {
+        if ($Ident === 'T_FormSync') {
+            // Ruft ApplyChanges auf, daher ohne Sperre (ab v2.0.7).
+            $this->OnFormSync();
+            return;
+        }
         switch ($Ident) {
             case 'Setup':
                 $this->MaintainSetup();

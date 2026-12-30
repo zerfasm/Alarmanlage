@@ -7,7 +7,7 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Alle Zeiten und Schalter gibt es zusätzlich als Variablen im Ordner \"Einstellungen\" unter der Instanz. Sie lassen sich in der App und per Skript ändern und haben Vorrang. Der Wert hier im Formular ist der Startwert und wird beim Speichern übernommen, wenn er hier geändert wurde."
+                    "caption": "Alle Zeiten und Schalter gibt es zusätzlich als Variablen im Ordner \"Einstellungen\" unter der Instanz. Sie lassen sich in der App und per Skript ändern und zeigen denselben Wert wie dieses Formular. Eine Änderung in der App steht einige Sekunden später auch hier, eine Änderung hier gilt nach dem Übernehmen auch dort."
                 },
                 {
                     "type": "SelectInstance",

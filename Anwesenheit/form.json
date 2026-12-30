@@ -248,7 +248,7 @@
         {
             "type": "NumberSpinner",
             "name": "AwayDelay",
-            "caption": "Abwesend nach (Karenzzeit)",
+            "caption": "Karenzzeit (abwesend nach)",
             "suffix": "Minuten",
             "minimum": 1,
             "maximum": 120

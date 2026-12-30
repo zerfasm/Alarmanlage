@@ -160,6 +160,7 @@ class Anwesenheit extends IPSModule
 
         $this->RegisterTimer('Evaluate', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Evaluate\', 0);');
         $this->RegisterTimer('Poll', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Poll\', 0);');
+        $this->RegisterTimer('FormSync', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'T_FormSync\', 0);');
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
     }
 
@@ -336,6 +337,11 @@ class Anwesenheit extends IPSModule
 
     public function RequestAction($Ident, $Value)
     {
+        if ($Ident === 'T_FormSync') {
+            // Ruft ApplyChanges auf, daher ohne Sperre (ab v2.0.7).
+            $this->OnFormSync();
+            return;
+        }
         switch ($Ident) {
             case 'Evaluate':
                 $this->Evaluate([]);
