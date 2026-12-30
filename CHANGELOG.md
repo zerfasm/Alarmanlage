@@ -2,6 +2,39 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
+## 2.0.9 – 30.12.2026
+
+Grundlage: 2.0.8.
+
+### Neu
+- **Falsches „Zone verlassen“ wird zurückgenommen:** Bleibt das Handy nach dem Aufruf 10 min durchgehend im WLAN, gilt die Person wieder als „im Umfeld“, mit Eintrag im Protokoll. *Warum:* Meldet das Handy einen falschen Standort, fehlte danach die Geofence-Überbrückung. Ein längerer WLAN-Aussetzer hätte die Person als gegangen gezählt und die Anlage scharf geschaltet, obwohl jemand zuhause ist.
+
+### Gut zu wissen
+- Beim echten Gehen ändert sich nichts: Das WLAN ist lange vor Ablauf der 10 min weg.
+- Geht die Person nach einer Rücknahme, ohne dass die App es neu meldet, gilt sie erst nach der Überbrückung (Standard 20 min) als gegangen.
+- Bei Überbrückung 0 (unbegrenzt) wird nichts zurückgenommen, sonst könnte jemand dauerhaft als zuhause gelten.
+- Entschärfen bei Ankunft: Es zählt weiter nur ein echtes „betreten“. Personen mit eigener Geofence-Variable oder „Nur Geofence“: unverändert.
+
+### Nach dem Update einstellen
+- Nichts.
+
+### Geänderte Dateien
+- `Anwesenheit/module.php`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`
+
+## 2.0.8 – 30.12.2026
+
+Grundlage: 2.0.7.
+
+### Behoben
+- **Schrift im Protokoll wechselte:** Die Protokolle von Alarmzentrale und Anwesenheit geben ihre Schrift jetzt selbst an. *Warum:* Bisher nahm der Browser je nach Ansicht die Schrift der Visualisierung oder seine eigene mit Serifen.
+- **Hinweis zur Geofence-Variable kam bei jedem Übernehmen für jede Person:** Er steht jetzt nur noch einmal im Protokoll, für alle Personen zusammen. Die vorhandenen Wiederholungen werden beim Update entfernt, andere Einträge bleiben. *Warum:* Er verdrängte die wichtigen Einträge.
+
+### Nach dem Update einstellen
+- Nichts.
+
+### Geänderte Dateien
+- `libs/LogTrait.php`, `Alarmzentrale/module.php`, `Anwesenheit/module.php`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`
+
 ## 2.0.7 – 30.12.2026
 
 Grundlage: 2.0.6.

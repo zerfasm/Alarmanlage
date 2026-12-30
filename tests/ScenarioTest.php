@@ -4330,6 +4330,31 @@ hook($w, [], ['key' => geoKey($w, 'Max'), 'event' => 'enter'], null);
 $max = array_values(array_filter(json_decode(APRES_GetPersons($w->presId), true), fn ($p) => $p['name'] === 'Max'))[0];
 check($w->p('U' . MAC['Max']) === true && $max['geofenceAt'] === Kernel::$now, '„betreten“ zählt, auch als Nachweis bei der Ankunft');
 
+// Ab v2.0.8: Hinweis nur einmal, alte Wiederholungen verschwinden, feste Schrift
+$hint = fn () => substr_count($pl(), 'Als Geofence-Variable ist die eigene Ausgabe');
+$w->pres->ApplyChanges();
+$w->pres->ApplyChanges();
+check($hint() === 1, 'Hinweis nur einmal trotz mehrfachem Übernehmen');
+$log = json_decode($w->pres->_getAttribute('Log'), true);
+$before = count($log);
+for ($i = 0; $i < 6; $i++) {
+    array_unshift($log, [Kernel::$now, 'Max: Als Geofence-Variable ist die eigene Ausgabe „… im Umfeld“ dieser Instanz eingetragen.', 'info']);
+}
+$w->pres->_setAttribute('Log', json_encode($log));
+$w->pres->_setAttribute('GeoSelfHint', '-');
+$w->pres->ApplyChanges();
+check($hint() === 1 && count(json_decode($w->pres->_getAttribute('Log'), true)) === $before, 'Update entfernt nur die Wiederholungen');
+foreach (['Anwesenheit' => $pl(), 'Alarmzentrale' => (string) $w->a('Protokoll')] as $which => $html) {
+    check(substr_count($html, '<td ') > 0 && substr_count($html, '<td ') === substr_count($html, "<td style=\"font-family:'Segoe UI'"), $which . ': jede Zelle mit fester Schrift');
+}
+foreach ($rows as &$r) {
+    $r['GeofenceID'] = 0;
+}
+unset($r);
+$w->pres->_setProperty('Persons', json_encode($rows));
+$w->pres->ApplyChanges();
+check($hint() === 0, 'Spalte geleert: Hinweis verschwindet');
+
 scenario('120. Formular und Einstellungs-Variable zeigen denselben Wert (v2.0.7)');
 $w = unifiWorld('2026-12-10 10:00:00', ['Max']);
 $w->pres->_setProperty('AwayDelay', 1);
@@ -4369,6 +4394,66 @@ foreach (Kernel::$modules as $mod) {
         check((fn () => $this->SettingsNotInForm())->call($mod) === [], get_class($mod) . ': Formular und Variablen gleich');
     }
 }
+
+scenario('121. Falsches „Zone verlassen“ wird zurückgenommen, wenn das Handy im WLAN bleibt (v2.0.9)');
+$w = hookWorld();
+$pl = fn () => (string) $w->p('Protokoll');
+$key = geoKey($w, 'Max');
+$um = fn () => $w->p('U' . MAC['Max']);
+$da = fn () => $w->p('P' . MAC['Max']);
+$proof = fn () => array_values(array_filter(json_decode(APRES_GetPersons($w->presId), true), fn ($p) => $p['name'] === 'Max'))[0]['geofenceAt'];
+hook($w, [], ['key' => $key, 'event' => 'enter'], null);
+Kernel::advance(3600);
+hook($w, [], ['key' => $key, 'event' => 'exit'], null);
+Kernel::advance(9 * 60);
+check($um() === false && $da() === true, '9 min nach „verlassen“ im WLAN: noch nicht zurückgenommen, zählt als zuhause');
+Kernel::advance(80);
+check($um() === true && str_contains($pl(), 'zurückgenommen, Handy danach 10 min durchgehend im WLAN'), 'nach 10 min zurückgenommen, mit Eintrag');
+check($proof() === 0, 'kein Nachweis fürs Entschärfen bei Ankunft');
+Kernel::advance(3600);
+check(substr_count($pl(), 'zurückgenommen') === 1, 'nur ein Eintrag');
+// WLAN-Lücke danach: überbrückt
+unifiOnline(['Frau']);
+Kernel::advance(15 * 60);
+check($da() === true, 'WLAN-Lücke von 15 min wird überbrückt');
+unifiOnline(['Max', 'Frau']);
+Kernel::advance(60);
+// wirklich gegangen, App meldet nichts: nach der Überbrückung weg, „betreten“ zählt danach als Wechsel
+unifiOnline(['Frau']);
+Kernel::advance(21 * 60);
+check($da() === false && $um() === false, 'ohne neue Meldung nach 20 min gegangen, „im Umfeld“ aus');
+hook($w, [], ['key' => $key, 'event' => 'enter'], null);
+check($um() === true && $proof() === Kernel::$now && str_contains($pl(), 'Max im Umfeld (Geofence betreten), Ankunft erwartet'), 'nächstes „betreten“ zählt wieder voll');
+unifiOnline(['Max', 'Frau']);
+Kernel::advance(60);
+// echtes Gehen: verlassen, 2 min später WLAN weg
+hook($w, [], ['key' => $key, 'event' => 'exit'], null);
+Kernel::advance(120);
+unifiOnline(['Frau']);
+Kernel::advance(11 * 60);
+check($da() === false && $um() === false && substr_count($pl(), 'zurückgenommen') === 1, 'echtes Gehen: gegangen nach der Karenzzeit, keine Rücknahme');
+unifiOnline(['Max', 'Frau']);
+Kernel::advance(60);
+// WLAN nicht durchgehend: Zeit zählt ab der Rückkehr
+hook($w, [], ['key' => $key, 'event' => 'exit'], null);
+Kernel::advance(6 * 60);
+unifiOnline(['Frau']);
+Kernel::advance(60);
+unifiOnline(['Max', 'Frau']);
+Kernel::advance(6 * 60);
+check($um() === false, 'WLAN zwischendurch weg: 10 min beginnen neu');
+Kernel::advance(5 * 60);
+check($um() === true, 'dann zurückgenommen');
+// Ausfall der WLAN-Quelle zählt nicht als „im WLAN“
+hook($w, [], ['key' => $key, 'event' => 'exit'], null);
+Kernel::advance(3 * 60);
+unifiOnline(['Max', 'Frau'], 3, 500);
+Kernel::advance(12 * 60);
+check($um() === false, 'während UniFi ausfällt: keine Rücknahme');
+unifiOnline(['Max', 'Frau']);
+$w->pres->RequestAction('CfgGeofenceBridge', 0);
+Kernel::advance(15 * 60);
+check($um() === false && $da() === true, 'Überbrückung unbegrenzt: keine Rücknahme');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

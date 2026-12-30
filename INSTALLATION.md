@@ -534,6 +534,10 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
 
+**Version 2.0.9: Falsches „Zone verlassen“ wird zurückgenommen.** Nach dem Update ist nichts einzustellen. Bleibt das Handy nach „Zone verlassen“ 10 min durchgehend im WLAN, steht im Protokoll „zurückgenommen“, und „im Umfeld“ geht wieder an. Kommt das oft vor: Standort- und Akku-Einstellungen der App prüfen.
+
+**Version 2.0.8: Einheitliche Schrift im Protokoll, Hinweis nur einmal.** Nach dem Update ist nichts einzustellen.
+
 **Version 2.0.7: Formular und Regler zeigen denselben Wert.** Nach dem Update gilt weiter der Wert, der bisher wirksam war (der Regler). Er steht nach einigen Sekunden auch im Formular. Bitte die Zeiten im Formular einmal ansehen und bei Bedarf ändern, danach „Übernehmen“.
 
 **Version 2.0.6: „… im Umfeld“ als Geofence-Variable eingetragen.** Diese Variable schreibt das Modul selbst. Ist sie in der Spalte „Geofence-Variable“ eingetragen, wird der Eintrag jetzt nicht beachtet, und das Protokoll weist beim Übernehmen darauf hin. Empfohlen: Spalte leeren.

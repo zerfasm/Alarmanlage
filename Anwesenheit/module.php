@@ -48,6 +48,9 @@ class Anwesenheit extends IPSModule
     private const MIN_PASSWORD = 12;
     private const MAX_SENDERS = 50;
     private const MAX_REPORT_AGE = 600;
+
+    /** So lange muss das Handy nach „verlassen“ durchgehend im WLAN sein, damit die Meldung zurückgenommen wird (s). */
+    private const REVOKE_EXIT_AFTER = 600;
     private const SSID_ERROR = '„Nur diese WLANs“ geht nicht mit API-Schlüssel, weil UniFi dort kein WLAN je Gerät angibt. Bitte Anmeldung „Lokaler Benutzer“ wählen oder das Feld leeren.';
     private const NO_GUEST_INFO = 'Der Controller liefert keine Angabe, welche Geräte Gäste sind. Geräte im Gäste-WLAN lassen sich deshalb nicht ausschließen.';
     private const UNIFI_API = '/proxy/network/integration/v1';
@@ -93,6 +96,7 @@ class Anwesenheit extends IPSModule
         // Ab v2.0.2: gemeldeten Standort ins Protokoll dieser Instanz schreiben (nirgends sonst)
         $this->RegisterPropertyBoolean('GeoLogLocation', true);
         $this->RegisterAttributeString('HookGeo', '{}');
+        $this->RegisterAttributeString('GeoSelfHint', '-');
         $this->RegisterAttributeString('HookRegistered', '');
         $this->RegisterAttributeString('HookFails', '{}');
         // Ab v1.9.21
@@ -230,9 +234,6 @@ class Anwesenheit extends IPSModule
             if ($p['geofence'] > 0) {
                 $this->RegisterMessage($p['geofence'], VM_UPDATE);
             }
-            if ($p['geoSelf']) {
-                $this->AddLog($p['name'] . ': Als Geofence-Variable ist die eigene Ausgabe „… im Umfeld“ dieser Instanz eingetragen. Sie wird nicht beachtet, es zählen die Aufrufe der App. Bitte die Spalte „Geofence-Variable“ leeren', 'info');
-            }
             if ($p['geofence'] > 0 || $p['geoSelf'] || $this->HookState($p['mac']) !== null) {
                 // "im Umfeld": für eigene Ereignisse (Hoflicht, Heizung), folgt dem Geofence
                 $keep[] = 'U' . $p['mac'];
@@ -245,6 +246,7 @@ class Anwesenheit extends IPSModule
                 $this->UnregisterVariable($obj['ObjectIdent']);
             }
         }
+        $this->HintOwnZoneVariables($persons);
         $this->MaintainArchive();
 
         if ($this->IsUniFi()) {
@@ -279,6 +281,30 @@ class Anwesenheit extends IPSModule
         $this->SetStatus(102);
         $this->SetTimerInterval('Evaluate', 15 * 1000);
         $this->Evaluate([]);
+    }
+
+    /**
+     * Ab v2.0.8: Hinweis auf „… im Umfeld“ als Geofence-Variable nur einmal für alle Personen, nicht bei jedem
+     * Übernehmen. Ältere gleiche Hinweise werden dabei aus dem Protokoll entfernt.
+     */
+    private function HintOwnZoneVariables(array $persons): void
+    {
+        $names = implode(', ', array_column(array_filter($persons, fn ($p) => $p['geoSelf']), 'name'));
+        if ($this->ReadAttributeString('GeoSelfHint') === $names) {
+            return;
+        }
+        $this->WriteAttributeString('GeoSelfHint', $names);
+        $this->WithLock('Protokoll', function () {
+            $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
+            $rest = array_values(array_filter($log, fn ($row) => !str_contains((string) ($row[1] ?? ''), 'Als Geofence-Variable ist die eigene Ausgabe')));
+            if (count($rest) !== count($log)) {
+                $this->WriteAttributeString('Log', json_encode($rest));
+                $this->RenderLog();
+            }
+        }, 5000);
+        if ($names !== '') {
+            $this->AddLog($names . ': Als Geofence-Variable ist die eigene Ausgabe „… im Umfeld“ eingetragen. Das stört nicht, es zählen die Aufrufe der App. Die Spalte „Geofence-Variable“ kann geleert werden', 'info');
+        }
     }
 
     /**
@@ -605,6 +631,13 @@ class Anwesenheit extends IPSModule
                 $s['reserveUnknown'] = false;
             }
 
+            // Ab v2.0.9: „verlassen“ zurücknehmen, wenn das Handy danach durchgehend im WLAN bleibt
+            $s['onlineSince'] = $online && $primary && !$frozen ? ((int) ($s['onlineSince'] ?? 0) ?: $now) : 0;
+            // Nicht bei unbegrenzter Überbrückung (0): Ginge die Person dann ohne neue Meldung, bliebe sie für immer zuhause.
+            if ($bridge > 0 && !$geoOnly && $geo === false && !$s['away'] && !$s['forgotten'] && $this->RevokeExit($p, (int) $s['onlineSince'], $now)) {
+                $geo = $raw = $s['geo'] = true;
+            }
+
             // Geofence-Wechsel protokollieren (nur Details)
             $changed = $geo !== null && array_key_exists('geo', $s) && $s['geo'] !== null && $s['geo'] !== $geo;
             if ($changed && !($geo && $s['away'] && $ok)) {
@@ -705,6 +738,10 @@ class Anwesenheit extends IPSModule
                             }
                         } else {
                             $s['away'] = true;
+                            if ($this->EndRevokedExit($mac)) {
+                                $s['geo'] = false;
+                                $this->SetValueIfChanged('U' . $mac, false);
+                            }
                             $wasForgotten = $s['forgotten'];
                             $s['forgotten'] = false;
                             $this->SendDebug('Abwesend', $name, 0);
@@ -930,6 +967,7 @@ class Anwesenheit extends IPSModule
         ];
         $wlan = $this->Cfg('LogWlan');
         $max = max(10, $this->Cfg('LogSize'));
+        $font = $this->LogFont();
         $html = '<table style="width:100%;border-collapse:collapse">';
         $shown = 0;
         foreach (json_decode($this->ReadAttributeString('Log'), true) ?: [] as $row) {
@@ -942,9 +980,9 @@ class Anwesenheit extends IPSModule
             }
             [$label, $color] = $styles[$category] ?? $styles['info'];
             $html .= '<tr style="border-left:4px solid ' . $color . '">'
-                . '<td style="white-space:nowrap;padding:3px 8px;opacity:.7">' . date('d.m. H:i:s', (int) $row[0]) . '</td>'
-                . '<td style="white-space:nowrap;padding:3px 8px 3px 0;color:' . $color . ';font-weight:600">' . $label . '</td>'
-                . '<td style="padding:3px 0">' . htmlspecialchars((string) $row[1]) . '</td></tr>';
+                . '<td style="' . $font . 'white-space:nowrap;padding:3px 8px;opacity:.7">' . date('d.m. H:i:s', (int) $row[0]) . '</td>'
+                . '<td style="' . $font . 'white-space:nowrap;padding:3px 8px 3px 0;color:' . $color . ';font-weight:600">' . $label . '</td>'
+                . '<td style="' . $font . 'padding:3px 0">' . htmlspecialchars((string) $row[1]) . '</td></tr>';
         }
         $html .= '</table>';
         $this->SetValueIfChanged('Protokoll', $html);
@@ -1158,7 +1196,7 @@ class Anwesenheit extends IPSModule
         if (!isset($hook[$p['mac']])) {
             return 'noch nie ein Geofence-Aufruf';
         }
-        return 'letzter Geofence-Aufruf ' . $this->When((int) $hook[$p['mac']][1]) . ' „' . ($hook[$p['mac']][0] ? 'betreten' : 'verlassen') . '“';
+        return 'letzter Geofence-Aufruf ' . $this->When((int) $hook[$p['mac']][1]) . ' „' . ($hook[$p['mac']][0] ? 'betreten' : 'verlassen') . '“' . (!empty($hook[$p['mac']][3]) ? ' (zurückgenommen, Handy blieb im WLAN)' : '');
     }
 
     /** Kam die letzte WebHook-Meldung "zuhause" mit der alten gemeinsamen Anmeldung? Dann zählt sie nicht als Nachweis. */
@@ -1176,7 +1214,42 @@ class Anwesenheit extends IPSModule
         if (!is_array($hook) || !isset($hook[$mac])) {
             return null;
         }
-        return (bool) $hook[$mac][0];
+        return $hook[$mac][0] || !empty($hook[$mac][3]);
+    }
+
+    /**
+     * Ab v2.0.9: Die App hat „verlassen“ gemeldet (z. B. wegen eines falschen Standorts), das Handy war danach aber
+     * 10 min durchgehend im WLAN. Dann ist die Person zuhause und der Geofence gilt wieder als „zuhause“, er kann
+     * also WLAN-Lücken überbrücken. Nicht sofort, denn beim echten Gehen kommt „verlassen“ oft vor dem WLAN-Verlust.
+     * Die Meldung selbst bleibt gespeichert: Als Nachweis für das Entschärfen bei Ankunft zählt weiter nur ein
+     * echtes „betreten“ (GeofenceHomeSince).
+     */
+    private function RevokeExit(array $p, int $onlineSince, int $now): bool
+    {
+        if ($onlineSince <= 0 || $this->GeofenceVariableCounts($p)) {
+            return false;
+        }
+        $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
+        $row = $hook[$p['mac']] ?? null;
+        if ($row === null || $row[0] || !empty($row[3]) || $now - max($onlineSince, (int) $row[1]) < self::REVOKE_EXIT_AFTER) {
+            return false;
+        }
+        $hook[$p['mac']][3] = true;
+        $this->WriteAttributeString('HookGeo', json_encode($hook));
+        $this->AddLog($p['name'] . ': „Zone verlassen“ von ' . date('H:i', (int) $row[1]) . ' zurückgenommen, Handy danach ' . $this->Duration(self::REVOKE_EXIT_AFTER) . ' durchgehend im WLAN. Gilt wieder als im Umfeld', 'geo');
+        return true;
+    }
+
+    /** Person ist gegangen: Rücknahme beenden, damit das nächste „betreten“ wieder als Wechsel zählt. */
+    private function EndRevokedExit(string $mac): bool
+    {
+        $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
+        if (empty($hook[$mac][3])) {
+            return false;
+        }
+        unset($hook[$mac][3]);
+        $this->WriteAttributeString('HookGeo', json_encode($hook));
+        return true;
     }
 
     private function HookPath(): string

@@ -8,6 +8,15 @@ declare(strict_types=1);
  */
 trait LogTrait
 {
+    /**
+     * Ab v2.0.8: feste Schrift in jeder Zelle. Ohne Angabe nimmt der Browser je nach Ansicht mal die Schrift der
+     * Visualisierung, mal seine eigene (Serifen). Nur Schriften, die auf den Geräten selbst vorhanden sind.
+     */
+    private function LogFont(): string
+    {
+        return "font-family:'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:1.4;";
+    }
+
     private function RecentLog(array $log): array
     {
         $days = $this->Cfg('LogDays');

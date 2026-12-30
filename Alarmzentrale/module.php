@@ -3271,6 +3271,7 @@ class Alarmzentrale extends IPSModule
             }
         }
         $max = max(10, $this->Cfg('LogSize'));
+        $font = $this->LogFont();
         $html = '<table style="width:100%;border-collapse:collapse">';
         $shown = 0;
         foreach (json_decode($this->ReadAttributeString('Log'), true) ?: [] as $row) {
@@ -3283,9 +3284,9 @@ class Alarmzentrale extends IPSModule
             }
             [$label, $color] = $styles[$category] ?? $styles['info'];
             $html .= '<tr style="border-left:4px solid ' . $color . '">'
-                . '<td style="white-space:nowrap;padding:3px 8px;opacity:.7">' . date('d.m. H:i', (int) $row[0]) . '</td>'
-                . '<td style="white-space:nowrap;padding:3px 8px 3px 0;color:' . $color . ';font-weight:600">' . $label . '</td>'
-                . '<td style="padding:3px 0">' . htmlspecialchars((string) $row[1]) . '</td></tr>';
+                . '<td style="' . $font . 'white-space:nowrap;padding:3px 8px;opacity:.7">' . date('d.m. H:i', (int) $row[0]) . '</td>'
+                . '<td style="' . $font . 'white-space:nowrap;padding:3px 8px 3px 0;color:' . $color . ';font-weight:600">' . $label . '</td>'
+                . '<td style="' . $font . 'padding:3px 0">' . htmlspecialchars((string) $row[1]) . '</td></tr>';
         }
         $html .= '</table>';
         $this->SetVar('Protokoll', $html);
