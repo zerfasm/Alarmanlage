@@ -229,7 +229,10 @@ class Anwesenheit extends IPSModule
             if ($p['geofence'] > 0) {
                 $this->RegisterMessage($p['geofence'], VM_UPDATE);
             }
-            if ($p['geofence'] > 0 || $this->HookState($p['mac']) !== null) {
+            if ($p['geoSelf']) {
+                $this->AddLog($p['name'] . ': Als Geofence-Variable ist die eigene Ausgabe „… im Umfeld“ dieser Instanz eingetragen. Sie wird nicht beachtet, es zählen die Aufrufe der App. Bitte die Spalte „Geofence-Variable“ leeren', 'info');
+            }
+            if ($p['geofence'] > 0 || $p['geoSelf'] || $this->HookState($p['mac']) !== null) {
                 // "im Umfeld": für eigene Ereignisse (Hoflicht, Heizung), folgt dem Geofence
                 $keep[] = 'U' . $p['mac'];
                 $this->MaintainVariable('U' . $p['mac'], $p['name'] . ' im Umfeld', VARIABLETYPE_BOOLEAN, '~Presence', 200 + $pos, true);
@@ -2437,6 +2440,13 @@ class Anwesenheit extends IPSModule
         return 'ACHTUNG: In dieser Anwesenheit zählt niemand zur Anwesenheit: ' . implode(', ', $names) . '. „Jemand zuhause“ bleibt deshalb immer aus und „Personen zuhause“ 0, auch wenn die Handys im WLAN sind, und die Alarmzentrale schaltet automatisch scharf. Bei den Bewohnern dieser Wohnung „Zählt zur Anwesenheit“ und „Darf bedienen“ anhaken und „Nur Türfreigabe (Gast)“ ausschalten.';
     }
 
+    /** Ab v2.0.6: Ist das die Variable „… im Umfeld“, die diese Instanz selbst schreibt? */
+    private function IsOwnZoneVariable(int $vid): bool
+    {
+        return $vid > 0 && IPS_VariableExists($vid) && IPS_GetParent($vid) === $this->InstanceID
+            && preg_match('/^U[0-9A-F]{12}$/', (string) IPS_GetObject($vid)['ObjectIdent']) === 1;
+    }
+
     private function GetPersonList(): array
     {
         $list = json_decode($this->ReadPropertyString('Persons'), true);
@@ -2458,13 +2468,18 @@ class Anwesenheit extends IPSModule
             // Ab v1.9.7: "Nur Türfreigabe" (Gast, z. B. aus der anderen Wohnung): zählt nie zur Anwesenheit,
             // darf nicht bedienen, blockiert nichts. Die Alarmzentrale gibt mit dem Handy nur die Haustür frei.
             $doorOnly = (bool) ($row['DoorOnly'] ?? false);
+            // Ab v2.0.6: „… im Umfeld“ dieser Instanz ist eine Ausgabe. Als Geofence-Variable eingetragen, läse sich das
+            // Modul selbst und der Stand bliebe für immer stehen.
+            $geofence = (int) ($row['GeofenceID'] ?? 0);
+            $geoSelf = $this->IsOwnZoneVariable($geofence);
             $result[] = [
                 'name'       => trim((string) ($row['Name'] ?? '')) !== '' ? trim((string) $row['Name']) : $mac,
                 'mac'        => $mac,
                 'counts'     => !$doorOnly && (bool) ($row['CountsPresence'] ?? true),
                 'mayOperate' => !$doorOnly && (bool) ($row['MayOperate'] ?? true),
                 'doorOnly'   => $doorOnly,
-                'geofence'   => (int) ($row['GeofenceID'] ?? 0),
+                'geofence'   => $geoSelf ? 0 : $geofence,
+                'geoSelf'    => $geoSelf,
                 'geoDevice'  => trim((string) ($row['GeoDevice'] ?? '')),
                 'detect'     => $detect,
                 'geoOnly'    => $detect === 2

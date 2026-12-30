@@ -4303,5 +4303,32 @@ unifiOnline(['Frau']);
 Kernel::advance(11 * 60);
 check($w->p('P' . MAC['Max']) === true && str_contains($pl(), 'Max: Handy seit'), 'ohne Aufruf überbrückt die Variable wie bisher');
 
+scenario('119. Eigene Ausgabe „… im Umfeld“ als Geofence-Variable eingetragen (v2.0.6)');
+$w = hookWorld(['GeoUser' => 'geo', 'GeoPassword' => 'geheim-geheim']);
+$pl = fn () => (string) $w->p('Protokoll');
+hook($w, [], ['key' => geoKey($w, 'Max'), 'event' => 'enter'], null);
+$own = IPS_GetObjectIDByIdent('U' . MAC['Max'], $w->presId);
+$rows = json_decode(IPS_GetProperty($w->presId, 'Persons'), true);
+foreach ($rows as &$r) {
+    if ($r['Name'] === 'Max') {
+        $r['GeofenceID'] = $own;
+    }
+}
+unset($r);
+$w->pres->_setProperty('Persons', json_encode($rows));
+$w->pres->ApplyChanges();
+Kernel::flush();
+check(str_contains($pl(), 'Max: Als Geofence-Variable ist die eigene Ausgabe'), 'Hinweis im Protokoll');
+check(IPS_VariableExists($own) && $w->p('U' . MAC['Max']) === true, 'Variable bleibt, Stand laut App');
+Kernel::advance(3600);
+hook($w, [], ['key' => geoKey($w, 'Max'), 'event' => 'exit'], null);
+check($w->p('U' . MAC['Max']) === false, '„verlassen“ schaltet „im Umfeld“ aus');
+unifiOnline(['Frau']);
+Kernel::advance(11 * 60);
+check($w->p('P' . MAC['Max']) === false && !str_contains($pl(), 'Max: Handy seit'), 'gegangen nach der Karenzzeit, keine Überbrückung');
+hook($w, [], ['key' => geoKey($w, 'Max'), 'event' => 'enter'], null);
+$max = array_values(array_filter(json_decode(APRES_GetPersons($w->presId), true), fn ($p) => $p['name'] === 'Max'))[0];
+check($w->p('U' . MAC['Max']) === true && $max['geofenceAt'] === Kernel::$now, '„betreten“ zählt, auch als Nachweis bei der Ankunft');
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

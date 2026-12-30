@@ -2,6 +2,22 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
+## 2.0.6 – 30.12.2026
+
+Grundlage: 2.0.5.
+
+### Behoben
+- **„… im Umfeld“ als Geofence-Variable eingetragen:** Ein solcher Eintrag wird nicht mehr beachtet, es zählen die Aufrufe der App. Das Protokoll weist beim Übernehmen darauf hin. *Warum:* „… im Umfeld“ ist eine Ausgabe dieser Instanz. Das Modul las damit seinen eigenen Wert, und der Stand blieb für immer stehen („zuhause“ trotz „Zone verlassen“ oder „weg“ trotz „Zone betreten“, dann auch kein Entschärfen bei Ankunft).
+
+### Unverändert
+- Geofence-Variablen aus anderen Modulen: zuhause/weg wie in 2.0.5 nach der neueren Angabe.
+
+### Nach dem Update einstellen
+- Nichts. Empfohlen: Anwesenheit › Personenliste › Spalte „Geofence-Variable“ leeren, wenn dort „… im Umfeld“ steht.
+
+### Geänderte Dateien
+- `Anwesenheit/module.php`, `Anwesenheit/form.json`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`
+
 ## 2.0.5 – 30.12.2026
 
 Grundlage: 2.0.4.

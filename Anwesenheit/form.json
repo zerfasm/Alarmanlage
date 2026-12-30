@@ -310,7 +310,7 @@
                 },
                 {
                     "type": "Label",
-                    "caption": "So wirkt es: Ist das Handy nicht mehr im WLAN, der Geofence meldet aber „zuhause“, zählt die Person weiter als zuhause, längstens die Überbrückungszeit ab dem Verschwinden aus dem WLAN. Danach entscheidet das WLAN allein (z. B. beim Nachbarn). Ankommen geht immer nur über das WLAN. Ist bei einer Person zusätzlich eine Geofence-Variable eingetragen, zählt die neuere Angabe: letzter Aufruf der App oder letzte Änderung der Variable. Meldet die App direkt an die Adressen unten, die Spalte „Geofence-Variable“ leer lassen."
+                    "caption": "So wirkt es: Ist das Handy nicht mehr im WLAN, der Geofence meldet aber „zuhause“, zählt die Person weiter als zuhause, längstens die Überbrückungszeit ab dem Verschwinden aus dem WLAN. Danach entscheidet das WLAN allein (z. B. beim Nachbarn). Ankommen geht immer nur über das WLAN. Ist bei einer Person zusätzlich eine Geofence-Variable eingetragen, zählt die neuere Angabe: letzter Aufruf der App oder letzte Änderung der Variable. Meldet die App direkt an die Adressen unten, die Spalte „Geofence-Variable“ leer lassen. Dort nie „… im Umfeld“ dieser Instanz eintragen, das ist eine Ausgabe des Moduls."
                 },
                 {
                     "type": "CheckBox",
