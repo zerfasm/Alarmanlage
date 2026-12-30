@@ -1844,7 +1844,7 @@ check(str_contains($pl(), 'Name nicht in der Personenliste'), 'falscher Name im 
 check(@IPS_GetObjectIDByIdent('U' . MAC['Max'], $w->presId) === false, 'noch keine Umfeld-Variable');
 // richtig: Max verlässt die Zone (POST-Daten wie EgiGeoZone, Person in der Adresse)
 $out = hook($w, $egi(0), ['person' => 'Max']);
-check(str_starts_with($out, 'OK: Max nicht im Umfeld') && str_contains($pl(), 'Geofence-Aufruf Max: Zone „Zuhause“ verlassen') && !str_contains($pl(), '50.1') && !str_contains($pl(), 'latitude'), 'Zone verlassen erkannt (entry=0 im POST), im Protokoll nur Person, Zone und Richtung');
+check(str_starts_with($out, 'OK: Max nicht im Umfeld') && str_contains($pl(), 'Geofence-Aufruf Max: Zone „Zuhause“ verlassen') && str_contains($pl(), 'Mitte der Zone laut App 50.1000, 7.6000 (Standort des Handys nicht mitgeschickt)') && !str_contains($pl(), 'latitude'), 'Zone verlassen erkannt (entry=0 im POST), Koordinaten als Mitte der Zone bezeichnet');
 check($w->p('U' . MAC['Max']) === false, 'Umfeld-Variable angelegt: nicht im Umfeld');
 unifiOnline([]);
 Kernel::advance(11 * 60);
@@ -3796,7 +3796,7 @@ $texts = array_column(json_decode($log, true), 1);
 check(in_array('Geofence-Aufruf Max: Zone „Zuhause“ betreten', $texts, true) && in_array('Geofence-Aufruf ohne Zuordnung (Gerät keiner Person zugeordnet)', $texts, true) && in_array('Max kommt', $texts, true), 'Person, Zone und Richtung bleiben');
 check(!in_array('Frau geht', $texts, true) && IPS_GetProperty($w->presId, 'LogDays') === 14, 'Vorgabe 14 Tage: ältere Einträge sind gelöscht');
 hook($w, ['entry' => '1', 'device' => 'a1b2c3d4e5', 'latitude' => '50.1'], ['key' => geoKey($w, 'Max')], null);
-check(!str_contains($w->pres->_getAttribute('Log'), 'a1b2c3d4e5') && !str_contains($w->pres->_getAttribute('Log'), '50.1') && !str_contains($w->pres->_getAttribute('Log'), geoKey($w, 'Max')), 'neue Aufrufe ohne Standort, Gerätekennung und Schlüssel');
+check(!str_contains($w->pres->_getAttribute('Log'), 'a1b2c3d4e5') && !str_contains($w->pres->_getAttribute('Log'), '50.1') && !str_contains($w->pres->_getAttribute('Log'), geoKey($w, 'Max')), 'neue Aufrufe ohne Gerätekennung und Schlüssel, halber Standort wird nicht geschrieben');
 $w->alarm->LogEvent('Alter Eintrag', 'info');
 Kernel::$now += 14 * 86400 + 3600;
 Kernel::advance(60);
@@ -3977,6 +3977,173 @@ hikCalls();
 check($bell->Ring() === true, 'Klingeln wird gemeldet');
 Kernel::advance(2);
 check(hikCalls() === ["FireEvent($w->hik, bell, Klingel, 0, true)"], 'zwei Wohnungen: Zuordnung über die frühere Kamera bleibt, genau eine Aufnahme');
+
+scenario('113. Gemeldeter Standort im Protokoll der Anwesenheit (v2.0.2)');
+$w = hookWorld();
+$key = geoKey($w, 'Max');
+$call = function (array $data) use (&$w, $key): string {
+    Kernel::advance(5);
+    // Wechsel auf "Geofence" im Protokoll überspringen: den Aufruf selbst heraussuchen
+    $before = $w->pres->_getAttribute('Log');
+    hook($w, [], ['key' => $key] + $data, null);
+    $new = array_slice(json_decode($w->pres->_getAttribute('Log'), true), 0, count(json_decode($w->pres->_getAttribute('Log'), true)) - count(json_decode($before, true)));
+    foreach ($new as $row) {
+        if (str_starts_with($row[1], 'Geofence-Aufruf')) {
+            return $row[1];
+        }
+    }
+    return '';
+};
+$urls = fn () => array_column(json_decode((string) $w->pres->GetConfigurationForm(), true)['actions'][0]['items'], 'value');
+check(str_ends_with($urls()[0], '&event=enter&realLatitude=${realLatitude}&realLongitude=${realLongitude}&accuracy=${accuracy}'), 'Adresse im Formular enthält die Platzhalter von EgiGeoZone');
+check($call(['event' => 'exit', 'realLatitude' => '50.12345678', 'realLongitude' => '7.65432109', 'accuracy' => '24.6']) === 'Geofence-Aufruf Max: Zone verlassen, Standort 50.1235, 7.6543 (auf 25 m genau)', 'EgiGeoZone: Standort auf 4 Stellen gerundet, mit Genauigkeit');
+check(!str_contains($w->pres->_getAttribute('Log') . $w->p('Protokoll') . implode("\n", Kernel::$log), '50.12345'), 'genauer Standort steht nirgends');
+check(str_contains($w->p('Protokoll'), 'Standort 50.1235, 7.6543'), 'steht in der Protokoll-Variable');
+check(str_ends_with($call(['event' => 'enter', 'latitude' => '50.2', 'longitude' => '7.2', 'realLatitude' => '50.3', 'realLongitude' => '7.3']), 'betreten, Standort 50.3000, 7.3000 (Genauigkeit nicht gemeldet)'), 'Standort des Handys hat Vorrang vor der Zone');
+foreach ([['lat', 'lon', 'acc'], ['LAT', 'LNG', 'Accuracy'], ['currentLatitude', 'currentLongitude', 'location_accuracy'], ['Breitengrad', 'Laengengrad', 'Genauigkeit']] as [$a, $b, $c]) {
+    check(str_ends_with($call(['event' => 'exit', $a => '-50,1', $b => '7,2', $c => '12']), 'Standort -50.1000, 7.2000 (auf 12 m genau)'), "Schreibweise $a/$b/$c");
+}
+foreach (['leer' => ['', ''], 'Platzhalter nicht ersetzt' => ['${realLatitude}', '${realLongitude}'], '0/0' => ['0', '0'], 'außerhalb' => ['91', '7'], 'Text' => ['<b>x</b>', '7'], 'Liste' => [['50'], ['7']], 'unendlich' => ['1e999', '7']] as $what => [$a, $b]) {
+    check(str_ends_with($call(['event' => 'enter', 'realLatitude' => $a, 'realLongitude' => $b, 'accuracy' => '0']), 'betreten'), "unbrauchbarer Standort ($what): Aufruf zählt, Eintrag ohne Standort");
+}
+$pos = ['lat' => '50.4', 'lon' => '7.4', 'acc' => '30'];
+$text = 'Standort 50.4000, 7.4000 (auf 30 m genau)';
+check(str_contains($call($pos), 'nicht erkannt, ' . $text), 'auch ohne erkannte Richtung');
+check(str_contains($call($pos + ['zone' => 'Anreise', 'event' => 'enter']), 'Anreise-Zone „Anreise“ betreten, ' . $text), 'auch bei der Anreise-Zone');
+check(str_contains($call($pos + ['event' => 'exit', 'timestamp' => (string) (time() - 3600)]), 'ist zu alt (oder Uhr am Handy falsch), ignoriert, ' . $text), 'auch bei veralteter Meldung');
+$stamp = $pos + ['event' => 'exit', 'timestamp' => (string) time()];
+$call($stamp);
+check(str_contains($call($stamp), 'überholt, ignoriert, ' . $text), 'auch bei wiederholter Meldung');
+$w->pres->_setProperty('GeoZone', 'Zuhause');
+$w->pres->ApplyChanges();
+check(str_contains($call($pos + ['event' => 'exit', 'zone' => 'Büro']), 'ist nicht „Zuhause“, ignoriert, ' . $text), 'auch bei anderer Zone');
+hook($w, [], ['key' => str_repeat('0', 48), 'event' => 'exit', 'lat' => '51.9', 'lon' => '7.9'], null);
+check(!str_contains($w->pres->_getAttribute('Log'), '51.9'), 'abgelehnter Aufruf: kein Standort');
+unifiOnline([]);
+Kernel::advance(40 * 60);
+check(str_contains($w->a('Protokoll'), 'Max gegangen') && !str_contains($w->a('Protokoll') . $w->alarm->_getAttribute('Log'), 'Standort 5'), 'Alarmzentrale erfährt nur Kommen und Gehen, keinen Standort');
+$w->pres->_setProperty('GeoLogLocation', false);
+$w->pres->ApplyChanges();
+check($call($pos + ['event' => 'enter']) === 'Geofence-Aufruf Max: Zone betreten', 'Schalter aus: kein Standort im Protokoll');
+check(str_ends_with($urls()[0], '&event=enter'), 'Schalter aus: Adressen ohne Platzhalter');
+
+scenario('114. Anwesenheit, WLAN und Geofence im Archiv (v2.0.2)');
+$w = hookWorld();
+$names = function () use (&$w): array {
+    $on = [];
+    foreach (IPS_GetChildrenIDs($w->presId) as $id) {
+        if (\ArchiveSim::on($id)) {
+            $on[] = IPS_GetObject($id)['ObjectIdent'];
+        }
+    }
+    sort($on);
+    return $on;
+};
+check($names() === [], 'kein Archiv vorhanden: nichts passiert, kein Fehler');
+Kernel::createInstance(0, 'Archive', '{43192F0B-135B-4CE7-A0A7-1475603F3060}');
+$vid = fn (string $ident) => IPS_GetObjectIDByIdent($ident, $w->presId);
+\ArchiveSim::$pending[$vid('Anwesend')] = true; // hat der Benutzer selbst eingeschaltet
+$w->pres->ApplyChanges();
+$expect = ['Anwesend', 'NaehertSich'];
+foreach (json_decode($w->pres->GetPersons(), true) as $p) {
+    array_push($expect, 'P' . $p['mac'], 'W' . $p['mac']);
+}
+sort($expect);
+check($names() === $expect, 'eingeschaltet: Jemand zuhause, nähert sich, je Person zuhause und WLAN, sonst nichts (kein Protokoll)');
+hook($w, [], ['key' => geoKey($w, 'Max'), 'event' => 'exit'], null);
+check(in_array('U' . MAC['Max'], $names(), true), 'Geofence-Variable „im Umfeld“ kommt beim ersten Aufruf dazu');
+check($w->p('W' . MAC['Max']) === true && $w->p('U' . MAC['Max']) === false, 'im WLAN, Geofence „weg“: beide Werte getrennt sichtbar');
+unifiOnline(['Frau']);
+Kernel::advance(60);
+check($w->p('W' . MAC['Max']) === false && $w->p('P' . MAC['Max']) === true, 'WLAN weg, zählt in der Karenzzeit noch als zuhause');
+\ArchiveSim::$pending[$vid('W' . MAC['Max'])] = false;
+$count = count(\ArchiveSim::$sets);
+$w->pres->ApplyChanges();
+check(!\ArchiveSim::on($vid('W' . MAC['Max'])) && count(\ArchiveSim::$sets) === $count, 'von Hand abgeschaltet: bleibt aus');
+$w->pres->_setProperty('ArchiveVariables', false);
+$w->pres->ApplyChanges();
+check($names() === ['Anwesend'], 'Schalter aus: nur die selbst eingeschalteten werden abgeschaltet');
+$w->pres->_setProperty('ArchiveVariables', true);
+$w->pres->ApplyChanges();
+check(in_array('W' . MAC['Max'], $names(), true) && in_array('U' . MAC['Max'], $names(), true), 'Schalter wieder an: alle wieder im Archiv');
+
+scenario('115. Batteriemonitor der Meldezentrale statt eigener Batterieprüfung (v2.0.3)');
+$w = new World('2026-12-29 08:00:00');
+$serial = fn (string $name) => explode(':', IPS_GetProperty(IPS_GetParent($w->sensor[$name]), 'Address'))[0];
+$all = fn (array $change = []) => array_merge(array_fill_keys(array_map($serial, array_keys($w->sensor)), 'ok'), $change);
+$low = fn (string $name) => str_contains((string) $w->a('StoerungText'), 'Batterie leer: ' . $name);
+$w->set($w->maint['Küche']['LOW_BAT'], true);
+Kernel::advance(62 * 60);
+check($low('Küche'), 'ohne Verknüpfung wie bisher: LOWBAT-Variable steht dauerhaft auf true, Störung');
+Kernel::$notifications = [];
+$w->alarm->RequestAction('Modus', 2);
+check(count(array_filter(Kernel::$notifications, fn ($n) => str_contains($n, 'Scharf trotz Störung'))) === 1, 'Fehlmeldung nachgestellt: „Scharf trotz Störung“ beim Scharfschalten');
+$w->alarm->RequestAction('Modus', 0);
+
+\BatterySim::reset($all());
+$mzb = Kernel::createInstance(0, 'Batteriemonitor', '{275B0407-7363-43DE-81D0-46F7DB84F3DC}');
+$w->alarm->_setProperty('BatteryInstance', $mzb);
+$w->alarm->ApplyChanges();
+Kernel::advance(61);
+check($w->a('Stoerung') === false, 'Batteriemonitor sagt OK: Störung weg, obwohl die Symcon-Variable weiter true ist');
+Kernel::$notifications = [];
+Kernel::advance(3 * 3600);
+$w->alarm->RequestAction('Modus', 2);
+check(count(array_filter(Kernel::$notifications, fn ($n) => str_contains($n, 'Batterie') || str_contains($n, 'trotz'))) === 0, 'scharf ohne Batterie-Warnung');
+$calls = \BatterySim::$calls;
+$w->alarm->RequestAction('Modus', 0);
+$w->alarm->RequestAction('Modus', 2);
+$w->set($w->maint['Wohnzimmer']['LOW_BAT'], true);
+check(\BatterySim::$calls === $calls, 'Scharfschalten und Ereignisse fragen den Batteriemonitor nicht ab (kein Warten auf die CCU)');
+$w->set($w->maint['Wohnzimmer']['LOW_BAT'], false);
+Kernel::advance(3600);
+check(\BatterySim::$calls - $calls >= 11 && \BatterySim::$calls - $calls <= 13, 'Abfrage alle 5 Minuten');
+$w->alarm->RequestAction('Modus', 0);
+
+\BatterySim::$states = $all([$serial('Haustür') => 'low', $serial('Wohnzimmer') => 'watch']);
+Kernel::$notifications = [];
+Kernel::advance(50 * 60);
+check(!$low('Haustür'), 'Batteriemonitor meldet schwach: „melden nach 60 min“ gilt auch hier');
+Kernel::advance(17 * 60);
+check($low('Haustür') && !$low('Wohnzimmer') && !$low('Küche'), 'danach Störung nur für das schwache Gerät, „beobachten“ ist keine');
+check(count(array_filter(Kernel::$notifications, fn ($n) => str_contains($n, 'Batterie leer: Haustür'))) === 1, 'eine Mitteilung');
+$text = $w->alarm->CheckBatteries();
+check(str_contains($text, 'Haustür: Batteriemonitor: schwach') && str_contains($text, 'Küche: Batteriemonitor: OK; Symcon-Variable LOW_BAT #' . $w->maint['Küche']['LOW_BAT'] . ': schwach seit 29.12.2026 08:00'), 'Knopf „Batterien jetzt prüfen“ zeigt beide Quellen');
+
+\BatterySim::$throw = 'kaputt';
+Kernel::advance(9 * 60);
+check($low('Haustür') && !str_contains($w->a('StoerungText'), 'Batteriemonitor'), 'kurzer Ausfall: letzter Stand bleibt, keine Störung');
+Kernel::advance(9 * 60);
+check(str_contains($w->a('StoerungText'), 'Batteriemonitor liefert keine Daten') && !$low('Küche'), 'längerer Ausfall: Störung, aber keine Rückkehr zur falschen Batteriemeldung');
+\BatterySim::reset($all());
+Kernel::advance(61);
+check($w->a('Stoerung') === false, 'Batteriemonitor wieder da, alle OK: Störung weg');
+
+Kernel::$objects[$w->ccu]['status'] = 201;
+$calls = \BatterySim::$calls;
+\BatterySim::$states = $all([$serial('Küche') => 'low']);
+Kernel::advance(2 * 3600);
+check(\BatterySim::$calls === $calls && !$low('Küche'), 'CCU weg: letzter Stand bleibt, die veraltete Variable zählt nicht');
+Kernel::$objects[$w->ccu]['status'] = 102;
+
+$states = $all();
+unset($states[$serial('Küche')]);
+\BatterySim::$states = $states;
+Kernel::advance(70 * 60);
+check($low('Küche'), 'Gerät im Batteriemonitor nicht gelistet: eigene Prüfung gilt für dieses Gerät');
+$w->alarm->RequestAction('CfgMonitorBattery', false);
+Kernel::advance(61);
+$calls = \BatterySim::$calls;
+Kernel::advance(3600);
+check($w->a('Stoerung') === false && \BatterySim::$calls === $calls, '„Batterie überwachen“ aus: keine Störung, keine Abfrage');
+$w->alarm->RequestAction('CfgMonitorBattery', true);
+$w->alarm->_setProperty('BatteryInstance', $w->ccu);
+$w->alarm->ApplyChanges();
+check(str_contains($w->alarm->CheckBatteries(), 'ist kein Batteriemonitor'), 'falsche Instanz gewählt: klarer Hinweis');
+$w->alarm->_setProperty('BatteryInstance', 0);
+$w->alarm->ApplyChanges();
+Kernel::advance(62 * 60);
+check($low('Küche'), 'Feld wieder leer: eigene Prüfung wie bisher');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

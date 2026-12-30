@@ -51,6 +51,8 @@ class Anwesenheit extends IPSModule
     private const SSID_ERROR = '„Nur diese WLANs“ geht nicht mit API-Schlüssel, weil UniFi dort kein WLAN je Gerät angibt. Bitte Anmeldung „Lokaler Benutzer“ wählen oder das Feld leeren.';
     private const NO_GUEST_INFO = 'Der Controller liefert keine Angabe, welche Geräte Gäste sind. Geräte im Gäste-WLAN lassen sich deshalb nicht ausschließen.';
     private const UNIFI_API = '/proxy/network/integration/v1';
+    private const LOCATION_PARAMS = '&realLatitude=${realLatitude}&realLongitude=${realLongitude}&accuracy=${accuracy}';
+    private const ARCHIVE_CONTROL = '{43192F0B-135B-4CE7-A0A7-1475603F3060}';
     private const WEBHOOK_CONTROL = '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}';
     private const CONNECT_CONTROL = '{9486D575-BE8C-4ED8-B5B5-20930E26DE6F}';
 
@@ -88,6 +90,8 @@ class Anwesenheit extends IPSModule
         // Ab v1.9.21: gemeinsame Anmeldung nur noch als Übergang, jede Person hat einen eigenen Schlüssel
         $this->RegisterPropertyBoolean('GeoSharedLogin', true);
         $this->RegisterPropertyString('GeoZone', '');
+        // Ab v2.0.2: gemeldeten Standort ins Protokoll dieser Instanz schreiben (nirgends sonst)
+        $this->RegisterPropertyBoolean('GeoLogLocation', true);
         $this->RegisterAttributeString('HookGeo', '{}');
         $this->RegisterAttributeString('HookRegistered', '');
         $this->RegisterAttributeString('HookFails', '{}');
@@ -103,6 +107,10 @@ class Anwesenheit extends IPSModule
         $this->RegisterPropertyString('ApproachZone', 'Anreise');
         $this->RegisterPropertyInteger('ApproachTimeout', 60);
         $this->RegisterAttributeString('Approach', '{}');
+
+        // Ab v2.0.2: Anwesenheits-, WLAN- und Geofence-Variablen ins Archiv von Symcon
+        $this->RegisterPropertyBoolean('ArchiveVariables', true);
+        $this->RegisterAttributeString('ArchiveSeen', '{}');
 
         $this->RegisterPropertyInteger('LogSize', 100);
         $this->RegisterPropertyInteger('LogDays', 14);
@@ -214,6 +222,10 @@ class Anwesenheit extends IPSModule
             foreach ($p['geoOnly'] ? [] : $this->FindHostVariables($p['mac']) as $vid) {
                 $this->RegisterMessage($vid, VM_UPDATE);
             }
+            if (!$p['geoOnly']) {
+                $keep[] = 'W' . $p['mac'];
+                $this->MaintainVariable('W' . $p['mac'], $p['name'] . ' im WLAN', VARIABLETYPE_BOOLEAN, '~Switch', 150 + $pos, true);
+            }
             if ($p['geofence'] > 0) {
                 $this->RegisterMessage($p['geofence'], VM_UPDATE);
             }
@@ -225,10 +237,11 @@ class Anwesenheit extends IPSModule
         }
         foreach (IPS_GetChildrenIDs($this->InstanceID) as $child) {
             $obj = IPS_GetObject($child);
-            if ($obj['ObjectType'] === OBJECTTYPE_VARIABLE && preg_match('/^[PU][0-9A-F]{12}$/', $obj['ObjectIdent']) && !in_array($obj['ObjectIdent'], $keep, true)) {
+            if ($obj['ObjectType'] === OBJECTTYPE_VARIABLE && preg_match('/^[PUW][0-9A-F]{12}$/', $obj['ObjectIdent']) && !in_array($obj['ObjectIdent'], $keep, true)) {
                 $this->UnregisterVariable($obj['ObjectIdent']);
             }
         }
+        $this->MaintainArchive();
 
         if ($this->IsUniFi()) {
             if (!$this->UniFiConfigured()) {
@@ -262,6 +275,48 @@ class Anwesenheit extends IPSModule
         $this->SetStatus(102);
         $this->SetTimerInterval('Evaluate', 15 * 1000);
         $this->Evaluate([]);
+    }
+
+    /**
+     * Ab v2.0.2: Archivierung der Anwesenheits-, WLAN- und Geofence-Variablen einschalten. Jede Variable nur einmal:
+     * Wer eine im Archiv von Hand abschaltet, bekommt sie nicht wieder eingeschaltet. Schalter aus: nur die
+     * Variablen abschalten, die das Modul selbst eingeschaltet hat. ArchiveSeen: ID => vom Modul eingeschaltet.
+     */
+    private function MaintainArchive(): void
+    {
+        $archive = IPS_GetInstanceListByModuleID(self::ARCHIVE_CONTROL)[0] ?? 0;
+        if ($archive === 0 || !function_exists('AC_SetLoggingStatus')) {
+            return;
+        }
+        $wanted = $this->ReadPropertyBoolean('ArchiveVariables');
+        $old = json_decode($this->ReadAttributeString('ArchiveSeen'), true) ?: [];
+        $seen = [];
+        $changed = false;
+        try {
+            foreach (IPS_GetChildrenIDs($this->InstanceID) as $vid) {
+                if (!preg_match('/^(Anwesend|NaehertSich|[PUW][0-9A-F]{12})$/', IPS_GetObject($vid)['ObjectIdent'])) {
+                    continue;
+                }
+                if (!$wanted) {
+                    if (!empty($old[$vid]) && AC_GetLoggingStatus($archive, $vid)) {
+                        AC_SetLoggingStatus($archive, $vid, false);
+                        $changed = true;
+                    }
+                    continue;
+                }
+                $seen[$vid] = $old[$vid] ?? false;
+                if (!isset($old[$vid]) && !AC_GetLoggingStatus($archive, $vid)) {
+                    AC_SetLoggingStatus($archive, $vid, true);
+                    $seen[$vid] = $changed = true;
+                }
+            }
+            if ($changed) {
+                IPS_ApplyChanges($archive);
+            }
+            $this->WriteAttributeString('ArchiveSeen', json_encode((object) $seen));
+        } catch (Throwable $e) {
+            $this->LogMessage('Archivierung nicht umgestellt: ' . $e->getMessage(), KL_WARNING);
+        }
     }
 
     public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
@@ -689,6 +744,9 @@ class Anwesenheit extends IPSModule
 
             $home = !$s['away'] && !$s['forgotten'];
             $this->SetValueIfChanged('P' . $mac, $home);
+            if (!$p['geoOnly']) {
+                $this->SetValueIfChanged('W' . $mac, (bool) $s['online']);
+            }
             if ($home && $p['counts']) {
                 $present++;
             }
@@ -1151,7 +1209,8 @@ class Anwesenheit extends IPSModule
     /**
      * Aufruf der Geofence-App. Ab v1.9.21 hat jede Person einen eigenen Schlüssel (key=… in der Adresse), der nur
      * für diese Person gilt. Die gemeinsame Anmeldung mit Benutzer und Passwort geht für vorhandene Handys
-     * weiter, solange sie im Formular erlaubt ist. Ins Protokoll kommen nur Person, Zone und Richtung.
+     * weiter, solange sie im Formular erlaubt ist. Ins Protokoll kommen nur Person, Zone und Richtung, ab v2.0.2 dazu der
+     * gerundete Standort (abschaltbar).
      */
     protected function ProcessHookData()
     {
@@ -1191,7 +1250,7 @@ class Anwesenheit extends IPSModule
         $wantedZone = trim($this->ReadPropertyString('GeoZone'));
         if ($wantedZone !== '' && $zone !== '' && strcasecmp($wantedZone, $zone) !== 0) {
             echo 'Andere Zone, ignoriert.';
-            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone „' . $this->ShortZone($zone) . '“ ist nicht „' . $wantedZone . '“, ignoriert', 'hook');
+            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone „' . $this->ShortZone($zone) . '“ ist nicht „' . $wantedZone . '“, ignoriert' . $this->LocationText($data), 'hook');
             return;
         }
 
@@ -1200,7 +1259,7 @@ class Anwesenheit extends IPSModule
         if ($inside === null) {
             http_response_code(200);
             echo 'Betreten/Verlassen nicht erkannt: event=enter bzw. event=exit an die Adresse anhängen.';
-            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Betreten/Verlassen nicht erkannt', 'fault');
+            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Betreten/Verlassen nicht erkannt' . $this->LocationText($data), 'fault');
             return;
         }
 
@@ -1212,10 +1271,11 @@ class Anwesenheit extends IPSModule
             $this->WriteAttributeString('HookGeo', json_encode($hook));
             return $first;
         });
-        $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone ' . ($zone !== '' ? '„' . $this->ShortZone($zone) . '“ ' : '') . ($inside ? 'betreten' : 'verlassen'), 'hook');
+        $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone ' . ($zone !== '' ? '„' . $this->ShortZone($zone) . '“ ' : '') . ($inside ? 'betreten' : 'verlassen') . $this->LocationText($data), 'hook');
         echo 'OK: ' . $person['name'] . ' ' . ($inside ? 'im Umfeld' : 'nicht im Umfeld');
         if ($first) {
             $this->MaintainVariable('U' . $person['mac'], $person['name'] . ' im Umfeld', VARIABLETYPE_BOOLEAN, '~Presence', 250, true);
+            $this->MaintainArchive();
         }
         // Jeder Aufruf ist ein echtes Ereignis: auch der erste zählt als Wechsel (z. B. Ankunft erwartet).
         $this->WithLock('Anwesenheit', function () use ($person, $inside) {
@@ -1253,10 +1313,10 @@ class Anwesenheit extends IPSModule
         if ($inside === null) {
             http_response_code(200);
             echo 'Betreten/Verlassen nicht erkannt: event=enter bzw. event=exit an die Adresse anhängen.';
-            $this->AddLog('Geofence-Aufruf ' . $name . ' (Anreise-Zone „' . $zone . '“): Betreten/Verlassen nicht erkannt', 'fault');
+            $this->AddLog('Geofence-Aufruf ' . $name . ' (Anreise-Zone „' . $zone . '“): Betreten/Verlassen nicht erkannt' . $this->LocationText($data), 'fault');
             return;
         }
-        $this->AddLog('Geofence-Aufruf ' . $name . ': Anreise-Zone „' . $zone . '“ ' . ($inside ? 'betreten' : 'verlassen'), 'hook');
+        $this->AddLog('Geofence-Aufruf ' . $name . ': Anreise-Zone „' . $zone . '“ ' . ($inside ? 'betreten' : 'verlassen') . $this->LocationText($data), 'hook');
         $answer = $this->WithLock('Anwesenheit', function () use ($person, $inside, $name) {
             $now = time();
             $state = $this->GetState();
@@ -1378,6 +1438,53 @@ class Anwesenheit extends IPSModule
     private function ShortZone(string $zone): string
     {
         return mb_strlen($zone) > 40 ? mb_substr($zone, 0, 40) . '…' : $zone;
+    }
+
+    /**
+     * Ab v2.0.2: gemeldeter Standort als Zusatz für den Protokolleintrag, '' wenn keiner mitkam oder abgeschaltet.
+     * Auf 4 Nachkommastellen gerundet (etwa 10 m). Nur für zugeordnete Personen und nur für das eigene Protokoll,
+     * nie an ToAlarm() geben: von dort geht es zur Alarmzentrale.
+     */
+    private function LocationText(array $data): string
+    {
+        if (!$this->ReadPropertyBoolean('GeoLogLocation')) {
+            return '';
+        }
+        $data = array_change_key_case($data, CASE_LOWER);
+        // Erst die Namen, die sicher das Handy meinen (EgiGeoZone: real…, Geofency: current…)
+        $pairs = [
+            ['reallatitude', 'reallongitude'], ['currentlatitude', 'currentlongitude'], ['latitude', 'longitude'],
+            ['lat', 'lon'], ['lat', 'lng'], ['lat', 'long'], ['breitengrad', 'laengengrad'], ['breitengrad', 'längengrad']
+        ];
+        foreach ($pairs as [$latKey, $lonKey]) {
+            $lat = $this->HookNumber($data, $latKey);
+            $lon = $this->HookNumber($data, $lonKey);
+            // 0/0 schicken Apps, wenn sie keinen Standort haben
+            if ($lat === null || $lon === null || abs($lat) > 90 || abs($lon) > 180 || ($lat == 0 && $lon == 0)) {
+                continue;
+            }
+            $place = number_format($lat, 4, '.', '') . ', ' . number_format($lon, 4, '.', '');
+            // Die feste Meldung von EgiGeoZone (Feld "Fhem Geofancy") und Geofency nennt hier die Mitte der Zone
+            if ($latKey === 'latitude' && isset($data['id'], $data['device'], $data['entry'])) {
+                return ', Mitte der Zone laut App ' . $place . ' (Standort des Handys nicht mitgeschickt)';
+            }
+            foreach (['accuracy', 'location_accuracy', 'horizontalaccuracy', 'acc', 'genauigkeit'] as $key) {
+                $accuracy = $this->HookNumber($data, $key);
+                if ($accuracy !== null && $accuracy > 0 && $accuracy < 1000000) {
+                    return ', Standort ' . $place . ' (auf ' . max(1, (int) round($accuracy)) . ' m genau)';
+                }
+            }
+            return ', Standort ' . $place . ' (Genauigkeit nicht gemeldet)';
+        }
+        return '';
+    }
+
+    /** Zahl aus dem Aufruf (Punkt oder Komma), null bei leer, nicht ersetztem Platzhalter oder Text. */
+    private function HookNumber(array $data, string $key): ?float
+    {
+        $value = $data[$key] ?? null;
+        $value = is_scalar($value) && !is_bool($value) ? str_replace(',', '.', trim((string) $value)) : '';
+        return is_numeric($value) && is_finite((float) $value) ? (float) $value : null;
     }
 
     // ---------------------------------------------------------------- Zugang zum WebHook (v1.9.21)
@@ -1705,7 +1812,7 @@ class Anwesenheit extends IPSModule
         if (abs(time() - $ts) > self::MAX_REPORT_AGE) {
             http_response_code(200);
             echo 'Meldung ist zu alt oder die Uhr des Handys geht falsch, ignoriert.';
-            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Meldung von ' . date('d.m. H:i', $ts) . ' ist zu alt (oder Uhr am Handy falsch), ignoriert', 'fault');
+            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Meldung von ' . date('d.m. H:i', $ts) . ' ist zu alt (oder Uhr am Handy falsch), ignoriert' . $this->LocationText($data), 'fault');
             return false;
         }
         $direction = $this->HookDirection($data);
@@ -1731,7 +1838,7 @@ class Anwesenheit extends IPSModule
         if ($repeated) {
             http_response_code(200);
             echo 'Meldung schon verarbeitet oder überholt, ignoriert.';
-            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Meldung schon verarbeitet oder überholt, ignoriert', 'hook');
+            $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Meldung schon verarbeitet oder überholt, ignoriert' . $this->LocationText($data), 'hook');
             return false;
         }
         return true;
@@ -1820,9 +1927,11 @@ class Anwesenheit extends IPSModule
                 $rows['Anreise-Zone „' . $approachZone . '“ betreten'] = '&zone=' . rawurlencode($approachZone) . '&event=enter';
                 $rows['Anreise-Zone „' . $approachZone . '“ verlassen'] = '&zone=' . rawurlencode($approachZone) . '&event=exit';
             }
+            // EgiGeoZone ersetzt die Platzhalter beim Aufruf. Ohne sie schickt die App keinen Standort mit (v2.0.2).
+            $location = $this->ReadPropertyBoolean('GeoLogLocation') ? self::LOCATION_PARAMS : '';
             $n = 0;
             foreach ($rows as $what => $params) {
-                $items[] = ['type' => 'ValidationTextBox', 'name' => 'GeoUrl' . $i . '_' . $n++, 'caption' => $p['name'] . ': ' . $what, 'width' => '900px', 'value' => $base . '?key=' . $key . $params];
+                $items[] = ['type' => 'ValidationTextBox', 'name' => 'GeoUrl' . $i . '_' . $n++, 'caption' => $p['name'] . ': ' . $what, 'width' => '900px', 'value' => $base . '?key=' . $key . $params . $location];
             }
         }
         if (count($names) === 0) {

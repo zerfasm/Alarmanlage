@@ -2,6 +2,42 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
+## 2.0.3 – 30.12.2026
+
+Grundlage: 2.0.2.
+
+### Neu
+- **Batteriemonitor statt eigener Batterieprüfung** (Alarmzentrale › Melder, Feld „Batteriemonitor“, Standard leer): Ist die Instanz „Batteriemonitor“ aus der Bibliothek Meldezentrale ausgewählt, entscheidet sie, ob die Batterie eines Melders schwach ist. *Warum:* Die eigene Prüfung liest nur die Variable `LOWBAT`/`LOW_BAT` in Symcon. Bleibt diese auf „schwach“ stehen, obwohl die CCU keine Servicemeldung hat, kam „Batterie leer“ immer wieder, auch bei jedem Scharfschalten. Der Batteriemonitor richtet sich nach den Servicemeldungen der CCU.
+- **Knopf „Batterien jetzt prüfen“** (Alarmzentrale, unten; `ALARM_CheckBatteries`): zeigt je Melder das Ergebnis des Batteriemonitors und den Wert der Symcon-Variable mit Datum. *Warum:* Man sieht sofort, woher eine Meldung kommt.
+
+### Gut zu wissen
+- Abfrage alle 5 Minuten im Hintergrund, Scharfschalten und Alarm warten nie darauf. „Beobachten“ ist keine Störung. „Batterie leer erst melden nach“ (Standard 60 min) und „Batterie überwachen“ gelten weiter.
+- Liefert der Batteriemonitor 10 Minuten keine Daten, kommt eine Störung, der letzte Stand bleibt. Ist die CCU nicht erreichbar, bleibt ebenfalls der letzte Stand.
+- Geräte, die der Batteriemonitor nicht führt (dort ausgeblendet oder kein Homematic), prüft die Alarmzentrale weiter selbst.
+
+### Nach dem Update einstellen
+- Alarmzentrale › Melder › „Batteriemonitor“ auswählen, Übernehmen. Bei mehreren Wohnungen in jeder Alarmzentrale, alle dürfen denselben Batteriemonitor nutzen. Bleibt das Feld leer, ändert sich nichts.
+
+### Geänderte Dateien
+- `Alarmzentrale/module.php`, `Alarmzentrale/form.json`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`, `tests/SymconGlobal.php`
+
+## 2.0.2 – 28.12.2026
+
+Grundlage: 2.0.1.
+
+### Neu
+- **Standort im Protokoll der Anwesenheit:** Jeder Geo-Aufruf einer bekannten Person nennt Breitengrad, Längengrad und Genauigkeit, wenn die App sie mitschickt, z. B. „Zone „Zuhause“ verlassen, Standort 50.1235, 7.6543 (auf 25 m genau)“. *Warum:* Bei „verlassen“, obwohl man zuhause ist, sieht man so, welchen Ort das Handy gemeldet hat.
+- **Schalter „Gemeldeten Standort ins Protokoll schreiben“** (Anwesenheit › Geofence, Standard an). *Warum:* Standorte sind persönliche Daten. Sie stehen nur im Protokoll der Anwesenheit, auf 4 Nachkommastellen (etwa 10 m) gerundet, und gehen nicht an Alarmzentrale, Telegram oder Push. Sie verschwinden mit den übrigen Einträgen (Standard 14 Tage).
+- **Verlauf im Archiv:** „Jemand zuhause“, „Person nähert sich“ und je Person zuhause, „… im WLAN“ und „… im Umfeld“ (Geofence) werden automatisch im Archiv von Symcon mitgeschrieben. Schalter unter Anwesenheit › Protokoll, Standard an. *Warum:* Der Verlauf ist in der Variablenansicht sichtbar, und WLAN und Geofence lassen sich vergleichen. Der Standort kommt nicht ins Archiv, weil es Werte dauerhaft behält.
+- **Neue Variable „… im WLAN“ je Person** (nicht bei „Nur Geofence“). *Warum:* Den WLAN-Stand gab es bisher nur im Protokoll.
+
+### Geändert
+- **Geofence-Adressen je Person** enthalten jetzt die Platzhalter `${realLatitude}`, `${realLongitude}` und `${accuracy}` von EgiGeoZone. *Warum:* Ohne sie schickt die App keinen Standort mit. Ist der Schalter aus, fehlen sie.
+
+### Nach dem Update einstellen
+- In EgiGeoZone auf jedem Handy die Adressen aus „Geofence-Adressen je Person“ neu eintragen. Der Schlüssel bleibt gleich. Alte Adressen gehen weiter, nur ohne Standort.
+- Archiv: nichts. Der Verlauf beginnt mit dem Update.
+
 ## 2.0.1 – 28.12.2026
 
 Grundlage: 2.0.0.

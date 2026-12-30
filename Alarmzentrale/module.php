@@ -31,6 +31,11 @@ class Alarmzentrale extends IPSModule
     use LogTrait;
     use PinTrait;
 
+    // Batteriemonitor (Bibliothek Meldezentrale): Modul-ID, Abfrageabstand, Störung nach so vielen Sekunden ohne Daten
+    private const BATTERY_MODULE = '{275B0407-7363-43DE-81D0-46F7DB84F3DC}';
+    private const BATTERY_POLL = 300;
+    private const BATTERY_FAIL = 600;
+
     private const S_DISARMED = 0;
     private const S_EXIT = 1;
     private const S_AWAY = 2;
@@ -109,6 +114,8 @@ class Alarmzentrale extends IPSModule
         $this->RegisterPropertyBoolean('MonitorBattery', true);
         // Ab v1.9.13: "Batterie leer" erst melden, wenn LOWBAT so lange ununterbrochen true ist (0 = sofort).
         $this->RegisterPropertyInteger('BatteryDelay', 60);
+        // Ab v2.0.3: Batteriemonitor (Bibliothek "Meldezentrale", Präfix MZB) statt eigener LOWBAT-Prüfung, 0 = eigene Prüfung.
+        $this->RegisterPropertyInteger('BatteryInstance', 0);
         $this->RegisterPropertyBoolean('MonitorUnreach', true);
         $this->RegisterPropertyBoolean('WarnOnArm', true);
         $this->RegisterPropertyBoolean('SabotageAlwaysAlarm', true);
@@ -257,6 +264,8 @@ class Alarmzentrale extends IPSModule
         $this->RegisterAttributeInteger('InternetChecked', 0);
         $this->RegisterAttributeString('FaultNotified', '{}');
         $this->RegisterAttributeString('BatterySince', '{}');
+        // Letzter Stand aus dem Batteriemonitor: instance, checked, failSince, error, states (Seriennummer -> low|watch|ok)
+        $this->RegisterAttributeString('BatteryModule', '{}');
         $this->RegisterPinAttributes();
 
         $this->CreateProfiles();
@@ -306,6 +315,11 @@ class Alarmzentrale extends IPSModule
         if (IPS_GetKernelRunlevel() !== KR_READY) {
             return;
         }
+
+        // Batteriemonitor nach dem Übernehmen beim nächsten Watchdog (höchstens 60 s) neu abfragen.
+        $battery = $this->BatteryModuleData();
+        $battery['checked'] = 0;
+        $this->WriteAttributeString('BatteryModule', json_encode($battery));
 
         // Wartungskanäle (Sabotage, Batterie, Funk) einmal suchen und merken (ab v1.9.5, spart Zeit bei vielen Geräten).
         $this->BuildMaintenanceMap();
@@ -555,6 +569,10 @@ class Alarmzentrale extends IPSModule
             $this->OnExternalArm();
             return;
         }
+        if ($Ident === 'T_Watchdog') {
+            // Ab v2.0.3: ohne Zustands-Sperre, der Batteriemonitor fragt dabei eventuell die CCU.
+            $this->RefreshBatteryModule(false);
+        }
         $this->WithLock('Zustand', function () use ($Ident, $Value) {
             $this->HandleRequest((string) $Ident, $Value);
         });
@@ -789,6 +807,43 @@ class Alarmzentrale extends IPSModule
             'counts'   => json_decode($this->ReadAttributeString('TriggerCounts'), true),
             'camera'   => $this->ReadAttributeInteger('ExtArmedID')
         ]);
+    }
+
+    /**
+     * Ab v2.0.3: Batterien aller Melder jetzt prüfen und als Text ausgeben. Zeigt je Melder, was der Batteriemonitor
+     * sagt und was in der LOWBAT-Variable von Symcon steht (mit Datum der letzten Änderung).
+     */
+    public function CheckBatteries(): string
+    {
+        $this->RefreshBatteryModule(true);
+        $this->WithLock('Zustand', function () {
+            $this->EvaluateFaults();
+        });
+        $useModule = $this->ReadPropertyInteger('BatteryInstance') > 0;
+        $data = $this->BatteryModuleData();
+        $lines = [$useModule ? 'Quelle: Batteriemonitor' : 'Quelle: eigene Prüfung (LOWBAT-Variablen in Symcon)'];
+        if (!$this->Cfg('MonitorBattery')) {
+            $lines[] = 'Achtung: „Batterie überwachen“ ist ausgeschaltet, es wird nichts gemeldet.';
+        }
+        if ($useModule && ($data['error'] ?? '') !== '') {
+            $lines[] = 'Achtung: ' . $data['error'];
+        }
+        $words = ['low' => 'schwach', 'watch' => 'beobachten', 'ok' => 'OK'];
+        foreach ($this->GetSensors() as $s) {
+            $parts = [];
+            if ($useModule) {
+                $state = $this->BatteryModuleState($s['vid']);
+                $parts[] = 'Batteriemonitor: ' . ($state === '' ? 'nicht gelistet, eigene Prüfung gilt' : ($words[$state] ?? $state));
+            }
+            foreach ($this->Maintenance($s['vid']) as $m) {
+                if ($m['kind'] === 'battery') {
+                    $parts[] = 'Symcon-Variable ' . $m['ident'] . ' #' . $m['vid'] . ': ' . (GetValue($m['vid']) ? 'schwach' : 'OK')
+                        . ' seit ' . date('d.m.Y H:i', IPS_GetVariable($m['vid'])['VariableChanged']);
+                }
+            }
+            $lines[] = $s['name'] . ': ' . (count($parts) > 0 ? implode('; ', $parts) : 'keine Batterie-Variable gefunden');
+        }
+        return implode("\n", $lines);
     }
 
     public function TestNotification(): bool
@@ -2157,11 +2212,27 @@ class Alarmzentrale extends IPSModule
         $batterySince = json_decode($this->ReadAttributeString('BatterySince'), true) ?: [];
         $batteryKeep = [];
         $batteryDelay = max(0, $this->Cfg('BatteryDelay')) * 60;
+        // Ab v2.0.3: Ist ein Batteriemonitor verknüpft, gilt sein Ergebnis statt der LOWBAT-Variable.
+        $batteryModule = $this->Cfg('MonitorBattery') && $this->ReadPropertyInteger('BatteryInstance') > 0;
+        if ($batteryModule) {
+            $failSince = (int) ($this->BatteryModuleData()['failSince'] ?? 0);
+            if ($failSince > 0 && time() - $failSince >= self::BATTERY_FAIL) {
+                $faults[] = 'Batteriemonitor liefert keine Daten (Batterien werden nicht aktuell geprüft)';
+            }
+        }
         foreach ($this->GetSensors() as $s) {
+            $moduleState = $batteryModule ? $this->BatteryModuleState($s['vid']) : '';
+            if ($moduleState === 'low') {
+                $key = 'M' . $this->DeviceSerial($s['vid']);
+                $batteryKeep[$key] = (int) ($batterySince[$key] ?? time());
+                if (time() - $batteryKeep[$key] >= $batteryDelay) {
+                    $faults[] = 'Batterie leer: ' . $s['name'];
+                }
+            }
             foreach ($this->Maintenance($s['vid']) as $m) {
                 $value = GetValue($m['vid']);
                 if ($m['kind'] === 'battery') {
-                    if (!$this->Cfg('MonitorBattery') || !$value) {
+                    if (!$this->Cfg('MonitorBattery') || !$value || $moduleState !== '') {
                         continue;
                     }
                     $key = (string) $m['vid'];
@@ -2214,6 +2285,99 @@ class Alarmzentrale extends IPSModule
                 $this->Notify('info', 'Störung Alarmanlage', implode(', ', $send));
             }
         }
+    }
+
+    /** Gemerkter Stand des Batteriemonitors; gehört er zu einer anderen Instanz, beginnt er leer. */
+    private function BatteryModuleData(): array
+    {
+        $data = json_decode($this->ReadAttributeString('BatteryModule'), true);
+        $id = $this->ReadPropertyInteger('BatteryInstance');
+        if (!is_array($data) || (int) ($data['instance'] ?? 0) !== $id) {
+            $data = [];
+        }
+        return $data + ['instance' => $id, 'checked' => 0, 'failSince' => 0, 'error' => '', 'states' => []];
+    }
+
+    /**
+     * Zustand eines Melders laut Batteriemonitor: low, watch, ok. '' = Gerät dort nicht gelistet, dann gilt die eigene
+     * Prüfung. 'unknown' = noch nie Daten bekommen, dann wird vorerst nichts gemeldet.
+     */
+    private function BatteryModuleState(int $vid): string
+    {
+        $states = $this->BatteryModuleData()['states'];
+        if (count($states) === 0) {
+            return 'unknown';
+        }
+        $serial = $this->DeviceSerial($vid);
+        return $serial !== '' ? (string) ($states[$serial] ?? '') : '';
+    }
+
+    /** Seriennummer des Homematic-Geräts, zu dem die Variable gehört ('' = kein Homematic-Gerät). */
+    private function DeviceSerial(int $vid): string
+    {
+        $parent = IPS_VariableExists($vid) ? IPS_GetParent($vid) : 0;
+        if ($parent <= 0 || !IPS_InstanceExists($parent)) {
+            return '';
+        }
+        try {
+            $address = (string) @IPS_GetProperty($parent, 'Address');
+        } catch (Throwable $e) {
+            return '';
+        }
+        return explode(':', $address)[0];
+    }
+
+    /**
+     * Ab v2.0.3: Stand des Batteriemonitors holen (alle 5 Minuten, $force = sofort). Bewusst nicht in EvaluateFaults:
+     * Der Abruf kann auf die CCU warten und darf Scharfschalten und Alarm nicht aufhalten. Bei Fehlern bleibt der
+     * letzte Stand stehen, eine Störung kommt erst nach 10 Minuten.
+     */
+    private function RefreshBatteryModule(bool $force): void
+    {
+        $id = $this->ReadPropertyInteger('BatteryInstance');
+        if ($id <= 0 || (!$force && !$this->Cfg('MonitorBattery'))) {
+            return;
+        }
+        $data = $this->BatteryModuleData();
+        if (!$force && $data['failSince'] === 0 && time() - (int) $data['checked'] < self::BATTERY_POLL) {
+            return;
+        }
+        $ccu = $this->ReadPropertyInteger('CCUInstance');
+        if ($ccu > 0 && IPS_InstanceExists($ccu) && IPS_GetInstance($ccu)['InstanceStatus'] !== 102) {
+            // Ohne CCU nimmt der Batteriemonitor die LOWBAT-Variablen, die veraltet sein können: letzten Stand behalten.
+            return;
+        }
+        $states = [];
+        $error = '';
+        if (!IPS_InstanceExists($id) || IPS_GetInstance($id)['ModuleInfo']['ModuleID'] !== self::BATTERY_MODULE) {
+            $error = 'Die gewählte Instanz #' . $id . ' ist kein Batteriemonitor (Bibliothek Meldezentrale).';
+        } elseif (!function_exists('MZB_GetBatteries')) {
+            $error = 'Die Bibliothek Meldezentrale ist nicht installiert.';
+        } else {
+            try {
+                $rows = json_decode((string) @MZB_GetBatteries($id), true);
+                foreach (is_array($rows) ? $rows : [] as $row) {
+                    if (is_array($row) && ($row['serial'] ?? '') !== '' && in_array($row['state'] ?? '', ['low', 'watch', 'ok'], true)) {
+                        $states[(string) $row['serial']] = $row['state'];
+                    }
+                }
+                if (count($states) === 0) {
+                    $error = 'Der Batteriemonitor liefert keine Geräte.';
+                }
+            } catch (Throwable $e) {
+                $error = 'Der Batteriemonitor antwortet mit einem Fehler: ' . $e->getMessage();
+            }
+        }
+        $data['checked'] = time();
+        $data['error'] = $error;
+        if ($error === '') {
+            $data['failSince'] = 0;
+            $data['states'] = $states;
+        } else {
+            $data['failSince'] = $data['failSince'] > 0 ? $data['failSince'] : time();
+            $this->SendDebug('Batterie', $error, 0);
+        }
+        $this->WriteAttributeString('BatteryModule', json_encode($data));
     }
 
     /**

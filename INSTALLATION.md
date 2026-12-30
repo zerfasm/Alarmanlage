@@ -29,12 +29,13 @@ Updates spielst du später ein, indem du die Dateien auf GitHub ersetzt und im M
 
 **Geofence mit EgiGeoZone (Android), ab v1.9.3 direkt in die Anwesenheit:**
 
-Ein Zusatzmodul ist nicht nötig. Die Anwesenheit hat einen eigenen WebHook, und **jeder Aufruf steht im Anwesenheitsprotokoll** (auch abgelehnte, mit Grund; ab v1.9.21 ohne Standort und Gerätekennung). Das offizielle Modul „EgiGeoZone“ kannst du löschen: Es liest nur Daten aus der Adresse (GET), die App schickt aber per POST. Darum wurde dort nie eine Variable angelegt.
+Ein Zusatzmodul ist nicht nötig. Die Anwesenheit hat einen eigenen WebHook, und **jeder Aufruf steht im Anwesenheitsprotokoll** (auch abgelehnte, mit Grund; ohne Gerätekennung; ab v2.0.2 mit gerundetem Standort, abschaltbar). Das offizielle Modul „EgiGeoZone“ kannst du löschen: Es liest nur Daten aus der Adresse (GET), die App schickt aber per POST. Darum wurde dort nie eine Variable angelegt.
 
 1. Symcon › Anwesenheit › Bereich **Geofence**: „WebHook aktiv“ an, „Änderungen übernehmen“, Formular neu öffnen. Unten im Bereich **„Geofence-Adressen je Person“** steht für jede Person die fertige Adresse mit eigenem Schlüssel (ab v1.9.21). Benutzer und Passwort sind nicht mehr nötig.
 2. Handy, App **EgiGeoZone** › Server/Profil:
    - **URL Zone betreten:** Adresse dieser Person mit `…&event=enter`, z. B. `https://DEINE-CONNECT-ADRESSE/hook/alarmanlage-geo?key=SCHLÜSSEL&event=enter`
    - **URL Zone verlassen:** Adresse dieser Person mit `…&event=exit`
+   - **Standort (ab v2.0.2):** Die Adressen im Formular enden auf `&realLatitude=${realLatitude}&realLongitude=${realLongitude}&accuracy=${accuracy}`. Genau so übernehmen, EgiGeoZone setzt beim Aufruf die Werte ein. Ohne diesen Teil kommt kein Standort mit.
    - Methode **POST**, Benutzer und Passwort leer.
    - Auf jedes Handy gehört nur die Adresse der eigenen Person. Behandle sie wie ein Passwort. Handy verloren? In Symcon den Schlüssel dieser Person erneuern, die anderen Handys laufen weiter.
 3. Zone **„Zuhause“**: Mittelpunkt dein Haus, **Radius etwa 100 m** (das ist die Entfernung). Ein Alias ist egal. Nur wenn du mehrere Zonen hast, trägst du in Symcon bei „Nur diese Zone“ den Zonennamen ein.
@@ -532,6 +533,19 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 26 | Abwesend scharf, Haustür öffnen, in der Eingangsverzögerung Symcon-Dienst neu starten | Nach dem Start läuft der Countdown mit Restzeit weiter, danach Alarm (oder vorher quittieren) |
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
+
+**Version 2.0.3: Batteriemonitor statt eigener Batterieprüfung.** Hilft, wenn „Batterie leer“ kommt, obwohl die CCU nichts meldet. Voraussetzung: Bibliothek „Meldezentrale“ mit einer Instanz „Batteriemonitor“. Nach dem Update:
+
+1. Alarmzentrale öffnen › **Melder** › Feld **„Batteriemonitor“**: die Instanz auswählen, Übernehmen. Bei mehreren Wohnungen in jeder Alarmzentrale dieselbe Instanz wählen.
+2. Unten **„Batterien jetzt prüfen“** drücken. Je Melder stehen dort das Ergebnis des Batteriemonitors und der Wert der Symcon-Variable. Steht beim Melder „Batteriemonitor: OK“ und „Symcon-Variable … schwach“, war die Variable die Ursache der Fehlmeldung.
+3. Zurück zur eigenen Prüfung: Feld leeren, Übernehmen.
+
+**Version 2.0.2: Standort im Protokoll der Anwesenheit.** Jeder Geo-Aufruf nennt den gemeldeten Standort und seine Genauigkeit. Nach dem Update:
+
+1. Anwesenheit öffnen › **Geofence-Adressen je Person**: Adressen kopieren und in EgiGeoZone neu eintragen (Schlüssel bleibt gleich).
+2. Beim nächsten „betreten“ oder „verlassen“ steht der Standort im Protokoll. Steht dort „Mitte der Zone laut App“, hat die App nur den Mittelpunkt der Zone geschickt: Dann ist in der App das Feld für Fhem/Geofancy ausgefüllt. Dort leeren und die beiden Adressen für Betreten und Verlassen benutzen.
+3. Nicht gewünscht: Haken **Geofence › „Gemeldeten Standort ins Protokoll schreiben“** aus. Schon geschriebene Einträge löscht „Protokoll leeren“.
+4. **Archiv:** Anwesenheit, WLAN und Geofence je Person werden ab jetzt mitgeschrieben (neu: Variable „… im WLAN“). Verlauf: Variable im Objektbaum öffnen, Graph. Nicht gewünscht: Anwesenheit › **Protokoll**, Haken „… im Archiv von Symcon mitschreiben“ aus.
 
 **Version 2.0.0: Internes Kamera-Modul ausgebaut.** Bilder und Videos macht nur noch das Hikvision-Modul (ab Version 3.1). Reihenfolge:
 

@@ -307,6 +307,14 @@
                     "caption": "Batterie überwachen (Störungsmeldung)"
                 },
                 {
+                    "type": "SelectInstance",
+                    "name": "BatteryInstance",
+                    "caption": "Batteriemonitor (Bibliothek Meldezentrale), ersetzt die eigene Batterieprüfung (leer = eigene Prüfung)",
+                    "validModules": [
+                        "{275B0407-7363-43DE-81D0-46F7DB84F3DC}"
+                    ]
+                },
+                {
                     "type": "NumberSpinner",
                     "name": "BatteryDelay",
                     "caption": "Batterie leer erst melden, wenn so lange ununterbrochen leer (0 = sofort, gegen kurze Ausreißer)",
@@ -1205,6 +1213,11 @@
             "type": "Button",
             "caption": "Status anzeigen",
             "onClick": "echo ALARM_GetStatus($id);"
+        },
+        {
+            "type": "Button",
+            "caption": "Batterien jetzt prüfen",
+            "onClick": "echo ALARM_CheckBatteries($id);"
         },
         {
             "type": "Button",

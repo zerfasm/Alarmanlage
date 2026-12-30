@@ -296,6 +296,15 @@
                     "caption": "Nur diese Zone (leer = jede Zone)"
                 },
                 {
+                    "type": "CheckBox",
+                    "name": "GeoLogLocation",
+                    "caption": "Gemeldeten Standort ins Protokoll schreiben (nur hier, auf etwa 10 m gerundet)"
+                },
+                {
+                    "type": "Label",
+                    "caption": "EgiGeoZone schickt den Standort nur mit, wenn die Platzhalter in der Adresse stehen. Die Adressen unten unter „Geofence-Adressen je Person“ enthalten sie, solange der Haken gesetzt ist: auf dem Handy einmal neu eintragen."
+                },
+                {
                     "type": "Label",
                     "caption": "%HOOKURL%"
                 },
@@ -354,6 +363,15 @@
                 {
                     "type": "Label",
                     "caption": "Die Variable \"Protokoll\" zeigt sekundengenau, wann welches Handy ins WLAN kam oder es verlassen hat. \"Aussetzer\" heißt: Handy war kurz weg und kam vor Ablauf der Karenzzeit zurück. Viele Aussetzer deuten auf ein WLAN-Problem oder Energiesparen am Handy hin."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "ArchiveVariables",
+                    "caption": "Anwesenheit, WLAN und Geofence im Archiv von Symcon mitschreiben (Verlauf in der Variablenansicht)"
+                },
+                {
+                    "type": "Label",
+                    "caption": "Archiviert werden „Jemand zuhause“, „Person nähert sich“ und je Person: zuhause (Name der Person), „… im WLAN“ und „… im Umfeld“ (Geofence). Das Archiv behält die Werte dauerhaft, „Einträge löschen nach“ gilt dort nicht. Eine einzelne Variable kannst du im Archiv von Hand abschalten, sie bleibt dann aus. Haken aus: Was das Modul eingeschaltet hat, wird nicht weiter mitgeschrieben. Der gemeldete Standort kommt nicht ins Archiv, nur ins Protokoll."
                 },
                 {
                     "type": "NumberSpinner",

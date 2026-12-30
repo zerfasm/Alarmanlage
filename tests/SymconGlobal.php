@@ -4,6 +4,16 @@
  * Modulfunktionen liegen in Symcon im globalen Namensraum (function_exists prüft dort).
  */
 
+// Archiv: merkt sich, welche Variablen mitgeschrieben werden
+final class ArchiveSim
+{
+    public static array $pending = [];
+    public static array $sets = [];
+    public static function on(int $vid): bool { return self::$pending[$vid] ?? false; }
+}
+function AC_GetLoggingStatus($id, $vid) { return ArchiveSim::on($vid); }
+function AC_SetLoggingStatus($id, $vid, $on) { ArchiveSim::$pending[$vid] = $on; ArchiveSim::$sets[] = [$vid, $on]; return true; }
+
 function APRES_GetPersons($id) { return \Sim\Kernel::$modules[$id]->GetPersons(); }
 function APRES_Refresh($id) { return \Sim\Kernel::$modules[$id]->Refresh(); }
 function APRES_MarkForgotten($id) { return \Sim\Kernel::$modules[$id]->MarkForgotten(); }
@@ -156,4 +166,24 @@ function HIKPTZ_FireEvent(int $id, string $kind, string $name, int $preset, bool
     return true;
 }
 function ALARM_CameraExternal($id) { return \Sim\Kernel::$modules[$id]->CameraExternal(); }
+/** Batteriemonitor der Bibliothek Meldezentrale (ab v2.0.3): Zeilen wie MZB_GetBatteries. */
+final class BatterySim
+{
+    public static array $states = [];
+    public static int $calls = 0;
+    public static string $throw = '';
+    public static function reset(array $states): void { self::$states = $states; self::$calls = 0; self::$throw = ''; }
+}
+function MZB_GetBatteries(int $id)
+{
+    BatterySim::$calls++;
+    if (BatterySim::$throw !== '') {
+        throw new \Exception(BatterySim::$throw);
+    }
+    $rows = [];
+    foreach (BatterySim::$states as $serial => $state) {
+        $rows[] = ['serial' => (string) $serial, 'label' => 'Gerät', 'state' => $state, 'lowbat' => $state === 'low'];
+    }
+    return json_encode($rows);
+}
 function ALARM_Doorbell($id, $text) { return \Sim\Kernel::$modules[$id]->Doorbell($text); }
