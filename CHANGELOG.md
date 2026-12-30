@@ -2,6 +2,26 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
+## 2.0.4 – 30.12.2026
+
+Grundlage: 2.0.3.
+
+### Behoben
+- **Bewohner kommt zusammen mit einem Gast nach Hause:** Öffnet ein Gast („Nur Türfreigabe“) die Haustür und kommt das Handy eines Bewohners danach ins WLAN, solange die Türfreigabe läuft (Standard 5 min), wird Abwesend jetzt unscharf. *Warum:* Ohne Gast läuft beim Türöffnen die Eingangsverzögerung, und das Handy entschärft (Haustür + Handy). Die Türfreigabe hat diese Verzögerung übersprungen. Der Bewohner war zuhause, die Anlage blieb scharf, und das nächste Fenster löste Alarm aus.
+
+### Neu
+- **Mitteilung „Noch scharf“:** Ist „Bei Ankunft automatisch entschärfen“ an und kommt zur WLAN-Ankunft eines Bewohners bis zum Ende des Ankunftsfensters keine gültige Geofence-Meldung, kommt eine Mitteilung statt nur eines Protokolleintrags. *Warum:* Sonst merkt niemand, dass die Anlage trotz Anwesenheit scharf ist.
+- **Grund im Protokoll:** „bleibt scharf“ nennt je Person, warum der Geofence nicht zählt: Erkennung „Nur WLAN“, eingetragene Geofence-Variable mit Vorrang, „Geofence nutzen“ aus oder Uhrzeit des letzten Aufrufs. Geo-Aufrufe, die nicht ausgewertet werden, sagen das im Protokoll der Anwesenheit. *Warum:* Bisher sah „Zone betreten“ gültig aus, obwohl der Aufruf nicht zählte.
+
+### Unverändert
+- Nur WLAN ohne geöffnete Haustür entschärft nicht. Urlaub, Nacht, Gastmodus und laufender Alarm: wie bisher. Gäste entschärfen nie.
+
+### Nach dem Update einstellen
+- Nichts. Steht im Protokoll ein Grund, dort nachsehen: Anwesenheit › Personenliste (Spalten „Erkennung“ und Geofence-Variable) oder Geofence-Adresse in der App.
+
+### Geänderte Dateien
+- `Alarmzentrale/module.php`, `Anwesenheit/module.php`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`
+
 ## 2.0.3 – 30.12.2026
 
 Grundlage: 2.0.2.

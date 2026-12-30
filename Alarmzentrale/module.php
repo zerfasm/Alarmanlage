@@ -259,6 +259,7 @@ class Alarmzentrale extends IPSModule
         $this->RegisterAttributeInteger('AlarmEnd', 0);
         $this->RegisterAttributeInteger('PendingArmEnd', 0);
         $this->RegisterAttributeInteger('DoorReleaseUntil', 0);
+        $this->RegisterAttributeBoolean('DoorReleaseUsed', false);
         $this->RegisterAttributeString('MaintMap', '{}');
         $this->RegisterAttributeInteger('InternetFails', 0);
         $this->RegisterAttributeInteger('InternetChecked', 0);
@@ -1313,12 +1314,13 @@ class Alarmzentrale extends IPSModule
             // Ab v1.9.7: Türfreigabe für Gäste. Anlage bleibt scharf, nur die Haustür ist eine Zeit lang frei.
             $until = $this->ReadAttributeInteger('DoorReleaseUntil');
             if ($until > time()) {
+                $this->WriteAttributeBoolean('DoorReleaseUsed', true);
                 $this->AddLog($s['name'] . ' geöffnet: Türfreigabe bis ' . date('H:i', $until) . ', ' . self::STATE_NAMES[$base] . ' bleibt', 'disarm');
                 return;
             }
             $guest = $this->GuestRelease($base);
             if ($guest !== '') {
-                $until = $this->StartDoorRelease();
+                $until = $this->StartDoorRelease(true);
                 $this->AddLog('Türfreigabe durch ' . $guest . ' (zu Gast, WLAN): ' . $s['name'] . ' frei bis ' . date('H:i', $until) . ', ' . self::STATE_NAMES[$base] . ' bleibt', 'disarm');
                 $this->Notify('info', 'Türfreigabe', $guest . ' (zu Gast) hat ' . $s['name'] . ' geöffnet. Anlage bleibt scharf.');
                 return;
@@ -1550,16 +1552,18 @@ class Alarmzentrale extends IPSModule
         $this->StopCountdown();
         $this->StopBlink();
         $this->SetState($from);
-        $until = $this->StartDoorRelease();
+        $until = $this->StartDoorRelease(true);
         $label = $who !== '' ? 'durch ' . $who . ' (zu Gast, ' . $how . ')' : '(' . $how . ')';
         $this->AddLog('Türfreigabe ' . $label . ': Eingangsverzögerung beendet, Haustür frei bis ' . date('H:i', $until) . ', ' . self::STATE_NAMES[$from] . ' bleibt', 'disarm');
         $this->Notify('info', 'Türfreigabe', ($who !== '' ? $who . ' (zu Gast) ist an der Haustür' : 'Haustür freigegeben per ' . $how) . '. Kein Alarm, Anlage bleibt scharf.');
     }
 
-    private function StartDoorRelease(): int
+    /** $opened: Die Haustür ist dabei schon offen gewesen (Ankunft eines Bewohners danach zählt wie Haustür + Handy). */
+    private function StartDoorRelease(bool $opened = false): int
     {
         $until = time() + max(1, $this->Cfg('DoorReleaseMinutes')) * 60;
         $this->WriteAttributeInteger('DoorReleaseUntil', $until);
+        $this->WriteAttributeBoolean('DoorReleaseUsed', $opened);
         return $until;
     }
 
@@ -1767,6 +1771,9 @@ class Alarmzentrale extends IPSModule
      */
     private function AutoDisarmOnArrival(): void
     {
+        if ($this->DisarmAfterDoorRelease()) {
+            return;
+        }
         if (!$this->Cfg('AutoDisarmArrival')) {
             return;
         }
@@ -1803,13 +1810,46 @@ class Alarmzentrale extends IPSModule
         }
         if (count($open) > 0) {
             if ($state === self::S_AWAY) {
-                $this->AddLog(implode(', ', array_keys($open)) . ' im WLAN, aber keine aktuelle Geofence-Meldung „zuhause“: bleibt scharf' . $this->SharedLoginNote(array_keys($open)), 'disarm');
+                $this->AddLog(implode(', ', array_keys($open)) . ' im WLAN, aber keine aktuelle Geofence-Meldung „zuhause“: bleibt scharf. Grund: ' . $this->GeofenceReasons(array_keys($open)) . $this->SharedLoginNote(array_keys($open)), 'disarm');
             }
             // Die Geofence-Meldung kommt oft etwas später als das WLAN: bis zum Ende des Ankunftsfensters nachsehen.
             $this->SetTimerInterval('ArrivalCheck', 5 * 1000);
             return;
         }
         $this->AddLog(implode(', ', $geoOnly) . ' angekommen (nur Geofence): entschärft nicht allein, bleibt scharf', 'disarm');
+    }
+
+    /**
+     * Ab v2.0.4: Ein Gast hat die Haustür geöffnet (Türfreigabe), kurz danach kommt das Handy eines Bewohners ins
+     * WLAN. Ohne Gast liefe jetzt die Eingangsverzögerung und das Handy würde entschärfen (Haustür + Handy).
+     * Die Türfreigabe beendet sie aber, darum gilt dieselbe Regel hier, solange die Freigabe läuft.
+     * Nur Abwesend: nachts, im Urlaub und bei Alarm bleibt alles wie bisher.
+     */
+    private function DisarmAfterDoorRelease(): bool
+    {
+        if ($this->GetVar('Zustand') !== self::S_AWAY || $this->GetVar('Gastmodus')
+            || !$this->ReadAttributeBoolean('DoorReleaseUsed') || $this->ReadAttributeInteger('DoorReleaseUntil') <= time()) {
+            return false;
+        }
+        $who = $this->AuthorizedArrival();
+        if ($who === '') {
+            return false;
+        }
+        $this->EntryAuthorized(self::S_AWAY, $who, 'WLAN, Haustür kurz vorher geöffnet');
+        return true;
+    }
+
+    /** Ab v2.0.4: Namen mit dem Grund, warum der Geofence nicht als Nachweis zählt, z. B. "Frau (Erkennung „Nur WLAN“ …)". */
+    private function GeofenceReasons(array $names): string
+    {
+        $out = [];
+        foreach ($this->GetPersons() as $p) {
+            if (in_array((string) $p['name'], $names, true)) {
+                $note = empty($p['sharedLogin']) ? (string) ($p['geofenceNote'] ?? '') : '';
+                $out[] = $p['name'] . ($note !== '' ? ' (' . $note . ')' : '');
+            }
+        }
+        return implode(', ', $out);
     }
 
     /** Hinweis, wenn die Geofence-Meldung nur mit der alten gemeinsamen Anmeldung kam. */
@@ -1844,7 +1884,12 @@ class Alarmzentrale extends IPSModule
             $this->DisarmOnArrival(implode(', ', $confirmed));
         } elseif (count($open) === 0) {
             $this->SetTimerInterval('ArrivalCheck', 0);
-            $this->AddLog('Ankunftsfenster vorbei, keine Geofence-Meldung „zuhause“ zur WLAN-Ankunft: bleibt scharf', 'disarm');
+            $names = $this->ResidentsHome();
+            $this->AddLog('Ankunftsfenster vorbei, keine Geofence-Meldung „zuhause“ zur WLAN-Ankunft: bleibt scharf' . (count($names) > 0 ? '. Grund: ' . $this->GeofenceReasons($names) : ''), 'disarm');
+            if (count($names) > 0 && $state === self::S_AWAY) {
+                // Ab v2.0.4: Sonst merkt niemand, dass die Anlage trotz Anwesenheit scharf ist, bis ein Fenster Alarm auslöst.
+                $this->Notify('warn', 'Noch scharf', 'Zuhause laut WLAN: ' . implode(', ', $names) . '. Die Anlage ist aber noch ' . self::STATE_NAMES[$state] . ', ein Fenster würde Alarm auslösen. Zum Entschärfen ' . $this->AckHint() . '.', $this->AckTarget());
+            }
         }
     }
 
@@ -1872,6 +1917,18 @@ class Alarmzentrale extends IPSModule
             }
         }
         return [$confirmed, $open, $geoOnly];
+    }
+
+    /** Zur Anwesenheit zählende Personen, deren Handy gerade im WLAN ist. */
+    private function ResidentsHome(): array
+    {
+        $names = [];
+        foreach ($this->GetPersons() as $p) {
+            if (!empty($p['counts']) && empty($p['doorOnly']) && empty($p['forgotten']) && empty($p['geoOnly']) && !empty($p['online'])) {
+                $names[] = (string) $p['name'];
+            }
+        }
+        return $names;
     }
 
     /** Jemand ist gegangen, laut WLAN sind noch andere zuhause: Hinweis für ein vergessenes Handy. */

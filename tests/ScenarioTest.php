@@ -4145,5 +4145,125 @@ $w->alarm->ApplyChanges();
 Kernel::advance(62 * 60);
 check($low('Küche'), 'Feld wieder leer: eigene Prüfung wie bisher');
 
+// ---------------------------------------------------------------- v2.0.4: Bewohner kommt mit einem Gast nach Hause
+scenario('116. Gast öffnet die Haustür, Bewohnerin kommt gleich danach ins WLAN: unscharf (v2.0.4)');
+/** Kellerwohnung: Mutter und Vater wohnen dort, die anderen sind „Nur Türfreigabe“ und im gemeinsamen WLAN. */
+function guestHome(array $mother = [], array $cfg = []): World
+{
+    $w = unifiWorld('2026-12-18 09:00:00', ['Max', 'Frau', 'Sohn', 'Mutter', 'Vater']);
+    Kernel::createInstance(0, 'WebHook Control', '{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}', ['Hooks' => '[]']);
+    $rows = [];
+    foreach (MAC as $n => $mac) {
+        $own = in_array($n, ['Mutter', 'Vater'], true);
+        $rows[] = array_merge(['Name' => $n, 'MAC' => implode(':', str_split($mac, 2)), 'CountsPresence' => $own, 'MayOperate' => $own, 'DoorOnly' => !$own], $n === 'Mutter' ? $mother : []);
+    }
+    $w->pres->_setProperty('Persons', json_encode($rows));
+    $w->pres->ApplyChanges();
+    Kernel::flush();
+    foreach (array_merge(['CfgAutoDisarmArrival' => true, 'CfgDoorReleaseMode' => 1], $cfg) as $k => $v) {
+        $w->alarm->RequestAction($k, $v);
+    }
+    hook($w, [], ['key' => geoKey($w, 'Vater'), 'event' => 'enter'], null);
+    unifiOnline(['Max', 'Frau', 'Sohn']);
+    Kernel::advance(45 * 60);
+    return $w;
+}
+$all = ['Max', 'Frau', 'Sohn', 'Mutter'];
+$alog = function () use (&$w): string { return (string) $w->a('Protokoll'); };
+foreach ([true, false] as $auto) {
+    $w = guestHome(['Detection' => 1], ['CfgAutoDisarmArrival' => $auto]);
+    check($w->state() === 'Abwesend scharf', 'alle Bewohner weg: Abwesend scharf');
+    $w->open('Haustür');
+    check($w->state() === 'Abwesend scharf' && str_contains($alog(), 'Türfreigabe durch'), 'Gast öffnet die Haustür: bleibt scharf');
+    Kernel::advance(60);
+    unifiOnline($all);
+    Kernel::advance(20);
+    check($w->state() === 'Unscharf' && $w->a('Abwesend') === false && str_contains($alog(), 'Unscharf (Mutter (WLAN, Haustür kurz vorher geöffnet))'), 'Bewohnerin kommt während der Türfreigabe ins WLAN: unscharf (Automatik ' . ($auto ? 'an' : 'aus') . ')');
+    unifiOnline(array_merge($all, ['Vater']));
+    Kernel::advance(6 * 60);
+    $w->open('Wohnzimmer');
+    check($w->state() === 'Unscharf', 'Fenster danach geöffnet: kein Alarm');
+}
+$w = guestHome(['Detection' => 1], ['CfgAutoDisarmArrival' => false]);
+unifiOnline($all);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf', 'Haustür blieb zu, nur WLAN: bleibt scharf');
+$w = guestHome(['Detection' => 1], ['CfgAutoDisarmArrival' => false]);
+$w->alarm->ReleaseDoor();
+Kernel::advance(30);
+unifiOnline($all);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf', 'Tür nur per Knopf freigegeben, nicht geöffnet: bleibt scharf');
+$w = guestHome(['Detection' => 1], ['CfgAutoDisarmArrival' => false]);
+$w->open('Haustür');
+Kernel::advance(5 * 60 + 10);
+unifiOnline($all);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf', 'Bewohnerin erst nach Ende der Türfreigabe: bleibt scharf');
+$w = guestHome(['Detection' => 1], ['CfgAutoDisarmArrival' => false]);
+$w->alarm->RequestAction('Gastmodus', true);
+$w->open('Haustür');
+Kernel::advance(30);
+unifiOnline($all);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf', 'Gastmodus an: bleibt scharf');
+$w = guestHome(['Detection' => 1]);
+$w->alarm->RequestAction('Modus', 3);
+Kernel::advance(180);
+$w->open('Haustür');
+Kernel::advance(30);
+unifiOnline($all);
+Kernel::advance(20);
+check($w->state() === 'Urlaub scharf', 'Urlaub: bleibt scharf (' . $w->state() . ')');
+$w = guestHome(['Detection' => 1]);
+$w->open('Haustür');
+unifiOnline(['Max', 'Frau']);
+Kernel::advance(11 * 60);
+$w->close('Haustür');
+$w->open('Haustür');
+unifiOnline(['Max', 'Frau', 'Sohn']);
+Kernel::advance(20);
+check($w->state() === 'Abwesend scharf', 'weiterer Gast kommt: entschärft nicht');
+
+scenario('117. Bleibt trotz Anwesenheit scharf: Protokoll nennt den Grund, Mitteilung (v2.0.4)');
+$w = guestHome(['Detection' => 1]);
+Kernel::$notifications = [];
+unifiOnline($all);
+Kernel::advance(20);
+check(str_contains($alog(), 'bleibt scharf. Grund: Mutter (Erkennung steht auf „Nur WLAN“'), '„Nur WLAN“ als Grund im Protokoll');
+hook($w, [], ['key' => geoKey($w, 'Mutter'), 'event' => 'enter'], null);
+check(str_contains((string) $w->p('Protokoll'), 'Geofence-Aufruf Mutter: Zone betreten. Wird nicht ausgewertet: Erkennung steht auf „Nur WLAN“'), 'Geo-Aufruf sagt, dass er nicht zählt');
+check(!$w->notified('Noch scharf'), 'innerhalb des Ankunftsfensters noch keine Mitteilung');
+Kernel::advance(5 * 60 + 10);
+check($w->notified('Zuhause laut WLAN: Mutter'), 'Fenster vorbei: Mitteilung „Noch scharf“');
+unifiOnline(array_merge($all, ['Vater']));
+Kernel::advance(20);
+check(str_contains($alog(), 'Grund: Vater (letzter Geofence-Aufruf 09:00 „betreten“)'), 'alte Geofence-Meldung mit Uhrzeit im Protokoll');
+$gv = 0;
+$w = guestHome();
+$gv = Kernel::createVariable(0, '', 'Mutter zuhause', VARIABLETYPE_BOOLEAN, false);
+$rows = json_decode(IPS_GetProperty($w->presId, 'Persons'), true);
+foreach ($rows as &$r) {
+    if ($r['Name'] === 'Mutter') {
+        $r['GeofenceID'] = $gv;
+    }
+}
+unset($r);
+$w->pres->_setProperty('Persons', json_encode($rows));
+$w->pres->ApplyChanges();
+unifiOnline($all);
+Kernel::advance(20);
+check(str_contains($alog(), 'Mutter (eingetragene Geofence-Variable #' . $gv . ' hat Vorrang und steht auf „weg“)'), 'stehen gebliebene Geofence-Variable als Grund');
+$w = guestHome();
+Kernel::$notifications = [];
+unifiOnline($all);
+Kernel::advance(20);
+check(str_contains($alog(), 'Mutter (noch nie ein Geofence-Aufruf)'), 'kein Aufruf als Grund');
+hook($w, [], ['key' => geoKey($w, 'Mutter'), 'event' => 'enter'], null);
+Kernel::advance(6);
+check($w->state() === 'Unscharf', 'WLAN mit Geofence, Meldung kommt nach: unscharf wie bisher');
+Kernel::advance(6 * 60);
+check(!$w->notified('Noch scharf'), 'dann keine Mitteilung');
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

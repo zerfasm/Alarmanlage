@@ -410,6 +410,7 @@ Die Tests ersetzen nicht den Probelauf in deinem Haus. Er ist in `INSTALLATION.m
 
 - Eine MAC-Adresse lässt sich fälschen. Ein Handy im WLAN allein beweist also nicht, dass eine berechtigte Person da ist. Was es trotzdem bewirkt:
   - **Öffnen der Haustür kurz nach der WLAN-Ankunft** (oder Ankunft in der Eingangsverzögerung): Aus Abwesend wird ganz entschärft, also auch die Fenster. Nachts wird nur die Haustür freigegeben, im Urlaub nichts.
+  - **Haustür von einem Gast geöffnet, Bewohner kommt während der Türfreigabe ins WLAN** (ab v2.0.4): zählt genauso, Abwesend wird ganz entschärft.
   - **„Kein Haustür-Alarm, wenn schon jemand zuhause ist“** (abschaltbar) verlässt sich ebenfalls auf das WLAN.
   - **Automatisch ohne Türöffnen** entschärft die Anlage ab v1.9.21 nur, wenn zusätzlich eine aktuelle Geofence-Meldung derselben Person vorliegt. Ab Werk ist das aus.
   - Wer mehr Sicherheit will: starkes WLAN-Passwort, Gäste nur ins Gäste-WLAN, bei längerer Abwesenheit den Modus Urlaub nehmen.

@@ -364,7 +364,7 @@ Steht die Anlage auf **Abwesend scharf** und kommt das Handy einer Person mit **
 Entschärft wird **nicht**:
 | Fall | Was passiert |
 | --- | --- |
-| nur WLAN-Ankunft, keine aktuelle Geofence-Meldung (ab v1.9.21) | bleibt scharf, Protokoll „im WLAN, aber keine aktuelle Geofence-Meldung“ |
+| nur WLAN-Ankunft, keine aktuelle Geofence-Meldung (ab v1.9.21) | bleibt scharf, Protokoll „im WLAN, aber keine aktuelle Geofence-Meldung“ mit Grund, nach dem Ankunftsfenster Mitteilung „Noch scharf“ (ab v2.0.4). Ausnahme: Hat ein Gast gerade die Haustür geöffnet, wird entschärft |
 | nur Geofence, auch bei Personen mit „Nur Geofence“ (ab v1.9.21) | bleibt scharf, Protokoll |
 | Urlaub scharf | bleibt scharf, Protokoll + Hinweis „Urlaub bleibt scharf“ |
 | Nacht scharf | nichts (nachts ist ohnehin jemand zuhause) |
@@ -533,6 +533,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 26 | Abwesend scharf, Haustür öffnen, in der Eingangsverzögerung Symcon-Dienst neu starten | Nach dem Start läuft der Countdown mit Restzeit weiter, danach Alarm (oder vorher quittieren) |
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
+
+**Version 2.0.4: Bewohner kommt mit einem Gast nach Hause.** Nach dem Update ist nichts einzustellen. Probe: Keller Abwesend scharf, Max (Gast) öffnet die Kellertür, Mama kommt innerhalb der Türfreigabe ins WLAN: Keller wird unscharf. Bleibt die Anlage nach einer Ankunft scharf, kommt „Noch scharf“ als Mitteilung, und das Protokoll nennt den Grund.
 
 **Version 2.0.3: Batteriemonitor statt eigener Batterieprüfung.** Hilft, wenn „Batterie leer“ kommt, obwohl die CCU nichts meldet. Voraussetzung: Bibliothek „Meldezentrale“ mit einer Instanz „Batteriemonitor“. Nach dem Update:
 
