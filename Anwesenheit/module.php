@@ -1076,15 +1076,30 @@ class Anwesenheit extends IPSModule
 
     /**
      * Geofence der Person: true = zuhause, false = weg, null = unbekannt.
-     * Eingetragene Variable hat Vorrang, sonst der letzte Aufruf des eigenen WebHooks (ab v1.9.3).
+     * Ab v2.0.5 zählt die neuere Angabe: eingetragene Variable (letzte Änderung) oder letzter Aufruf des eigenen
+     * WebHooks. Vorher hatte die Variable immer Vorrang, auch wenn sie seit Tagen stehen geblieben war.
      */
     private function ReadGeofence(array $p): ?bool
     {
         $vid = (int) ($p['geofence'] ?? 0);
-        if ($vid > 0 && IPS_VariableExists($vid)) {
+        if ($this->GeofenceVariableCounts($p)) {
             return (bool) GetValue($vid);
         }
         return $this->HookState((string) $p['mac']);
+    }
+
+    /**
+     * Ab v2.0.5: Zählt die eingetragene Geofence-Variable (true) oder der WebHook (false)? Verglichen wird mit der
+     * letzten ÄNDERUNG der Variable: wird ein alter Wert nur wiederholt geschrieben, ist er nicht neuer.
+     */
+    private function GeofenceVariableCounts(array $p): bool
+    {
+        $vid = (int) ($p['geofence'] ?? 0);
+        if ($vid <= 0 || !IPS_VariableExists($vid)) {
+            return false;
+        }
+        $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
+        return !isset($hook[$p['mac']]) || (int) $hook[$p['mac']][1] < (int) IPS_GetVariable($vid)['VariableChanged'];
     }
 
     /**
@@ -1096,12 +1111,16 @@ class Anwesenheit extends IPSModule
         if ($p['geoOnly'] || $p['detect'] !== 0 || !$this->Cfg('UseGeofence') || $this->ReadGeofence($p) !== true) {
             return 0;
         }
-        if ($p['geofence'] > 0 && IPS_VariableExists($p['geofence'])) {
-            return (int) IPS_GetVariable($p['geofence'])['VariableUpdated'];
+        $since = 0;
+        if ($p['geofence'] > 0 && IPS_VariableExists($p['geofence']) && GetValue($p['geofence'])) {
+            $since = (int) IPS_GetVariable($p['geofence'])['VariableUpdated'];
         }
         $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
         // Eine Meldung mit der alten gemeinsamen Anmeldung beweist nicht, von wem sie kommt.
-        return ($hook[$p['mac']][2] ?? false) === true ? (int) $hook[$p['mac']][1] : 0;
+        if (!empty($hook[$p['mac']][0]) && ($hook[$p['mac']][2] ?? false) === true) {
+            $since = max($since, (int) $hook[$p['mac']][1]);
+        }
+        return $since;
     }
 
     /** Ab v2.0.4: Warum Geofence-Aufrufe dieser Person nicht ausgewertet werden, '' = sie werden ausgewertet. */
@@ -1113,8 +1132,8 @@ class Anwesenheit extends IPSModule
         if (!$p['geoOnly'] && !$this->Cfg('UseGeofence')) {
             return '„Geofence nutzen“ ist aus';
         }
-        if ($p['geofence'] > 0 && IPS_VariableExists($p['geofence'])) {
-            return 'eingetragene Geofence-Variable #' . $p['geofence'] . ' hat Vorrang und steht auf „' . (GetValue($p['geofence']) ? 'zuhause' : 'weg') . '“';
+        if ($this->GeofenceVariableCounts($p)) {
+            return 'es zählt die eingetragene Geofence-Variable #' . $p['geofence'] . ', sie steht auf „' . (GetValue($p['geofence']) ? 'zuhause' : 'weg') . '“';
         }
         return '';
     }
@@ -1137,7 +1156,7 @@ class Anwesenheit extends IPSModule
     private function GeofenceByShared(array $p): bool
     {
         $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
-        return $p['geofence'] <= 0 && !empty($hook[$p['mac']][0]) && ($hook[$p['mac']][2] ?? false) !== true;
+        return !$this->GeofenceVariableCounts($p) && !empty($hook[$p['mac']][0]) && ($hook[$p['mac']][2] ?? false) !== true;
     }
 
     // ---------------------------------------------------------------- Geofence-WebHook (v1.9.3)
@@ -1293,7 +1312,6 @@ class Anwesenheit extends IPSModule
             return;
         }
 
-        $unused = $this->GeofenceUnused($person);
         $first = $this->WithLock('Anwesenheit', function () use ($person, $inside, $personal) {
             $hook = json_decode($this->ReadAttributeString('HookGeo'), true);
             $hook = is_array($hook) ? $hook : [];
@@ -1302,6 +1320,8 @@ class Anwesenheit extends IPSModule
             $this->WriteAttributeString('HookGeo', json_encode($hook));
             return $first;
         });
+        // Erst nach dem Speichern: der gerade eingegangene Aufruf ist neuer als eine eingetragene Variable (ab v2.0.5)
+        $unused = $this->GeofenceUnused($person);
         $this->AddLog('Geofence-Aufruf ' . $person['name'] . ': Zone ' . ($zone !== '' ? '„' . $this->ShortZone($zone) . '“ ' : '') . ($inside ? 'betreten' : 'verlassen') . $this->LocationText($data) . ($unused !== '' ? '. Wird nicht ausgewertet: ' . $unused : ''), 'hook');
         echo 'OK: ' . $person['name'] . ' ' . ($inside ? 'im Umfeld' : 'nicht im Umfeld');
         if ($first) {

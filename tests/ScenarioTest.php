@@ -1880,9 +1880,10 @@ hook($w, ['device' => 'a1b2c3d4e5', 'name' => 'Zuhause']);
 check(str_contains($pl(), 'Betreten/Verlassen nicht erkannt'), 'ohne Richtung: Hinweis im Protokoll');
 $w->pres->RequestAction('CfgLogWlan', false);
 check(str_contains($pl(), 'Geo-Aufruf') && str_contains($pl(), 'Betreten/Verlassen nicht erkannt'), 'Aufrufe stehen auch ohne WLAN-Details im Protokoll');
-// Geofence-Variable hat Vorrang
+// Geofence-Variable ändert sich nach dem letzten Aufruf: sie zählt (ab v2.0.5 die neuere Angabe)
+Kernel::advance(1);
 $geo = geofence($w, ['Max']);
-check($w->p('U' . MAC['Max']) === true, 'eingetragene Variable hat Vorrang vor dem WebHook');
+check($w->p('U' . MAC['Max']) === true, 'neuere Variable zählt vor dem älteren Aufruf');
 // Formular zeigt die Adresse
 $form = json_encode(json_decode($w->pres->GetConfigurationForm(), true), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 check(str_contains($form, '/hook/alarmanlage-geo?key=') && str_contains($form, '&event=enter') && !str_contains($form, '%HOOKURL%'), 'Formular zeigt die Hook-Adresse');
@@ -4253,7 +4254,7 @@ $w->pres->_setProperty('Persons', json_encode($rows));
 $w->pres->ApplyChanges();
 unifiOnline($all);
 Kernel::advance(20);
-check(str_contains($alog(), 'Mutter (eingetragene Geofence-Variable #' . $gv . ' hat Vorrang und steht auf „weg“)'), 'stehen gebliebene Geofence-Variable als Grund');
+check(str_contains($alog(), 'Mutter (es zählt die eingetragene Geofence-Variable #' . $gv . ', sie steht auf „weg“)'), 'stehen gebliebene Geofence-Variable als Grund');
 $w = guestHome();
 Kernel::$notifications = [];
 unifiOnline($all);
@@ -4264,6 +4265,43 @@ Kernel::advance(6);
 check($w->state() === 'Unscharf', 'WLAN mit Geofence, Meldung kommt nach: unscharf wie bisher');
 Kernel::advance(6 * 60);
 check(!$w->notified('Noch scharf'), 'dann keine Mitteilung');
+
+scenario('118. Stehen gebliebene Geofence-Variable: der neuere App-Aufruf zählt (v2.0.5)');
+$w = hookWorld();
+$pl = fn () => (string) $w->p('Protokoll');
+$gv = [];
+$rows = json_decode(IPS_GetProperty($w->presId, 'Persons'), true);
+foreach ($rows as &$r) {
+    if (in_array($r['Name'], ['Max', 'Frau'], true)) {
+        $gv[$r['Name']] = $r['GeofenceID'] = Kernel::createVariable(0, '', $r['Name'] . ' zuhause', VARIABLETYPE_BOOLEAN, true);
+    }
+}
+unset($r);
+$w->pres->_setProperty('Persons', json_encode($rows));
+$w->pres->ApplyChanges();
+Kernel::flush();
+Kernel::advance(60 * 60);
+check($w->p('U' . MAC['Frau']) === true, 'ohne Aufruf zählt die Variable');
+hook($w, [], ['key' => geoKey($w, 'Frau'), 'event' => 'exit'], null);
+check(str_contains($pl(), 'Frau: Geofence „zuhause“ verlassen') && !str_contains($pl(), 'Wird nicht ausgewertet'), 'Aufruf „verlassen“ zählt, obwohl die Variable auf „zuhause“ steht');
+check($w->p('U' . MAC['Frau']) === false, '„im Umfeld“ geht aus');
+SetValue($gv['Frau'], true);
+Kernel::flush();
+check($w->p('U' . MAC['Frau']) === false, 'derselbe alte Wert noch einmal geschrieben zählt nicht als neuer');
+Kernel::advance(107);
+unifiOnline(['Max']);
+Kernel::advance(11 * 60);
+check($w->p('P' . MAC['Frau']) === false && str_contains($pl(), 'Frau gegangen') && str_contains($pl(), 'Karenzzeit 10 min)'), 'gegangen nach der Karenzzeit statt nach 20 min');
+check(!str_contains($pl(), 'Frau: Handy seit'), 'keine Geofence-Überbrückung');
+hook($w, [], ['key' => geoKey($w, 'Frau'), 'event' => 'enter'], null);
+check(str_contains($pl(), 'Frau im Umfeld (Geofence betreten), Ankunft erwartet'), 'Aufruf „betreten“ zählt ebenfalls');
+Kernel::advance(60);
+SetValue($gv['Frau'], false);
+Kernel::flush();
+check($w->p('U' . MAC['Frau']) === false, 'ändert sich die Variable später, zählt wieder sie');
+unifiOnline(['Frau']);
+Kernel::advance(11 * 60);
+check($w->p('P' . MAC['Max']) === true && str_contains($pl(), 'Max: Handy seit'), 'ohne Aufruf überbrückt die Variable wie bisher');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

@@ -44,7 +44,7 @@ Ein Zusatzmodul ist nicht nötig. Die Anwesenheit hat einen eigenen WebHook, und
 
 **Umstellen von v1.9.20 oder älter:** Die bisherige gemeinsame Anmeldung (Benutzer/Passwort, `person=`) geht nach dem Update erst einmal weiter, damit kein Handy ausfällt. Hat dein Passwort weniger als 12 Zeichen, gilt es noch 30 Tage. Stell in dieser Zeit ein Handy nach dem anderen auf seine eigene Adresse um. Das Formular zeigt, wer noch nicht umgestellt ist. Zum Schluss den Haken **„Gemeinsame Anmeldung noch erlauben“** ausschalten.
 
-Alternativ geht weiterhin eine Ja/Nein-Variable aus einem anderen Modul (z. B. OwnTracks), die du bei der Person in „Geofence-Variable“ einträgst. Sie hat Vorrang vor dem WebHook.
+Alternativ geht weiterhin eine Ja/Nein-Variable aus einem anderen Modul (z. B. OwnTracks), die du bei der Person in „Geofence-Variable“ einträgst. Ab v2.0.5 zählt die neuere Angabe: letzter Aufruf der App oder letzte Änderung der Variable. Meldet die App direkt an die Anwesenheit, lass die Spalte leer.
 
 ## 3b. Anreise-Zone: „Person nähert sich“, z. B. Heizung vorheizen (ab v1.9.11)
 
@@ -533,6 +533,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 26 | Abwesend scharf, Haustür öffnen, in der Eingangsverzögerung Symcon-Dienst neu starten | Nach dem Start läuft der Countdown mit Restzeit weiter, danach Alarm (oder vorher quittieren) |
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
+
+**Version 2.0.5: Gehen wird trotz alter Geofence-Variable erkannt.** Nach dem Update ist nichts einzustellen. Empfohlen: Anwesenheit › Personenliste › Spalte „Geofence-Variable“ bei allen leeren, deren App direkt an die Anwesenheit meldet. Probe: weggehen, nach „Zone verlassen“ und WLAN weg steht nach der Karenzzeit „gegangen“ im Protokoll, ohne „Geofence meldet zuhause“.
 
 **Version 2.0.4: Bewohner kommt mit einem Gast nach Hause.** Nach dem Update ist nichts einzustellen. Probe: Keller Abwesend scharf, Max (Gast) öffnet die Kellertür, Mama kommt innerhalb der Türfreigabe ins WLAN: Keller wird unscharf. Bleibt die Anlage nach einer Ankunft scharf, kommt „Noch scharf“ als Mitteilung, und das Protokoll nennt den Grund.
 

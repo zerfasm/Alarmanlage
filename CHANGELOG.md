@@ -2,6 +2,22 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
+## 2.0.5 – 30.12.2026
+
+Grundlage: 2.0.4.
+
+### Behoben
+- **„Zone verlassen“ zählte nicht, wenn bei der Person noch eine Geofence-Variable eingetragen war:** Ab jetzt zählt die neuere Angabe, also der letzte Aufruf der App oder die letzte Änderung der Variable. *Warum:* Die Variable hatte immer Vorrang. Blieb sie auf „zuhause“ stehen, wurde der Aufruf „verlassen“ nur protokolliert, und die Person galt bis zum Ende der Geofence-Überbrückung (Standard 20 min) statt nur bis zum Ende der Karenzzeit als zuhause. Ebenso zählte „betreten“ nicht.
+
+### Unverändert
+- Karenzzeit, Überbrückung und Ankunft nur über das WLAN. Personen ohne Geofence-Variable oder ohne App-Aufrufe: wie bisher. Wird ein alter Wert nur erneut in die Variable geschrieben, gilt er nicht als neuer.
+
+### Nach dem Update einstellen
+- Nichts. Empfohlen: Anwesenheit › Personenliste › Spalte „Geofence-Variable“ leeren, wenn die App direkt an die Anwesenheit meldet.
+
+### Geänderte Dateien
+- `Anwesenheit/module.php`, `Anwesenheit/form.json`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`
+
 ## 2.0.4 – 30.12.2026
 
 Grundlage: 2.0.3.
