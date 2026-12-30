@@ -2,6 +2,19 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
+## 2.0.10 – 30.12.2026
+
+Grundlage: 2.0.9.
+
+### Behoben
+- **Hinweis zur Geofence-Adresse der zweiten Wohnung** kam bei jedem Übernehmen und jedem Update. Er steht jetzt nur noch beim ersten Einrichten oder bei einer Änderung im Protokoll. *Warum:* Eine eigene Adresse je Wohnung ist gewollt und kein Problem.
+
+### Nach dem Update einstellen
+- Nichts.
+
+### Geänderte Dateien
+- `Anwesenheit/module.php`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`
+
 ## 2.0.9 – 30.12.2026
 
 Grundlage: 2.0.8.

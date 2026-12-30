@@ -1313,7 +1313,10 @@ class Anwesenheit extends IPSModule
             if ($wanted === '/hook/alarmanlage-geo' && !$taken($wanted . '-' . $this->InstanceID)) {
                 // Standardname: zweite Wohnung bekommt automatisch eine eigene Adresse
                 $wanted .= '-' . $this->InstanceID;
-                $this->AddLog('Geofence-Adresse /hook/alarmanlage-geo gehört schon Instanz #' . $owner . ' (andere Wohnung). Diese Anwesenheit nutzt ' . $wanted, 'info');
+                // Ab v2.0.10 nur beim ersten Mal bzw. bei einer Änderung, nicht bei jedem Übernehmen
+                if ($this->ReadAttributeString('HookRegistered') !== $wanted) {
+                    $this->AddLog('Geofence-Adresse /hook/alarmanlage-geo gehört schon Instanz #' . $owner . ' (andere Wohnung). Diese Anwesenheit nutzt ' . $wanted, 'info');
+                }
             } else {
                 $this->LogMessage('WebHook ' . $wanted . ' gehört schon Objekt ' . $owner . ', bitte anderen Namen wählen', KL_WARNING);
                 $this->AddLog('Geofence-Adresse ' . $wanted . ' gehört schon Instanz #' . $owner . ', bitte unter Geofence einen anderen Namen wählen', 'fault');

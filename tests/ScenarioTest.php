@@ -2345,6 +2345,9 @@ $hooks = json_decode(IPS_GetProperty($wh, 'Hooks'), true);
 check(count($hooks) === 2 && $hooks[0] === ['Hook' => '/hook/alarmanlage-geo', 'TargetID' => $w->presId] && $hooks[1] === ['Hook' => '/hook/alarmanlage-geo-' . $k->presId, 'TargetID' => $k->presId], 'Geofence: Keller bekommt automatisch /hook/alarmanlage-geo-' . $k->presId);
 check(str_contains(json_encode(json_decode((string) $k->pres->GetConfigurationForm(), true), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), '/hook/alarmanlage-geo-' . $k->presId), 'Formular zeigt die Adresse der zweiten Wohnung');
 $k->pres->ApplyChanges();
+$k->pres->ApplyChanges();
+check(substr_count((string) GetValue(IPS_GetObjectIDByIdent('Protokoll', $k->presId)), 'andere Wohnung). Diese Anwesenheit nutzt') === 1, 'Hinweis dazu nur einmal, nicht bei jedem Übernehmen');
+$k->pres->ApplyChanges();
 check(count(json_decode(IPS_GetProperty($wh, 'Hooks'), true)) === 2, 'erneutes Speichern: kein doppelter Eintrag');
 // Mutter/Vater stehen in der Welt auch in der EG-Anwesenheit, beide "darf bedienen"
 check(str_contains($k->pres->_value('Protokoll'), 'Vater steht in dieser Anwesenheit') && str_contains($k->pres->_value('Protokoll'), 'blockiert dann in beiden Wohnungen'), 'Person in beiden Wohnungen mit „darf bedienen“: Hinweis im Protokoll');
