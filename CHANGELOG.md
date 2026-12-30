@@ -2,6 +2,21 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
+## 2.0.11 – 30.12.2026
+
+Grundlage: 2.0.10.
+
+### Geändert
+- **Kamera nur bei Meldern mit Preset:** Ein Melder löst Bilder, Aufnahmen und Telegram-Bilder nur noch aus, wenn sein Kamera-Preset größer als 0 ist, bei Alarm und beim normalen Öffnen. *Warum:* Eine Garage mit Haken „Verzögert“ und Preset 0 machte bei jedem Öffnen Haustür-Bilder, obwohl die Kamera sie nicht sieht.
+- „Bilder bei Alarm“ auf „Nein“ schaltet die Kamera trotz Preset ab, jetzt auch beim Öffnen. „Automatisch“ und „Ja“ wirken gleich.
+- Eingangsverzögerung, Alarm, Mitteilungen, Alarmanruf und Klingel bleiben unverändert.
+
+### Nach dem Update einstellen
+- Prüfen, dass alle Melder, die die Kamera sieht, ein Kamera-Preset größer als 0 haben, auch die Haustür.
+
+### Geänderte Dateien
+- `Alarmzentrale/module.php`, `Alarmzentrale/form.json`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`
+
 ## 2.0.10 – 30.12.2026
 
 Grundlage: 2.0.9.

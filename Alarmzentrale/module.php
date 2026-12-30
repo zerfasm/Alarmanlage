@@ -1265,7 +1265,8 @@ class Alarmzentrale extends IPSModule
             // Nur solange scharf (auch Ausgangs-/Eingangsverzögerung und Alarm), sonst wird das Protokoll voll.
             $this->AddLog($s['name'] . ($open ? ' geöffnet' : ' geschlossen') . ' (' . self::STATE_NAMES[$current] . ')', 'sensor');
         }
-        if ($open && $s['delayed']) {
+        // Ab v2.0.11 nur mit Kamera-Preset (z. B. nicht bei einer Garage, die verzögert ist, aber nicht im Blick der Kamera).
+        if ($open && $s['delayed'] && $this->CameraSees($s)) {
             // Haustür: Das Hikvision-Modul legt (wenn dort eingeschaltet) immer Bilder im Ordner ab, unabhängig vom Modus.
             $this->Camera('archive', $s['name'] . ' geöffnet', $s['preset'], $s['name']);
         }
@@ -1317,7 +1318,7 @@ class Alarmzentrale extends IPSModule
             if ($state === self::S_ENTRY) {
                 return;
             }
-            if (in_array($base, [self::S_AWAY, self::S_VACATION], true)) {
+            if ($this->CameraSees($s) && in_array($base, [self::S_AWAY, self::S_VACATION], true)) {
                 $this->Camera('door', $s['name'] . ' geöffnet (' . self::STATE_NAMES[$base] . '), ' . date('H:i'), $s['preset'], $s['name']);
             }
             if ($base !== self::S_VACATION) {
@@ -3307,24 +3308,29 @@ class Alarmzentrale extends IPSModule
     }
 
     /**
-     * Ab v1.9.15: Bilder bei Alarm nur, wenn die Kamera den auslösenden Melder sieht. Spalte "Bilder bei Alarm":
-     * 0 = automatisch (Melder mit Kamera-Preset oder Haken "Verzögert", also die Haustür), 1 = immer, 2 = nie.
+     * Ab v2.0.11: Nur Melder mit Kamera-Preset lösen die Kamera aus (Bilder und Aufnahme, bei Alarm und beim Öffnen).
+     * Preset 0 = die Kamera sieht ihn nicht. Spalte "Bilder bei Alarm" auf Nein (2) schaltet sie trotz Preset ab.
      */
+    private function CameraSees(array $s): bool
+    {
+        return $s['preset'] > 0 && $s['camera'] !== 2;
+    }
+
+    /** Bilder und Aufnahme bei Alarm (auch Sabotage), wenn die Kamera den auslösenden Melder sieht. */
     private function AlarmPictures(string $name, int $vid, string $caption): void
     {
         foreach ($this->GetSensors() as $s) {
             if ($s['vid'] !== $vid) {
                 continue;
             }
-            if ($s['camera'] === 1 || ($s['camera'] !== 2 && ($s['preset'] > 0 || $s['delayed']))) {
+            if ($this->CameraSees($s)) {
                 $this->Camera('alarm', $caption, $s['preset'], $s['name']);
             } elseif ($this->CameraIsExternal()) {
-                $this->AddLog('Keine Kamerabilder: ' . $name . ' ist nicht im Blick der Kamera (Melder, Spalte "Bilder bei Alarm")', 'camera');
+                $this->AddLog('Keine Kamerabilder: ' . $name . ' ist nicht im Blick der Kamera (Melder: Kamera-Preset 0 oder "Bilder bei Alarm" auf Nein)', 'camera');
             }
             return;
         }
-        // Melder nicht mehr in der Liste (z. B. während der Eingangsverzögerung geändert): lieber Bilder als keine.
-        $this->Camera('alarm', $caption, 0, $name);
+        $this->SendDebug('Kamera', $name . ' steht nicht mehr in der Melderliste, keine Bilder', 0);
     }
 
     // ---------------------------------------------------------------- Externe Kamera (Modul "HikvisionPTZ", ab v1.9.17)

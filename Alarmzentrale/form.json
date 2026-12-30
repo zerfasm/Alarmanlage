@@ -178,7 +178,7 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Variable STATE des Fensterkontakts wählen. Rollladen: optional die Variable LEVEL des Rollladenaktors. Ist der Rollladen nachts auf Schlitz oder tiefer (Schwellwert unter Zeiten), löst dieses Fenster keinen Alarm aus. Bilder bei Alarm: Automatisch heißt, nur Melder mit Kamera-Preset und die Haustür (Verzögert) lösen Kamerabilder aus."
+                    "caption": "Variable STATE des Fensterkontakts wählen. Rollladen: optional die Variable LEVEL des Rollladenaktors. Ist der Rollladen nachts auf Schlitz oder tiefer (Schwellwert unter Zeiten), löst dieses Fenster keinen Alarm aus. Kamera-Preset: Nur Melder mit einem Preset größer als 0 lösen Bilder und Aufnahmen aus, bei Alarm und beim Öffnen. Bei 0 bleibt die Kamera still, der Alarm selbst läuft normal. Bilder bei Alarm auf Nein schaltet die Kamera trotz Preset ab."
                 },
                 {
                     "type": "List",
@@ -284,7 +284,7 @@
                                         "value": 0
                                     },
                                     {
-                                        "caption": "Ja, Kamera sieht ihn",
+                                        "caption": "Ja (nur mit Kamera-Preset)",
                                         "value": 1
                                     },
                                     {

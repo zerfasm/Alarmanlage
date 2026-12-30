@@ -798,8 +798,8 @@ function cameraWorld(string $start, array $props = [], array $home = ['Max', 'Fr
     foreach (array_merge(['CameraSource' => 1, 'CameraExternal' => $w->hik], $props) as $k => $v) {
         $w->alarm->_setProperty($k, $v);
     }
-    // Die Test-Kamera sieht die Küche (Spalte "Bilder bei Alarm" = Ja, ab v1.9.15).
-    sensorRows($w, fn ($row) => $row['Name'] === 'Küche' ? ['Camera' => 1] : []);
+    // Die Test-Kamera sieht die Küche (Preset 4, ab v2.0.11 nötig).
+    sensorRows($w, fn ($row) => $row['Name'] === 'Küche' ? ['Preset' => 4] : []);
     return $w;
 }
 
@@ -3093,10 +3093,10 @@ Kernel::advance(120);
 Kernel::$http = [];
 $w->open('Haustür');
 Kernel::advance(300);
-check(str_contains($w->a('Ausloesegrund'), 'Haustür') && count(telegramPhotos()) === 1, 'Haustür ohne Preset: Bild bei Alarm');
+check(str_contains($w->a('Ausloesegrund'), 'Haustür') && telegramPhotos() === [], 'Haustür ohne Preset: Alarm, aber kein Bild (v2.0.11)');
 $w->close('Haustür');
 sensorRows($w, fn ($row) => ['Camera' => ['Küche' => 1, 'Wohnzimmer' => 2][$row['Name']] ?? 0]);
-check(array_slice($trigger('Küche'), 0, 2) === [true, 1], 'Spalte „Ja“: Bild auch ohne Preset');
+check($trigger('Küche') === [true, 0, 0], 'Spalte „Ja“ ohne Preset: kein Bild (v2.0.11)');
 check($trigger('Wohnzimmer') === [true, 0, 0], 'Spalte „Nein“: kein Bild trotz Preset');
 // Sabotage richtet sich nach demselben Melder
 sensorRows($w, fn ($row) => ['Camera' => 0]);
@@ -4457,6 +4457,34 @@ unifiOnline(['Max', 'Frau']);
 $w->pres->RequestAction('CfgGeofenceBridge', 0);
 Kernel::advance(15 * 60);
 check($um() === false && $da() === true, 'Überbrückung unbegrenzt: keine Rücknahme');
+
+scenario('122. Verzögerter Melder ohne Preset (z. B. Garage): keine Kamera, Alarm bleibt (v2.0.11)');
+foreach ([[0, 0, false], [0, 1, false], [0, 2, false], [2, 0, true], [2, 1, true], [2, 2, false]] as [$preset, $value, $on]) {
+    $label = 'Preset ' . $preset . ', ' . ['Automatisch', 'Ja', 'Nein'][$value];
+    [$w, $hik] = externalWorld('2026-12-30 13:27:00');
+    sensorRows($w, fn ($row) => $row['Name'] === 'Haustür' ? ['Camera' => $value, 'Preset' => $preset] : []);
+    $w->alarm->RequestAction('CfgSuppressIfPresent', false);
+    $w->alarm->RequestAction('CfgCameraDoor', 2);
+    $off = !$on;
+    hikCalls();
+    Kernel::$http = [];
+    $w->open('Haustür');
+    Kernel::advance(5);
+    $w->close('Haustür');
+    check(count(hikCalls()) === ($off ? 0 : 1) && telegramPhotos() === [], $label . ', unscharf geöffnet: ' . ($off ? 'Kamera bleibt still' : 'Bilder wie bisher'));
+    $w->alarm->RequestAction('Modus', 1);
+    Kernel::advance(70);
+    hikCalls();
+    Kernel::$http = [];
+    $w->open('Haustür');
+    Kernel::advance(5);
+    check($w->state() === 'Eingangsverzögerung', $label . ', Abwesend: Eingangsverzögerung läuft wie bisher');
+    check(count(hikCalls()) === ($off ? 0 : 1) && (count(telegramPhotos()) > 0) === !$off, $label . ', Abwesend geöffnet: ' . ($off ? 'keine Bilder, kein Telegram-Bild' : 'Bilder und Telegram'));
+    Kernel::$http = [];
+    Kernel::advance(40);
+    check($w->state() === 'Alarm' && $w->notified('ALARM') && count(hikCalls()) === ($off ? 0 : 1), $label . ', danach Alarm' . ($off ? ' ohne Kamera' : ' mit Aufnahme'));
+    $w->close('Haustür');
+}
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);
