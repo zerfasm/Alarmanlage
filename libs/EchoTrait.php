@@ -209,7 +209,7 @@ trait EchoTrait
      * Ab v1.9.6: Zwei Wohnungen mit demselben Echo sollen sich nicht ins Wort fallen. Spricht der Echo laut
      * Schätzung noch (ca. 3 s plus 0,08 s je Zeichen), wartet die Ansage höchstens $maxWait Sekunden.
      *
-     * Ab v2.0.11 Rückgabe: true, wenn der Echo trotzdem noch spricht oder gerade eine vorübergehende Lautstärke hat.
+     * Ab v2.0.11 Rückgabe: true, wenn der Echo trotzdem noch mit eigener Lautstärke spricht oder gerade eine vorübergehende Lautstärke hat.
      * Dann darf Echo Remote die Lautstärke nicht selbst zurückstellen (es würde die erhöhte als „alt“ lesen).
      */
     protected function EchoWaitTurn(int $device, string $text, int $maxWait): bool
@@ -223,7 +223,8 @@ trait EchoTrait
             $wait = $other && $busy <= $maxWait ? $busy : 0;
             $map[$key]['speaker'] = $this->InstanceID;
             $map[$key]['speakUntil'] = time() + $wait + self::EchoSeconds($text);
-            return [$wait, $busy > $wait || ($map[$key]['volume'] ?? null) !== null];
+            // Nur eine Ansage mit eigener Lautstärke stört, sonst ist die gelesene Lautstärke die richtige.
+            return [$wait, ($busy > $wait && ($map[$key]['raised'] ?? true)) || ($map[$key]['volume'] ?? null) !== null];
         });
         if ($wait > 0) {
             $this->SendDebug('Ansage', 'Echo ' . $device . ' spricht noch, warte ' . $wait . ' s', 0);
@@ -233,12 +234,13 @@ trait EchoTrait
     }
 
     /** Ab v2.0.11: nach der Anfrage festhalten, bis wann die Echos sprechen (die Anfrage selbst kann einige Sekunden dauern). */
-    protected function EchoSpoken(array $devices, string $text, bool $ok): void
+    protected function EchoSpoken(array $devices, string $text, bool $ok, bool $raised): void
     {
-        $this->EchoShared(function (array &$map) use ($devices, $text, $ok) {
+        $this->EchoShared(function (array &$map) use ($devices, $text, $ok, $raised) {
             foreach ($devices as $device) {
                 if (isset($map[(string) $device])) {
                     $map[(string) $device]['speakUntil'] = $ok ? time() + self::EchoSeconds($text) : 0;
+                    $map[(string) $device]['raised'] = $raised;
                 }
             }
             return null;

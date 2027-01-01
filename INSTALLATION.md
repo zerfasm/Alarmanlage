@@ -220,7 +220,7 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
 - **Bilder bei Alarm (ab v1.9.15):** Spalte daneben. „Automatisch“ = Bilder nur bei Meldern mit Kamera-Preset und bei der Haustür (Verzögert). Fenster, die die Kamera nicht sieht (z. B. Kind), lässt du auf Preset 0. „Ja“ = immer Bilder (z. B. feste Kamera ohne Presets), „Nein“ = nie.
 - **Verknüpfungen:** Kameraanbindung und Kamera auswählen (siehe „Kamera über das Hikvision-Modul“).
 - **Melder:** Sabotage, Batterie und Funkverbindung überwachen, „Sabotage löst immer Alarm aus“ und „Beim Scharfschalten warnen“ sind standardmäßig an. „Batterie leer“ kommt ab v1.9.13 erst, wenn die Batterie 60 Minuten ununterbrochen leer meldet (einstellbar, 0 = sofort).
-- **Alexa-Ansagen (optional):** die Echo-Instanzen aus Echo Remote 2 eintragen, auf denen angesagt werden soll (z. B. Flur und Wohnzimmer, besser nicht das Schlafzimmer). Lautstärke und Alarm-Lautstärke einstellen, Texte bei Bedarf anpassen, dann **Ansage testen** drücken.
+- **Alexa-Ansagen (optional):** die Echo-Instanzen aus Echo Remote 2 eintragen, auf denen angesagt werden soll (z. B. Flur und Wohnzimmer, besser nicht das Schlafzimmer). Lautstärke einmal am Echo oder in der Alexa-App einstellen, Texte bei Bedarf anpassen, dann **Ansage testen** drücken.
 
 ## 4a. Alexa-Sprachsteuerung (ab v1.9.2)
 
@@ -520,7 +520,7 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 13 | In der App Einstellungen › Scharfschalten › „Eingangsverzögerung“ auf 10 s, Nacht, Haustür öffnen | Alarm nach 10 s |
 | 14 | Jahreszeit auf Winter, Nacht, Schlafzimmer-Rollladen auf Schlitz, Fenster öffnen | Alarm (Ausnahme gilt nur in den erlaubten Jahreszeiten) |
 | 15 | Urlaubsvariable auf `true`, alle gehen | Urlaub scharf statt Abwesend |
-| 16 | Alarmzentrale: Knopf „Ansage testen“ | Echos sagen „Test der Alarmanlage“, Lautstärke danach wieder wie vorher |
+| 16 | Alarmzentrale: Knopf „Ansage testen“ | Echos sagen „Test der Alarmanlage“ in der am Echo eingestellten Lautstärke |
 | 17 | App: Modus Abwesend | Ansage „wird in 60 Sekunden scharf“, nach Ablauf „ist scharf, Modus Abwesend“ |
 | 18 | Simulation: Beginn testweise auf jetzt, Musik und Hund an | Musik startet nach einigen Minuten, ab und zu bellt ein Echo; beim Stoppen Musik aus |
 | 19 | Klingel: Knopf „Klingeln testen“ drücken | Klingel-Bilder kommen in Telegram an |
@@ -533,6 +533,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 26 | Abwesend scharf, Haustür öffnen, in der Eingangsverzögerung Symcon-Dienst neu starten | Nach dem Start läuft der Countdown mit Restzeit weiter, danach Alarm (oder vorher quittieren) |
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
+
+**Version 2.0.12: Ansagen ohne Lautstärke-Befehle.** Nach dem Update die Lautstärke an jedem Ansage-Echo einmal einstellen (am Gerät oder in der Alexa-App). Sie gilt dann auch für die Alarm-Ansage. Soll der Alarm lauter sein: Alarmzentrale › Alexa-Ansagen › „Lautstärke mitschicken“ auf „Nur bei Alarm“.
 
 **Version 2.0.11: Alexa-Ansagen mit weniger Anfragen an Amazon.** Nach dem Update ist nichts einzustellen. Alle Ansage-Echos bekommen die Ansage in einer gemeinsamen Anfrage. Lehnt Amazon trotzdem ab („429“), steht im Protokoll „verschoben, neuer Versuch in … s“. Kommt das weiter oft vor: eigene Skripte und Ereignisse prüfen, die Echo Remote nutzen, sie zählen für dasselbe Amazon-Konto mit.
 

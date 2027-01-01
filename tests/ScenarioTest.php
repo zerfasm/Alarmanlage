@@ -629,6 +629,7 @@ check(count(Kernel::$echo) === 0, 'kein Echo-Aufruf bei eigenem Skript');
 scenario('28. Alexa sagt Scharf, Unscharf, Countdown und Alarm an');
 $w = new World('2026-12-07 10:00:00', ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false]);
 $flur = echoDevice('Echo Flur', 30);
+$w->alarm->_setProperty('AnnounceSendVolume', 2);
 $w->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'Flur', 'InstanceID' => $flur]]));
 $w->alarm->ApplyChanges();
 $w->alarm->RequestAction('Modus', 1);
@@ -2266,6 +2267,8 @@ $w->alarm->ApplyChanges();
 scenario('82. Zwei Wohnungen: Ansagen getrennt oder gemeinsam auf demselben Echo (v1.9.6)');
 $w = new World('2026-12-18 10:00:00', ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false, 'MessageLabel' => 'Erdgeschoss']);
 $k = new Keller($w, ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false]);
+$w->alarm->_setProperty('AnnounceSendVolume', 2);
+$k->alarm->_setProperty('AnnounceSendVolume', 2);
 $eg = echoDevice('Echo EG', 30);
 $kg = echoDevice('Echo KG', 25);
 $w->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'EG', 'InstanceID' => $eg]]));
@@ -4459,7 +4462,7 @@ check($um() === false && $da() === true, 'Überbrückung unbegrenzt: keine Rück
 
 scenario('122. Alexa: wenige Anfragen an Amazon, 429 wird abgefangen und wiederholt (v2.0.11)');
 $echoWorld = function (array $props = []) {
-    $w = new World('2027-01-01 10:00:00', ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false] + $props);
+    $w = new World('2027-01-01 10:00:00', ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false] + $props + ['AnnounceSendVolume' => 2]);
     $ids = [echoDevice('Echo A', 30), echoDevice('Echo B', 25), echoDevice('Echo C', 20)];
     foreach ($ids as $id) {
         Kernel::$objects[$id]['parentIO'] = 4711;
@@ -4564,6 +4567,36 @@ $w->alarm->RequestAction('Modus', 2);
 check(count(Kernel::$echo) === 2, 'zwei Echo-IO: je eine Anfrage');
 restore_error_handler();
 check($warnings === [], 'keine PHP-Warnung gelangt ins Meldungsfenster');
+
+scenario('123. Ansagen ohne Lautstärke-Befehle (Standard ab v2.0.12)');
+foreach ([0 => 'TextToSpeechEx', 1 => 'AnnouncementEx'] as $type => $function) {
+    [$w, $ids] = $echoWorld(['AnnounceSendVolume' => 0, 'AnnounceType' => $type]);
+    $w->alarm->RequestAction('Modus', 2);
+    Kernel::advance(3);
+    $w->open('Küche');
+    Kernel::advance(3);
+    $w->alarm->RequestAction('Modus', 0);
+    Kernel::advance(120);
+    check(count(Kernel::$echo) === 3 && count(echoCalls($function)) === 3, $function . ': scharf, Alarm, unscharf = drei Anfragen, auch wenn sie sich überschneiden');
+    check(count(echoCalls('SetVolume')) === 0 && count(echoCalls('volume=4')) + count(echoCalls('volume=8')) === 0, 'kein Lautstärke-Befehl, auch nicht bei Alarm');
+}
+$w = new World('2027-01-01 10:00:00');
+check((fn () => $this->ReadPropertyInteger('AnnounceSendVolume'))->call($w->alarm) === 0, 'Standard ist nie');
+$hidden = function (string $ident) use (&$w) { return IPS_GetObject($w->alarm->GetVariableID($ident))['ObjectIsHidden']; };
+check($hidden('CfgAnnounceVolume') && $hidden('CfgAnnounceAlarmVolume') && $hidden('CfgAnnounceRestore') && !$hidden('CfgAnnounceEnabled'), 'wirkungslose Regler ausgeblendet');
+$w->alarm->_setProperty('AnnounceSendVolume', 2);
+$w->alarm->ApplyChanges();
+check(!$hidden('CfgAnnounceVolume') && !$hidden('CfgAnnounceAlarmVolume'), 'Haken an: Regler wieder da');
+
+[$w, $ids] = $echoWorld(['AnnounceSendVolume' => 1]);
+$w->alarm->RequestAction('Modus', 2);
+Kernel::advance(2);
+$w->open('Küche');
+Kernel::advance(60);
+$w->alarm->RequestAction('Modus', 0);
+Kernel::advance(60);
+check(count(Kernel::$echo) === 3 && count(echoCalls('volume=80')) === 1 && count(echoCalls('volume=-')) === 2, 'Nur bei Alarm: Alarm laut in einer Anfrage, auch kurz nach „ist scharf“, sonst nur Text');
+check(!$hidden('CfgAnnounceAlarmVolume') && $hidden('CfgAnnounceVolume'), 'Nur bei Alarm: nur der Alarm-Regler sichtbar');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

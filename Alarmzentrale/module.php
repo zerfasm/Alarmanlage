@@ -217,6 +217,8 @@ class Alarmzentrale extends IPSModule
         $this->RegisterPropertyInteger('AnnounceType', 0);
         $this->RegisterPropertyInteger('AnnounceScript', 0);
         $this->RegisterPropertyBoolean('AnnounceEnabled', true);
+        // Ab v2.0.12: Lautstärke mitschicken: 0 nie (einmal am Echo einstellen), 1 nur bei Alarm, 2 bei jeder Ansage
+        $this->RegisterPropertyInteger('AnnounceSendVolume', 0);
         $this->RegisterPropertyInteger('AnnounceVolume', 40);
         $this->RegisterPropertyInteger('AnnounceAlarmVolume', 80);
         $this->RegisterPropertyInteger('AnnounceRestore', 20);
@@ -305,6 +307,7 @@ class Alarmzentrale extends IPSModule
             $this->ArrangeFolders($this->ReadPropertyBoolean('UseFolders'), $this->ReadPropertyBoolean('ShowSettings'));
             $this->FolderLayoutDone($layout);
         }
+        $this->ShowVolumeSettings();
         $this->MigrateConsoleSettings();
 
         foreach ($this->GetMessageList() as $sender => $messages) {
@@ -3201,6 +3204,9 @@ class Alarmzentrale extends IPSModule
         if (count($only) > 0) {
             $devices = array_values(array_intersect($devices, $only));
         }
+        if ($this->ReadPropertyInteger('AnnounceSendVolume') < ($event === 'Alarm' ? 1 : 2)) {
+            $volume = 0; // keine Lautstärke-Befehle, der Echo spricht so laut, wie er eingestellt ist
+        }
         $gong = $this->ReadPropertyInteger('AnnounceType') === 1;
         $restore = $this->Cfg('AnnounceRestore');
         $name = fn (int $id) => IPS_GetName($id);
@@ -3223,7 +3229,7 @@ class Alarmzentrale extends IPSModule
                 }
             }
             $ok = $this->EchoCall($gong ? 'AnnouncementEx' : 'TextToSpeechEx', $group[0], $text, $group, $options);
-            $this->EchoSpoken($group, $text, $ok);
+            $this->EchoSpoken($group, $text, $ok, $volume > 0);
             $names = implode(', ', array_map($name, $group));
             if ($ok) {
                 $done[] = $names;
@@ -3250,6 +3256,20 @@ class Alarmzentrale extends IPSModule
             $this->AddLog('Ansage fehlgeschlagen auf ' . implode(', ', $failed) . ' (Echo Remote)', 'fault');
         }
         return count($done) > 0;
+    }
+
+    /** Ab v2.0.12: Lautstärke-Regler nur zeigen, wenn die Lautstärke mitgeschickt wird; sonst bewirken sie nichts. */
+    private function ShowVolumeSettings(): void
+    {
+        $mode = $this->ReadPropertyInteger('AnnounceSendVolume');
+        $visible = $this->ReadPropertyBoolean('UseFolders') || $this->ReadPropertyBoolean('ShowSettings');
+        foreach (['CfgAnnounceVolume' => 2, 'CfgAnnounceAlarmVolume' => 1, 'CfgAnnounceRestore' => 1] as $ident => $needed) {
+            $vid = $this->FindVar($ident);
+            $show = $visible && $mode >= $needed;
+            if ($vid > 0 && IPS_GetObject($vid)['ObjectIsHidden'] === $show) {
+                IPS_SetHidden($vid, !$show);
+            }
+        }
     }
 
     /** Ab v2.0.11: Ansage für später vormerken. Rückgabe: Wartezeit in Sekunden, 0 = kein weiterer Versuch. */

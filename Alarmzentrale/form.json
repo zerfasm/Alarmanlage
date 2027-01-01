@@ -1011,7 +1011,7 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Alexa sagt Moduswechsel, Scharf/Unscharf, Countdown und Alarm an. Alle Echos bekommen die Ansage in einer gemeinsamen Anfrage. Lautstärke wird kurz gesetzt und danach zurückgestellt. Lehnt Amazon wegen zu vieler Anfragen ab (429), wird die Ansage kurz darauf wiederholt. Platzhalter: {modus}, {sekunden}, {melder}, {zeit}, {wohnung}."
+                    "caption": "Alexa sagt Moduswechsel, Scharf/Unscharf, Countdown und Alarm an. Alle Echos bekommen die Ansage in einer gemeinsamen Anfrage. Die Lautstärke stellst du einmal am Echo oder in der Alexa-App ein. Lehnt Amazon wegen zu vieler Anfragen ab (429), wird die Ansage kurz darauf wiederholt. Platzhalter: {modus}, {sekunden}, {melder}, {zeit}, {wohnung}."
                 },
                 {
                     "type": "CheckBox",
@@ -1067,9 +1067,28 @@
                     "caption": "Oder eigenes Skript (bekommt $_IPS['TEXT'], ['VOLUME'], ['EVENT']); leer = Echo-Geräte oben"
                 },
                 {
+                    "type": "Select",
+                    "name": "AnnounceSendVolume",
+                    "caption": "Lautstärke mitschicken",
+                    "options": [
+                        {
+                            "caption": "Nie (Echo spricht so laut, wie er eingestellt ist)",
+                            "value": 0
+                        },
+                        {
+                            "caption": "Nur bei Alarm",
+                            "value": 1
+                        },
+                        {
+                            "caption": "Bei jeder Ansage",
+                            "value": 2
+                        }
+                    ]
+                },
+                {
                     "type": "NumberSpinner",
                     "name": "AnnounceVolume",
-                    "caption": "Lautstärke (0 = nicht ändern)",
+                    "caption": "Lautstärke (0 = nicht ändern; nur bei „Bei jeder Ansage“)",
                     "suffix": "%",
                     "minimum": 0,
                     "maximum": 100
@@ -1077,7 +1096,7 @@
                 {
                     "type": "NumberSpinner",
                     "name": "AnnounceAlarmVolume",
-                    "caption": "Lautstärke bei Alarm",
+                    "caption": "Lautstärke bei Alarm (nicht bei „Nie“)",
                     "suffix": "%",
                     "minimum": 0,
                     "maximum": 100

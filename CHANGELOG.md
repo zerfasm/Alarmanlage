@@ -2,6 +2,27 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
+## 2.0.12 – 01.01.2027
+
+Grundlage: 2.0.11.
+
+### Geändert
+- **Ansagen schicken keine Lautstärke mehr mit:** An Alexa geht nur noch der Text. *Warum:* Die Lautstärke stellt man einmal am Echo ein, sie muss nicht bei jeder Ansage neu gesetzt und zurückgestellt werden.
+- Die drei Lautstärke-Einstellungen der Ansagen sind in der App ausgeblendet, solange sie nichts bewirken.
+
+### Neu
+- Auswahl **„Lautstärke mitschicken“**: Nie (Standard), Nur bei Alarm, Bei jeder Ansage (wie in 2.0.11). Bei Sprachausgabe steckt die Lautstärke in derselben Anfrage wie der Text.
+
+### Gut zu wissen
+- Bei „Nie“ ist auch die Alarm-Ansage nur so laut, wie der Echo eingestellt ist.
+- Musik und Hundebellen der Anwesenheitssimulation behalten ihre eigene Lautstärke.
+
+### Nach dem Update einstellen
+- Lautstärke an jedem Ansage-Echo einmal einstellen, am Gerät oder in der Alexa-App.
+
+### Geänderte Dateien
+- `libs/EchoTrait.php`, `Alarmzentrale/module.php`, `Alarmzentrale/form.json`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`
+
 ## 2.0.11 – 01.01.2027
 
 Grundlage: 2.0.10.

@@ -310,7 +310,7 @@ Beide Teile brauchen das Modul **Echo Remote 2** aus dem Module Store. Statt Ale
 | Alarm | Alarm! Einbruch erkannt: {melder}. |
 
 - Jedes Ereignis einzeln schaltbar, Texte frei änderbar (Platzhalter `{modus}`, `{sekunden}`, `{melder}`, `{zeit}`).
-- Lautstärke für Ansagen und eigene, lautere Lautstärke für Alarm. Bei Sprachausgabe stellt Echo Remote sie direkt nach der Ansage zurück. Bei Gong-Ankündigungen und wenn sich Ansagen überschneiden, merkt sich das Modul die Lautstärke aus der Variable `EchoVolume` und stellt sie nach der eingestellten Zeit zurück.
+- Lautstärke: Die Ansagen sind so laut, wie der Echo eingestellt ist. Mit „Lautstärke mitschicken“ setzt das Modul sie nur bei Alarm oder bei jeder Ansage. Bei Sprachausgabe stellt Echo Remote sie direkt nach der Ansage zurück. Bei Gong-Ankündigungen und wenn sich Ansagen überschneiden, merkt sich das Modul die Lautstärke aus der Variable `EchoVolume` und stellt sie nach der eingestellten Zeit zurück.
 - Wahlweise Sprachausgabe (`TextToSpeechEx`) oder Ankündigung mit Gong (`AnnouncementEx`).
 - Alle Echos eines Amazon-Kontos bekommen die Ansage in einer gemeinsamen Anfrage. Lehnt Amazon wegen zu vieler Anfragen ab (429), wird sie nach 20 und 60 s wiederholt, bei Alarm nach 10, 20 und 40 s, solange der Zustand noch stimmt. Texte mit `{sekunden}` werden nicht wiederholt.
 - Schaltet der Nacht-Zeitplan (abends scharf, morgens unscharf), bleibt Alexa standardmäßig still, damit niemand geweckt wird. Einschaltbar mit „Ansage auch bei Nacht-Zeitplan“.
