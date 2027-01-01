@@ -271,7 +271,7 @@ class Alarmzentrale extends IPSModule
 
         $this->CreateProfiles();
 
-        foreach (['ExitDone', 'EntryDone', 'EntryPoll', 'AlarmDone', 'Countdown', 'Blink', 'Schedule', 'Watchdog', 'PendingArm', 'EchoRestore', 'Call', 'ExtCamera', 'ExtArm', 'ExtPhoto', 'ArrivalCheck'] as $timer) {
+        foreach (['ExitDone', 'EntryDone', 'EntryPoll', 'AlarmDone', 'Countdown', 'Blink', 'Schedule', 'Watchdog', 'PendingArm', 'EchoRestore', 'EchoRetry', 'Call', 'ExtCamera', 'ExtArm', 'ExtPhoto', 'ArrivalCheck'] as $timer) {
             $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'T_' . $timer . '\', 0);');
         }
         $this->RegisterTimer('ConsoleSettings', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'T_ConsoleSettings\', 0);');
@@ -662,6 +662,9 @@ class Alarmzentrale extends IPSModule
                 break;
             case 'T_EchoRestore':
                 $this->EchoRestoreVolumes();
+                break;
+            case 'T_EchoRetry':
+                $this->OnEchoRetry();
                 break;
             case 'T_Call':
                 $this->OnCallTick();
@@ -1265,8 +1268,7 @@ class Alarmzentrale extends IPSModule
             // Nur solange scharf (auch Ausgangs-/Eingangsverzögerung und Alarm), sonst wird das Protokoll voll.
             $this->AddLog($s['name'] . ($open ? ' geöffnet' : ' geschlossen') . ' (' . self::STATE_NAMES[$current] . ')', 'sensor');
         }
-        // Ab v2.0.11 nur mit Kamera-Preset (z. B. nicht bei einer Garage, die verzögert ist, aber nicht im Blick der Kamera).
-        if ($open && $s['delayed'] && $this->CameraSees($s)) {
+        if ($open && $s['delayed']) {
             // Haustür: Das Hikvision-Modul legt (wenn dort eingeschaltet) immer Bilder im Ordner ab, unabhängig vom Modus.
             $this->Camera('archive', $s['name'] . ' geöffnet', $s['preset'], $s['name']);
         }
@@ -1318,7 +1320,7 @@ class Alarmzentrale extends IPSModule
             if ($state === self::S_ENTRY) {
                 return;
             }
-            if ($this->CameraSees($s) && in_array($base, [self::S_AWAY, self::S_VACATION], true)) {
+            if (in_array($base, [self::S_AWAY, self::S_VACATION], true)) {
                 $this->Camera('door', $s['name'] . ' geöffnet (' . self::STATE_NAMES[$base] . '), ' . date('H:i'), $s['preset'], $s['name']);
             }
             if ($base !== self::S_VACATION) {
@@ -3154,7 +3156,9 @@ class Alarmzentrale extends IPSModule
             $text = trim($text . ' ' . $this->FillText($this->Cfg('TextOpen'), ['melder' => $openNames]));
         }
         $text = $this->SpeechLabel($text, $this->Cfg('Text' . $event));
-        $this->Speak($text, $event === 'Alarm' ? $this->Cfg('AnnounceAlarmVolume') : $this->Cfg('AnnounceVolume'), $event);
+        // Ein später wiederholtes „in 60 Sekunden“ wäre falsch.
+        $repeat = strpos($this->Cfg('Text' . $event), '{sekunden}') === false;
+        $this->Speak($text, $event === 'Alarm' ? $this->Cfg('AnnounceAlarmVolume') : $this->Cfg('AnnounceVolume'), $event, $repeat);
     }
 
     private function FillText(string $text, array $vars): string
@@ -3166,7 +3170,18 @@ class Alarmzentrale extends IPSModule
         return trim($text);
     }
 
-    private function Speak(string $text, int $volume, string $event): bool
+    /**
+     * Text auf allen Ansage-Echos sagen.
+     *
+     * Ab v2.0.11 geht eine Ansage als EINE Anfrage an Amazon, egal auf wie vielen Echos, samt Lautstärke und
+     * Zurückstellen. Vorher waren es je Echo bis zu drei, das löste „Too Many Requests (429)“ aus.
+     * Bremst Amazon trotzdem, wird die Ansage später wiederholt (Timer EchoRetry).
+     *
+     * @param bool  $repeat  darf bei 429 später wiederholt werden
+     * @param array $only    nur diese Echos (Wiederholung), leer = alle eingetragenen
+     * @param int   $attempt bisherige Wiederholungen
+     */
+    private function Speak(string $text, int $volume, string $event, bool $repeat = true, array $only = [], int $attempt = 0): bool
     {
         if ($text === '') {
             return false;
@@ -3178,27 +3193,101 @@ class Alarmzentrale extends IPSModule
             $this->AddLog($ok ? 'Ansage über dein Skript: „' . $text . '“' : 'Ansage-Skript fehlgeschlagen: „' . $text . '“', $ok ? 'message' : 'fault');
             return $ok;
         }
+        if ($event !== 'test') {
+            // Eine neue Ansage ersetzt eine noch wartende ältere.
+            $this->DropEchoRetry();
+        }
+        $devices = array_values(array_unique($this->EchoDevices('AnnounceDevices')));
+        if (count($only) > 0) {
+            $devices = array_values(array_intersect($devices, $only));
+        }
+        $gong = $this->ReadPropertyInteger('AnnounceType') === 1;
+        $restore = $this->Cfg('AnnounceRestore');
+        $name = fn (int $id) => IPS_GetName($id);
         $done = [];
         $failed = [];
-        $function = $this->ReadPropertyInteger('AnnounceType') === 1 ? 'Announcement' : 'TextToSpeech';
-        foreach ($this->EchoDevices('AnnounceDevices') as $device) {
+        $later = [];
+        foreach ($this->EchoGroups($devices) as $group) {
             // Ab v1.9.6: Spricht der Echo gerade eine Ansage der anderen Wohnung, kurz warten (nicht bei Alarm).
-            $this->EchoWaitTurn($device, $text, $event === 'Alarm' ? 0 : 8);
-            $this->EchoTempVolume($device, $volume, $this->Cfg('AnnounceRestore'));
-            $name = IPS_InstanceExists($device) ? IPS_GetName($device) : (string) $device;
-            if ($this->EchoCall($function, $device, $text)) {
-                $done[] = $name;
+            $clash = false;
+            foreach ($group as $device) {
+                $clash = $this->EchoWaitTurn($device, $text, $event === 'Alarm' ? 0 : 10) || $clash;
+            }
+            $options = [];
+            if (!$gong && $volume > 0 && $restore > 0 && !$clash) {
+                $options['volume'] = min(100, $volume);
             } else {
-                $failed[] = $name . ($this->echoError !== '' ? ': ' . $this->echoError : '');
+                // Gong-Ankündigungen kennen keine Lautstärke, „nie zurückstellen“ und Überschneidungen regelt das Modul selbst.
+                foreach ($group as $device) {
+                    $this->EchoTempVolume($device, $volume, $restore);
+                }
+            }
+            $ok = $this->EchoCall($gong ? 'AnnouncementEx' : 'TextToSpeechEx', $group[0], $text, $group, $options);
+            $this->EchoSpoken($group, $text, $ok);
+            $names = implode(', ', array_map($name, $group));
+            if ($ok) {
+                $done[] = $names;
+            } elseif ($repeat && $this->echoRetry) {
+                $later = array_merge($later, $group);
+                $error = $this->echoError;
+            } else {
+                $failed[] = $names . ($this->echoError !== '' ? ': ' . $this->echoError : '');
             }
         }
         if (count($done) > 0) {
             $this->AddLog('Ansage auf ' . implode(', ', $done) . ': „' . $text . '“', 'message');
         }
+        if (count($later) > 0) {
+            $names = implode(', ', array_map($name, $later));
+            $wait = $this->QueueEchoRetry($text, $volume, $event, $later, $attempt);
+            if ($wait > 0) {
+                $this->AddLog('Ansage auf ' . $names . ' verschoben, neuer Versuch in ' . $wait . ' s: ' . $error, 'message');
+            } else {
+                $failed[] = $names . ': ' . $error;
+            }
+        }
         if (count($failed) > 0) {
             $this->AddLog('Ansage fehlgeschlagen auf ' . implode(', ', $failed) . ' (Echo Remote)', 'fault');
         }
         return count($done) > 0;
+    }
+
+    /** Ab v2.0.11: Ansage für später vormerken. Rückgabe: Wartezeit in Sekunden, 0 = kein weiterer Versuch. */
+    private function QueueEchoRetry(string $text, int $volume, string $event, array $devices, int $attempt): int
+    {
+        $waits = $event === 'Alarm' ? [10, 20, 40] : [20, 60];
+        // Ein Test oder eine Ansage aus einem Skript verdrängt keine wartende Ansage der Alarmanlage.
+        if (!isset($waits[$attempt]) || $this->GetBuffer('EchoRetry') !== '') {
+            return 0;
+        }
+        $this->SetBuffer('EchoRetry', json_encode([
+            'text' => $text, 'volume' => $volume, 'event' => $event, 'devices' => $devices,
+            'attempt' => $attempt + 1, 'state' => $this->GetVar('Zustand')
+        ]));
+        $this->SetTimerInterval('EchoRetry', $waits[$attempt] * 1000);
+        return $waits[$attempt];
+    }
+
+    private function DropEchoRetry(): void
+    {
+        $this->SetTimerInterval('EchoRetry', 0);
+        $this->SetBuffer('EchoRetry', '');
+    }
+
+    /** Verschobene Ansage wiederholen, aber nur, wenn sie noch stimmt (Zustand unverändert, Ansagen noch an). */
+    private function OnEchoRetry(): void
+    {
+        $job = json_decode($this->GetBuffer('EchoRetry'), true);
+        $this->DropEchoRetry();
+        if (!is_array($job)) {
+            return;
+        }
+        $event = (string) $job['event'];
+        if ($event !== 'test' && ($job['state'] !== $this->GetVar('Zustand') || !$this->Cfg('AnnounceEnabled') || !$this->Cfg('Announce' . $event))) {
+            $this->SendDebug('Ansage', 'Verschobene Ansage verfällt: ' . $job['text'], 0);
+            return;
+        }
+        $this->Speak((string) $job['text'], (int) $job['volume'], $event, true, $job['devices'], (int) $job['attempt']);
     }
 
     private function IsScheduled(string $source): bool
@@ -3308,29 +3397,24 @@ class Alarmzentrale extends IPSModule
     }
 
     /**
-     * Ab v2.0.11: Nur Melder mit Kamera-Preset lösen die Kamera aus (Bilder und Aufnahme, bei Alarm und beim Öffnen).
-     * Preset 0 = die Kamera sieht ihn nicht. Spalte "Bilder bei Alarm" auf Nein (2) schaltet sie trotz Preset ab.
+     * Ab v1.9.15: Bilder bei Alarm nur, wenn die Kamera den auslösenden Melder sieht. Spalte "Bilder bei Alarm":
+     * 0 = automatisch (Melder mit Kamera-Preset oder Haken "Verzögert", also die Haustür), 1 = immer, 2 = nie.
      */
-    private function CameraSees(array $s): bool
-    {
-        return $s['preset'] > 0 && $s['camera'] !== 2;
-    }
-
-    /** Bilder und Aufnahme bei Alarm (auch Sabotage), wenn die Kamera den auslösenden Melder sieht. */
     private function AlarmPictures(string $name, int $vid, string $caption): void
     {
         foreach ($this->GetSensors() as $s) {
             if ($s['vid'] !== $vid) {
                 continue;
             }
-            if ($this->CameraSees($s)) {
+            if ($s['camera'] === 1 || ($s['camera'] !== 2 && ($s['preset'] > 0 || $s['delayed']))) {
                 $this->Camera('alarm', $caption, $s['preset'], $s['name']);
             } elseif ($this->CameraIsExternal()) {
-                $this->AddLog('Keine Kamerabilder: ' . $name . ' ist nicht im Blick der Kamera (Melder: Kamera-Preset 0 oder "Bilder bei Alarm" auf Nein)', 'camera');
+                $this->AddLog('Keine Kamerabilder: ' . $name . ' ist nicht im Blick der Kamera (Melder, Spalte "Bilder bei Alarm")', 'camera');
             }
             return;
         }
-        $this->SendDebug('Kamera', $name . ' steht nicht mehr in der Melderliste, keine Bilder', 0);
+        // Melder nicht mehr in der Liste (z. B. während der Eingangsverzögerung geändert): lieber Bilder als keine.
+        $this->Camera('alarm', $caption, 0, $name);
     }
 
     // ---------------------------------------------------------------- Externe Kamera (Modul "HikvisionPTZ", ab v1.9.17)

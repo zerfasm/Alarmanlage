@@ -216,8 +216,8 @@ Hast du mehrere Rufgruppen-Tasten, die sich unterscheiden sollen, nimm für jede
   - Für Telegram Bot-Token und Chat-IDs eintragen, für Pushover App-Token und User-Key. Pushover ist optional: ohne Token bleibt es einfach aus.
   - Unter jedem Weg (App, Telegram, Pushover) stehen zwei Haken: **bei Alarm und Warnungen** und **bei Hinweisen**. Standard: beide an. Beispiel: Alarm per App und Pushover, Hinweise nur per Telegram. Dieselben Schalter gibt es in der App unter Einstellungen › Benachrichtigung.
   - Zum Schluss **Test-Nachricht senden** drücken.
-- **Kamera-Preset je Melder (optional):** unter Melder in der Spalte „Kamera-Preset“ die Nummer des Hikvision-Presets eintragen, das den Melder zeigt (z. B. Wohnzimmerfenster 1, Schlafzimmerfenster 2, Haustür 3). 0 = die Kamera sieht ihn nicht: keine Bilder und keine Aufnahme durch diesen Melder (ab v2.0.11). Der Alarm selbst läuft normal.
-- **Bilder bei Alarm:** Spalte daneben. „Nein“ schaltet die Kamera für diesen Melder trotz Preset ab. „Automatisch“ und „Ja“ wirken ab v2.0.11 gleich: Kamera nur mit Preset größer als 0.
+- **Kamera-Preset je Melder (optional):** unter Melder in der Spalte „Kamera-Preset“ die Nummer des Hikvision-Presets eintragen, das den Melder zeigt (z. B. Wohnzimmerfenster 1, Schlafzimmerfenster 2, Haustür 3). 0 = Kamera nicht fahren.
+- **Bilder bei Alarm (ab v1.9.15):** Spalte daneben. „Automatisch“ = Bilder nur bei Meldern mit Kamera-Preset und bei der Haustür (Verzögert). Fenster, die die Kamera nicht sieht (z. B. Kind), lässt du auf Preset 0. „Ja“ = immer Bilder (z. B. feste Kamera ohne Presets), „Nein“ = nie.
 - **Verknüpfungen:** Kameraanbindung und Kamera auswählen (siehe „Kamera über das Hikvision-Modul“).
 - **Melder:** Sabotage, Batterie und Funkverbindung überwachen, „Sabotage löst immer Alarm aus“ und „Beim Scharfschalten warnen“ sind standardmäßig an. „Batterie leer“ kommt ab v1.9.13 erst, wenn die Batterie 60 Minuten ununterbrochen leer meldet (einstellbar, 0 = sofort).
 - **Alexa-Ansagen (optional):** die Echo-Instanzen aus Echo Remote 2 eintragen, auf denen angesagt werden soll (z. B. Flur und Wohnzimmer, besser nicht das Schlafzimmer). Lautstärke und Alarm-Lautstärke einstellen, Texte bei Bedarf anpassen, dann **Ansage testen** drücken.
@@ -286,7 +286,7 @@ Heißt die Instanz nur „Alarmzentrale“, nimmt das Modul den Namen der Katego
 
 **Ansagen getrennt oder gemeinsam:**
 - **Getrennt (Standard):** Jede Alarmzentrale trägt nur die Echos ihrer Wohnung ein. Die Ansagen kommen ohne Wohnungsnamen, nur dort.
-- **Gemeinsam:** Tragt einen Echo (z. B. Echo Flur EG) in **beiden** Alarmzentralen ein. Dann sagt er beide Wohnungen an, jeweils mit Namen („Keller: Alarmanlage ist scharf …“). Sprechen beide gleichzeitig, wartet die zweite Ansage, bis die erste fertig ist (höchstens 8 s, Alarm-Ansagen warten nie). Die Lautstärke geht danach sicher auf den alten Wert zurück, auch wenn beide Wohnungen und die Simulation denselben Echo nutzen.
+- **Gemeinsam:** Tragt einen Echo (z. B. Echo Flur EG) in **beiden** Alarmzentralen ein. Dann sagt er beide Wohnungen an, jeweils mit Namen („Keller: Alarmanlage ist scharf …“). Sprechen beide gleichzeitig, wartet die zweite Ansage, bis die erste fertig ist (höchstens 10 s, Alarm-Ansagen warten nie). Die Lautstärke geht danach sicher auf den alten Wert zurück, auch wenn beide Wohnungen und die Simulation denselben Echo nutzen.
 
 **Personen, die beide Wohnungen schalten dürfen (wichtig):**
 Bedienen per **App, Alexa und Taster** geht für jeden, der Zugriff auf die App bzw. den Taster hat. Dafür muss niemand in der Personenliste stehen. Die Personenliste der Anwesenheit sagt etwas anderes: „Dieses Handy im WLAN heißt: Person ist **in dieser Wohnung** zuhause“. Da beide Wohnungen dasselbe WLAN haben, kann das Modul nicht unterscheiden, ob Papa unten oder oben ist. Wer in beiden Anwesenheiten mit „Darf bedienen“ steht,
@@ -534,7 +534,7 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
 
-**Version 2.0.11: Kamera nur bei Meldern mit Preset.** Bilder und Aufnahmen kommen nur noch von Meldern, bei denen ein Kamera-Preset größer als 0 eingetragen ist, bei Alarm und beim normalen Öffnen. Bisher machte auch ein verzögerter Melder ohne Preset (z. B. Garage) Haustür-Bilder. Eingangsverzögerung und Alarm bleiben für alle Melder gleich. **Nach dem Update prüfen:** Haustür und alle Fenster, die die Kamera sieht, brauchen ein Preset, auch die Haustür mit „Verzögert“ und Melder mit „Ja“.
+**Version 2.0.11: Alexa-Ansagen mit weniger Anfragen an Amazon.** Nach dem Update ist nichts einzustellen. Alle Ansage-Echos bekommen die Ansage in einer gemeinsamen Anfrage. Lehnt Amazon trotzdem ab („429“), steht im Protokoll „verschoben, neuer Versuch in … s“. Kommt das weiter oft vor: eigene Skripte und Ereignisse prüfen, die Echo Remote nutzen, sie zählen für dasselbe Amazon-Konto mit.
 
 **Version 2.0.10: Weniger Wiederholungen im Protokoll.** Nach dem Update ist nichts einzustellen.
 

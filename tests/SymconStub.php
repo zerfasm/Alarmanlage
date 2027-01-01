@@ -44,6 +44,8 @@ final class Kernel
     public static array $fritzActive = [];
     public static array $log = [];
     public static array $echo = [];
+    /** Nächste Antworten von Amazon je Echo-Aufruf: 'ok', '429' (endgültig), '429ok' (Echo Remote schafft es selbst), 'fehler', 'still'. */
+    public static array $echoAnswers = [];
     public static array $scripts = [];
     /** HTTP-Nachbildung: Aufrufe werden protokolliert; Antwort je URL-Anfang aus $httpReplies ([Code, Inhalt]). */
     public static array $http = [];
@@ -66,6 +68,7 @@ final class Kernel
         self::$fritzActive = [];
         self::$log = [];
         self::$echo = [];
+        self::$echoAnswers = [];
         self::$scripts = [];
         self::$http = [];
         self::$httpReplies = [];
@@ -317,6 +320,9 @@ class IPSModule
     protected function ReloadForm() {}
     protected function Translate($text) { return $text; }
     protected function SetStatus($status) { $this->status = $status; }
+    private array $buffers = [];
+    protected function GetBuffer($n) { return $this->buffers[$n] ?? ''; }
+    protected function SetBuffer($n, $d) { $this->buffers[$n] = (string) $d; return true; }
     protected function SendDebug($m, $d, $f) { Kernel::$log[] = '[' . $m . '] ' . $d; }
     protected function LogMessage($m, $t) { Kernel::$log[] = 'LOG ' . $m; }
 }

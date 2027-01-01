@@ -16,10 +16,19 @@ trait EchoTrait
     /** Ab v1.9.9: Grund des letzten Fehlschlags von EchoCall (für das Protokoll). */
     protected string $echoError = '';
 
-    /** Ruft ECHOREMOTE_<Funktion>(Gerät, ...) auf. false, wenn Gerät oder Modul fehlt oder ein Fehler kam. */
+    /** Ab v2.0.11: Der letzte Fehlschlag von EchoCall ist vorübergehend (Amazon bremst, 429), ein neuer Versuch lohnt sich. */
+    protected bool $echoRetry = false;
+
+    /**
+     * Ruft ECHOREMOTE_<Funktion>(Gerät, ...) auf. false, wenn Gerät oder Modul fehlt oder ein Fehler kam.
+     *
+     * Ab v2.0.11 werden Warnungen aus Echo Remote hier abgefangen: Sonst steht jede kurze Bremse von Amazon
+     * („Too Many Requests (429)“) rot im Meldungsfenster, auch wenn Echo Remote es 3 s später selbst geschafft hat.
+     */
     protected function EchoCall(string $function, int $device, ...$args): bool
     {
         $this->echoError = '';
+        $this->echoRetry = false;
         if ($device <= 0 || !IPS_InstanceExists($device)) {
             $this->echoError = 'Echo-Instanz ' . $device . ' gibt es nicht';
             return false;
@@ -30,17 +39,58 @@ trait EchoTrait
             $this->LogMessage('Echo Remote ist nicht installiert (' . $full . ' fehlt)', KL_WARNING);
             return false;
         }
-        try {
-            if ($full($device, ...$args) !== false) {
-                return true;
+        $messages = '';
+        set_error_handler(function (int $level, string $text) use (&$messages): bool {
+            if (error_reporting() & $level) { // mit @ unterdrückte Meldungen zählen nicht
+                $messages .= ' ' . $text;
             }
-            $this->echoError = 'Echo Remote meldet Fehler (Echo offline, Amazon-Anmeldung im Echo-IO abgelaufen oder Amazon hat die Anfrage abgelehnt)';
-            return false;
+            return true;
+        });
+        $reporting = error_reporting(E_ALL); // auch erkennen, wenn der Aufrufer dieses Moduls selbst @ benutzt
+        try {
+            $ok = $full($device, ...$args) !== false;
         } catch (Throwable $e) {
-            $this->echoError = $e->getMessage();
-            $this->LogMessage('Alexa ' . $function . ' auf ' . $device . ': ' . $e->getMessage(), KL_WARNING);
-            return false;
+            $ok = false;
+            $messages .= ' ' . $e->getMessage();
+        } finally {
+            error_reporting($reporting);
+            restore_error_handler();
         }
+        $messages = trim((string) preg_replace('/\s+/u', ' ', strip_tags($messages)));
+        $limited = preg_match('/too many|rate exceeded|\b429\b/i', $messages) === 1;
+        // ECHOREMOTE_SetVolume meldet auch dann Erfolg, wenn Amazon den Befehl (/api/np/command) mit 429 abgelehnt hat.
+        if ($ok && $limited && strpos($messages, '/api/np/command') !== false) {
+            $ok = false;
+        }
+        if ($messages !== '') {
+            $this->SendDebug('Alexa ' . $function, $messages, 0);
+        }
+        if ($ok) {
+            if ($messages !== '' && !$limited) {
+                $this->LogMessage('Alexa ' . $function . ' auf ' . $device . ': ' . mb_strimwidth($messages, 0, 300, '…'), KL_WARNING);
+            }
+            return true;
+        }
+        $this->echoRetry = $limited || $messages === '';
+        if ($limited) {
+            $this->echoError = 'Amazon nimmt gerade keine weiteren Anfragen an (429)';
+        } elseif ($messages !== '') {
+            $this->echoError = mb_strimwidth($messages, 0, 300, '…');
+        } else {
+            $this->echoError = 'Echo Remote meldet Fehler (Echo offline, Amazon-Anmeldung im Echo-IO abgelaufen oder Amazon hat die Anfrage abgelehnt)';
+        }
+        $this->LogMessage('Alexa ' . $function . ' auf ' . $device . ': ' . $this->echoError, $limited ? KL_NOTIFY : KL_WARNING);
+        return false;
+    }
+
+    /** Ab v2.0.11: Echos nach ihrem Echo-IO (Amazon-Konto) gruppieren; je Gruppe genügt eine gemeinsame Anfrage. */
+    protected function EchoGroups(array $devices): array
+    {
+        $groups = [];
+        foreach ($devices as $device) {
+            $groups[(int) IPS_GetInstance($device)['ConnectionID']][] = $device;
+        }
+        return array_values($groups);
     }
 
     /** Aktuelle Lautstärke laut Variable "EchoVolume" der Echo-Instanz, oder null. */
@@ -100,6 +150,8 @@ trait EchoTrait
         $this->SetTimerInterval('EchoRestore', 0);
         $restore = json_decode($this->ReadAttributeString('EchoRestore'), true) ?: [];
         $this->WriteAttributeString('EchoRestore', '{}');
+        $tries = (int) $this->GetBuffer('EchoRestoreTries');
+        $again = [];
         foreach ($restore as $device => $volume) {
             $key = (string) $device;
             $target = $this->EchoShared(function (array &$map) use ($key, $volume) {
@@ -116,9 +168,22 @@ trait EchoTrait
                 $map[$key]['volume'] = null;
                 return $original === null ? null : (int) $original;
             });
-            if ($target !== null) {
-                $this->EchoCall('SetVolume', (int) $device, $target);
+            if ($target === null || $this->EchoCall('SetVolume', (int) $device, $target) || !$this->echoRetry || $tries >= 3) {
+                continue;
             }
+            // Ab v2.0.11: Amazon bremst. Alte Lautstärke weiter merken und gleich noch einmal versuchen, sonst bliebe der Echo laut.
+            $again[$key] = $target;
+            $this->EchoShared(function (array &$map) use ($key, $target) {
+                $map[$key] ??= ['volume' => null, 'owners' => [], 'speakUntil' => 0];
+                $map[$key]['volume'] ??= $target;
+                $map[$key]['owners'][(string) $this->InstanceID] = time() + 30;
+                return null;
+            });
+        }
+        $this->SetBuffer('EchoRestoreTries', count($again) > 0 ? (string) ($tries + 1) : '0');
+        if (count($again) > 0) {
+            $this->WriteAttributeString('EchoRestore', json_encode($again));
+            $this->SetTimerInterval('EchoRestore', 30 * 1000);
         }
     }
 
@@ -142,25 +207,47 @@ trait EchoTrait
 
     /**
      * Ab v1.9.6: Zwei Wohnungen mit demselben Echo sollen sich nicht ins Wort fallen. Spricht der Echo laut
-     * Schätzung noch (ca. 1 s plus 0,08 s je Zeichen), wartet die Ansage höchstens $maxWait Sekunden.
+     * Schätzung noch (ca. 3 s plus 0,08 s je Zeichen), wartet die Ansage höchstens $maxWait Sekunden.
+     *
+     * Ab v2.0.11 Rückgabe: true, wenn der Echo trotzdem noch spricht oder gerade eine vorübergehende Lautstärke hat.
+     * Dann darf Echo Remote die Lautstärke nicht selbst zurückstellen (es würde die erhöhte als „alt“ lesen).
      */
-    protected function EchoWaitTurn(int $device, string $text, int $maxWait): void
+    protected function EchoWaitTurn(int $device, string $text, int $maxWait): bool
     {
         $key = (string) $device;
-        $wait = $this->EchoShared(function (array &$map) use ($key, $text, $maxWait) {
+        [$wait, $clash] = $this->EchoShared(function (array &$map) use ($key, $text, $maxWait) {
             $map[$key] ??= ['volume' => null, 'owners' => [], 'speakUntil' => 0];
+            $busy = max(0, (int) ($map[$key]['speakUntil'] ?? 0) - time());
             // Nur auf die ANDERE Instanz warten; die eigenen Ansagen folgen wie bisher direkt aufeinander.
             $other = (int) ($map[$key]['speaker'] ?? 0) !== $this->InstanceID;
-            $busy = $other ? max(0, (int) ($map[$key]['speakUntil'] ?? 0) - time()) : 0;
-            $wait = $busy <= $maxWait ? $busy : 0;
+            $wait = $other && $busy <= $maxWait ? $busy : 0;
             $map[$key]['speaker'] = $this->InstanceID;
-            $map[$key]['speakUntil'] = time() + $wait + 1 + (int) ceil(mb_strlen($text) * 0.08);
-            return $wait;
+            $map[$key]['speakUntil'] = time() + $wait + self::EchoSeconds($text);
+            return [$wait, $busy > $wait || ($map[$key]['volume'] ?? null) !== null];
         });
         if ($wait > 0) {
             $this->SendDebug('Ansage', 'Echo ' . $device . ' spricht noch, warte ' . $wait . ' s', 0);
             IPS_Sleep($wait * 1000);
         }
+        return $clash;
+    }
+
+    /** Ab v2.0.11: nach der Anfrage festhalten, bis wann die Echos sprechen (die Anfrage selbst kann einige Sekunden dauern). */
+    protected function EchoSpoken(array $devices, string $text, bool $ok): void
+    {
+        $this->EchoShared(function (array &$map) use ($devices, $text, $ok) {
+            foreach ($devices as $device) {
+                if (isset($map[(string) $device])) {
+                    $map[(string) $device]['speakUntil'] = $ok ? time() + self::EchoSeconds($text) : 0;
+                }
+            }
+            return null;
+        });
+    }
+
+    private static function EchoSeconds(string $text): int
+    {
+        return 3 + (int) ceil(mb_strlen($text) * 0.08);
     }
 
     /** Gemeinsamer Speicher aller Instanzen der Bibliothek für die Echos (Datei im Symcon-Verzeichnis, gesperrt). */

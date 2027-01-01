@@ -178,7 +178,7 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Variable STATE des Fensterkontakts wählen. Rollladen: optional die Variable LEVEL des Rollladenaktors. Ist der Rollladen nachts auf Schlitz oder tiefer (Schwellwert unter Zeiten), löst dieses Fenster keinen Alarm aus. Kamera-Preset: Nur Melder mit einem Preset größer als 0 lösen Bilder und Aufnahmen aus, bei Alarm und beim Öffnen. Bei 0 bleibt die Kamera still, der Alarm selbst läuft normal. Bilder bei Alarm auf Nein schaltet die Kamera trotz Preset ab."
+                    "caption": "Variable STATE des Fensterkontakts wählen. Rollladen: optional die Variable LEVEL des Rollladenaktors. Ist der Rollladen nachts auf Schlitz oder tiefer (Schwellwert unter Zeiten), löst dieses Fenster keinen Alarm aus. Bilder bei Alarm: Automatisch heißt, nur Melder mit Kamera-Preset und die Haustür (Verzögert) lösen Kamerabilder aus."
                 },
                 {
                     "type": "List",
@@ -284,7 +284,7 @@
                                         "value": 0
                                     },
                                     {
-                                        "caption": "Ja (nur mit Kamera-Preset)",
+                                        "caption": "Ja, Kamera sieht ihn",
                                         "value": 1
                                     },
                                     {
@@ -1011,7 +1011,7 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Alexa sagt Moduswechsel, Scharf/Unscharf, Countdown und Alarm an. Lautstärke wird kurz gesetzt und danach zurückgestellt. Platzhalter: {modus}, {sekunden}, {melder}, {zeit}, {wohnung}."
+                    "caption": "Alexa sagt Moduswechsel, Scharf/Unscharf, Countdown und Alarm an. Alle Echos bekommen die Ansage in einer gemeinsamen Anfrage. Lautstärke wird kurz gesetzt und danach zurückgestellt. Lehnt Amazon wegen zu vieler Anfragen ab (429), wird die Ansage kurz darauf wiederholt. Platzhalter: {modus}, {sekunden}, {melder}, {zeit}, {wohnung}."
                 },
                 {
                     "type": "CheckBox",
@@ -1085,7 +1085,7 @@
                 {
                     "type": "NumberSpinner",
                     "name": "AnnounceRestore",
-                    "caption": "Lautstärke zurückstellen nach (0 = nie)",
+                    "caption": "Lautstärke zurückstellen nach (0 = nie; Sprachausgabe stellt direkt nach der Ansage zurück)",
                     "suffix": "Sekunden",
                     "minimum": 0,
                     "maximum": 300

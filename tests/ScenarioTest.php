@@ -632,18 +632,18 @@ $flur = echoDevice('Echo Flur', 30);
 $w->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'Flur', 'InstanceID' => $flur]]));
 $w->alarm->ApplyChanges();
 $w->alarm->RequestAction('Modus', 1);
-check(count(echoCalls('TextToSpeech(' . $flur . ', Alarmanlage Abwesend wird in 60 Sekunden scharf.)')) === 1, 'Ansage: Abwesend wird in 60 Sekunden scharf');
-check(count(echoCalls('SetVolume(' . $flur . ', 40)')) === 1, 'Ansage mit Lautstärke 40 %');
-Kernel::advance(25);
-check(echoVolume($flur) === 30, 'nach 20 s Lautstärke zurück auf 30 %');
-Kernel::advance(40);
+check(count(echoCalls('TextToSpeechEx(' . $flur . ', Alarmanlage Abwesend wird in 60 Sekunden scharf., ' . $flur . ', volume=40)')) === 1, 'Ansage: Abwesend wird in 60 Sekunden scharf');
+check(count(Kernel::$echo) === 1, 'eine einzige Anfrage samt Lautstärke 40 %');
+Kernel::advance(65);
+check(count(Kernel::$echo) === 2 && echoVolume($flur) === 30, 'keine zusätzliche Anfrage zum Zurückstellen');
 check(count(echoCalls('Alarmanlage ist scharf, Modus Abwesend.')) === 1, 'Ansage: scharf, Modus Abwesend');
 $w->open('Haustür');
 check(count(echoCalls('Bitte Alarmanlage entschärfen.')) === 1, 'Haustür auf: Bitte entschärfen');
 Kernel::advance(31);
 check($w->state() === 'Alarm', 'Alarm nach Eingangsverzögerung');
 check(count(echoCalls('Alarm! Einbruch erkannt: Haustür.')) === 1, 'Ansage bei Alarm nennt den Melder');
-check(count(echoCalls('SetVolume(' . $flur . ', 80)')) === 1, 'Alarm-Ansage mit 80 %');
+check(count(echoCalls('Haustür., ' . $flur . ', volume=80)')) === 1, 'Alarm-Ansage mit 80 %');
+Kernel::advance(30);
 $w->press();
 check(count(echoCalls('Alarmanlage ist ausgeschaltet.')) === 1, 'Ansage: ausgeschaltet');
 $w->close('Haustür');
@@ -798,8 +798,8 @@ function cameraWorld(string $start, array $props = [], array $home = ['Max', 'Fr
     foreach (array_merge(['CameraSource' => 1, 'CameraExternal' => $w->hik], $props) as $k => $v) {
         $w->alarm->_setProperty($k, $v);
     }
-    // Die Test-Kamera sieht die Küche (Preset 4, ab v2.0.11 nötig).
-    sensorRows($w, fn ($row) => $row['Name'] === 'Küche' ? ['Preset' => 4] : []);
+    // Die Test-Kamera sieht die Küche (Spalte "Bilder bei Alarm" = Ja, ab v1.9.15).
+    sensorRows($w, fn ($row) => $row['Name'] === 'Küche' ? ['Camera' => 1] : []);
     return $w;
 }
 
@@ -2273,8 +2273,8 @@ $w->alarm->ApplyChanges();
 $k->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'KG', 'InstanceID' => $kg]]));
 $k->alarm->ApplyChanges();
 $k->alarm->RequestAction('Modus', 1);
-check(count(echoCalls('TextToSpeech(' . $kg . ', Alarmanlage Abwesend wird in 60 Sekunden scharf.)')) === 1, 'getrennte Echos: Ansage ohne Wohnung, nur auf dem Echo im Keller');
-check(count(echoCalls('TextToSpeech(' . $eg)) === 0, 'Echo im Erdgeschoss bleibt still');
+check(count(echoCalls('TextToSpeechEx(' . $kg . ', Alarmanlage Abwesend wird in 60 Sekunden scharf., ' . $kg . ', volume=40)')) === 1, 'getrennte Echos: Ansage ohne Wohnung, nur auf dem Echo im Keller');
+check(count(echoCalls('TextToSpeechEx(' . $eg)) === 0, 'Echo im Erdgeschoss bleibt still');
 $k->alarm->RequestAction('Modus', 0);
 Kernel::advance(30);
 // Gemeinsame Ansage: beide tragen auch den Echo EG ein
@@ -2282,10 +2282,9 @@ $k->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'KG', 'Instan
 $k->alarm->ApplyChanges();
 Kernel::$echo = [];
 $k->alarm->RequestAction('Modus', 1);
-check(count(echoCalls('TextToSpeech(' . $eg . ', Keller: Alarmanlage Abwesend wird in 60 Sekunden scharf.)')) === 1 && count(echoCalls('TextToSpeech(' . $kg . ', Keller: Alarmanlage')) === 1, 'gemeinsamer Echo: Ansage auf beiden Echos mit „Keller:“');
-check(echoVolume($eg) === 40, 'Echo EG kurz auf Ansagelautstärke');
+check(count(Kernel::$echo) === 1 && count(echoCalls('TextToSpeechEx(' . $kg . ', Keller: Alarmanlage Abwesend wird in 60 Sekunden scharf., ' . $kg . '+' . $eg . ', volume=40)')) === 1, 'gemeinsamer Echo: Ansage auf beiden Echos mit „Keller:“');
 $w->alarm->RequestAction('Modus', 1);
-check(count(echoCalls('TextToSpeech(' . $eg . ', Erdgeschoss: Alarmanlage Abwesend wird')) === 1, 'Erdgeschoss sagt auf dem gemeinsamen Echo „Erdgeschoss:“ an');
+check(count(echoCalls('TextToSpeechEx(' . $eg . ', Erdgeschoss: Alarmanlage Abwesend wird')) === 1, 'Erdgeschoss sagt auf dem gemeinsamen Echo „Erdgeschoss:“ an');
 check(count(array_filter(Kernel::$log, fn ($l) => str_contains($l, 'spricht noch, warte'))) === 1, 'zweite Wohnung wartet, bis der Echo die erste Ansage gesprochen hat');
 Kernel::advance(40);
 check(echoVolume($eg) === 30, 'Lautstärke danach wieder auf 30 % (nicht auf der Ansagelautstärke hängen geblieben)');
@@ -2293,7 +2292,7 @@ check(echoVolume($kg) === 25, 'Echo im Keller wieder auf 25 %');
 // Platzhalter {wohnung}
 $k->alarm->RequestAction('CfgTextDisarmed', 'Alarmanlage {wohnung} ist aus.');
 $k->alarm->RequestAction('Modus', 0);
-check(count(echoCalls('TextToSpeech(' . $eg . ', Alarmanlage Keller ist aus.)')) === 1, 'Platzhalter {wohnung} im Text: kein doppelter Name');
+check(count(echoCalls('Alarmanlage Keller ist aus., ' . $kg . '+' . $eg)) === 1, 'Platzhalter {wohnung} im Text: kein doppelter Name');
 
 scenario('83. Zwei Wohnungen: Klingel, Kamera, Geofence-Adresse und Personen in beiden Listen (v1.9.6)');
 $w = cameraWorld('2026-12-18 10:00:00', []);
@@ -3093,10 +3092,10 @@ Kernel::advance(120);
 Kernel::$http = [];
 $w->open('Haustür');
 Kernel::advance(300);
-check(str_contains($w->a('Ausloesegrund'), 'Haustür') && telegramPhotos() === [], 'Haustür ohne Preset: Alarm, aber kein Bild (v2.0.11)');
+check(str_contains($w->a('Ausloesegrund'), 'Haustür') && count(telegramPhotos()) === 1, 'Haustür ohne Preset: Bild bei Alarm');
 $w->close('Haustür');
 sensorRows($w, fn ($row) => ['Camera' => ['Küche' => 1, 'Wohnzimmer' => 2][$row['Name']] ?? 0]);
-check($trigger('Küche') === [true, 0, 0], 'Spalte „Ja“ ohne Preset: kein Bild (v2.0.11)');
+check(array_slice($trigger('Küche'), 0, 2) === [true, 1], 'Spalte „Ja“: Bild auch ohne Preset');
 check($trigger('Wohnzimmer') === [true, 0, 0], 'Spalte „Nein“: kein Bild trotz Preset');
 // Sabotage richtet sich nach demselben Melder
 sensorRows($w, fn ($row) => ['Camera' => 0]);
@@ -4458,33 +4457,113 @@ $w->pres->RequestAction('CfgGeofenceBridge', 0);
 Kernel::advance(15 * 60);
 check($um() === false && $da() === true, 'Überbrückung unbegrenzt: keine Rücknahme');
 
-scenario('122. Verzögerter Melder ohne Preset (z. B. Garage): keine Kamera, Alarm bleibt (v2.0.11)');
-foreach ([[0, 0, false], [0, 1, false], [0, 2, false], [2, 0, true], [2, 1, true], [2, 2, false]] as [$preset, $value, $on]) {
-    $label = 'Preset ' . $preset . ', ' . ['Automatisch', 'Ja', 'Nein'][$value];
-    [$w, $hik] = externalWorld('2026-12-30 13:27:00');
-    sensorRows($w, fn ($row) => $row['Name'] === 'Haustür' ? ['Camera' => $value, 'Preset' => $preset] : []);
-    $w->alarm->RequestAction('CfgSuppressIfPresent', false);
-    $w->alarm->RequestAction('CfgCameraDoor', 2);
-    $off = !$on;
-    hikCalls();
-    Kernel::$http = [];
-    $w->open('Haustür');
-    Kernel::advance(5);
-    $w->close('Haustür');
-    check(count(hikCalls()) === ($off ? 0 : 1) && telegramPhotos() === [], $label . ', unscharf geöffnet: ' . ($off ? 'Kamera bleibt still' : 'Bilder wie bisher'));
-    $w->alarm->RequestAction('Modus', 1);
-    Kernel::advance(70);
-    hikCalls();
-    Kernel::$http = [];
-    $w->open('Haustür');
-    Kernel::advance(5);
-    check($w->state() === 'Eingangsverzögerung', $label . ', Abwesend: Eingangsverzögerung läuft wie bisher');
-    check(count(hikCalls()) === ($off ? 0 : 1) && (count(telegramPhotos()) > 0) === !$off, $label . ', Abwesend geöffnet: ' . ($off ? 'keine Bilder, kein Telegram-Bild' : 'Bilder und Telegram'));
-    Kernel::$http = [];
-    Kernel::advance(40);
-    check($w->state() === 'Alarm' && $w->notified('ALARM') && count(hikCalls()) === ($off ? 0 : 1), $label . ', danach Alarm' . ($off ? ' ohne Kamera' : ' mit Aufnahme'));
-    $w->close('Haustür');
-}
+scenario('122. Alexa: wenige Anfragen an Amazon, 429 wird abgefangen und wiederholt (v2.0.11)');
+$echoWorld = function (array $props = []) {
+    $w = new World('2027-01-01 10:00:00', ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false] + $props);
+    $ids = [echoDevice('Echo A', 30), echoDevice('Echo B', 25), echoDevice('Echo C', 20)];
+    foreach ($ids as $id) {
+        Kernel::$objects[$id]['parentIO'] = 4711;
+    }
+    $w->alarm->_setProperty('AnnounceDevices', json_encode(array_map(fn ($id) => ['Name' => '', 'InstanceID' => $id], $ids)));
+    $w->alarm->ApplyChanges();
+    return [$w, $ids];
+};
+$warnings = [];
+set_error_handler(function ($level, $text) use (&$warnings) { if (preg_match('/Too Many|timed out/', $text)) { $warnings[] = $text; } return true; });
+
+[$w, $ids] = $echoWorld();
+$w->alarm->RequestAction('Modus', 1);
+check(count(Kernel::$echo) === 1 && str_contains(Kernel::$echo[0], implode('+', $ids)), 'drei Echos: eine Anfrage statt drei Ansagen und sechs Lautstärken');
+Kernel::advance(61);
+check(count(Kernel::$echo) === 2, 'scharf: wieder nur eine Anfrage');
+
+// 429, das Echo Remote selbst löst
+[$w, $ids] = $echoWorld();
+Kernel::$echoAnswers = ['429ok'];
+$w->alarm->RequestAction('Modus', 2);
+Kernel::advance(120);
+check(count(Kernel::$echo) === 1 && str_contains($w->a('Protokoll'), 'Ansage auf Echo A, Echo B, Echo C') && !str_contains($w->a('Protokoll'), '429'), 'Echo Remote hat es selbst wiederholt: angesagt, keine Meldung, kein zweites Mal');
+
+// 429 endgültig bei „scharf“, wie in ExitDone
+[$w, $ids] = $echoWorld();
+Kernel::$echoAnswers = ['ok', '429', '429', 'ok'];
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+check($w->state() === 'Abwesend scharf' && str_contains($w->a('Protokoll'), 'verschoben, neuer Versuch in 20 s: Amazon nimmt gerade keine weiteren Anfragen an (429)'), 'ExitDone mit 429: trotzdem scharf, Ansage verschoben');
+Kernel::advance(20);
+check(count(echoCalls('ist scharf')) === 2 && str_contains($w->a('Protokoll'), 'neuer Versuch in 60 s'), 'zweiter Versuch nach 20 s, dann 60 s Pause');
+Kernel::advance(61);
+check(count(echoCalls('ist scharf')) === 3 && str_contains($w->a('Protokoll'), 'Ansage auf Echo A, Echo B, Echo C: „Alarmanlage ist scharf'), 'dritter Versuch klappt');
+check(!str_contains($w->a('Protokoll'), 'fehlgeschlagen'), 'keine Störung im Protokoll');
+Kernel::advance(600);
+check(count(echoCalls('ist scharf')) === 3, 'danach keine weitere Wiederholung');
+
+// dauerhaft 429: Aufgeben mit Störung
+[$w, $ids] = $echoWorld();
+Kernel::$echoAnswers = array_fill(0, 20, '429');
+$w->alarm->RequestAction('Modus', 2);
+Kernel::advance(600);
+check(count(Kernel::$echo) === 3 && str_contains($w->a('Protokoll'), 'Ansage fehlgeschlagen auf Echo A, Echo B, Echo C: Amazon nimmt'), 'dauerhaft 429: nach drei Versuchen Schluss, Störung im Protokoll');
+
+// veraltet: inzwischen unscharf
+[$w, $ids] = $echoWorld();
+Kernel::$echoAnswers = ['429'];
+$w->alarm->RequestAction('Modus', 2);
+$w->alarm->RequestAction('CfgAnnounceDisarmed', false);
+$w->alarm->RequestAction('Modus', 0);
+Kernel::advance(300);
+check(count(Kernel::$echo) === 1, 'inzwischen unscharf: verschobenes „ist scharf“ verfällt');
+
+// „in 60 Sekunden“ wird nicht wiederholt
+[$w, $ids] = $echoWorld();
+Kernel::$echoAnswers = ['429'];
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(50);
+check(count(Kernel::$echo) === 1, 'Text mit Sekundenangabe wird nicht später wiederholt');
+
+// Alarm wird schneller und öfter wiederholt
+[$w, $ids] = $echoWorld();
+$w->alarm->RequestAction('Modus', 2);
+Kernel::advance(60);
+Kernel::$echoAnswers = ['429', '429', '429', 'ok'];
+$w->open('Küche');
+Kernel::advance(75);
+check(count(echoCalls('Einbruch erkannt')) === 4 && count(echoCalls('volume=80')) === 4, 'Alarm: nach 10, 20 und 40 s wiederholt, mit Alarm-Lautstärke');
+
+// anderer Fehler: keine Wiederholung (die Ansage könnte schon gesprochen sein)
+[$w, $ids] = $echoWorld();
+Kernel::$echoAnswers = ['fehler'];
+$w->alarm->RequestAction('Modus', 2);
+Kernel::advance(300);
+check(count(Kernel::$echo) === 1 && str_contains($w->a('Protokoll'), 'timed out'), 'Zeitüberschreitung: Störung mit Grund, keine doppelte Ansage');
+
+// Zwei eigene Ansagen kurz nacheinander: Lautstärke darf nicht auf dem erhöhten Wert hängen bleiben
+[$w, $ids] = $echoWorld();
+$w->alarm->RequestAction('Modus', 2);
+Kernel::advance(2);
+$w->alarm->RequestAction('Modus', 0);
+check(count(echoCalls('volume=-')) === 1 && count(echoCalls(', 40)')) === 3, 'Echo spricht noch: Lautstärke regelt das Modul, nicht Echo Remote');
+Kernel::$echoAnswers = ['429'];
+Kernel::advance(21);
+check(echoVolume($ids[1]) === 25, 'Lautstärke nach 20 s zurück');
+$before = count(Kernel::$echo);
+Kernel::advance(31);
+check(count(Kernel::$echo) === $before + 1 && count(echoCalls('SetVolume(' . $ids[0] . ', 30)')) === 2, 'Zurückstellen mit 429 abgelehnt: nach 30 s erneut, nur dieser Echo');
+Kernel::advance(300);
+check(count(Kernel::$echo) === $before + 1, 'danach Ruhe');
+
+// Gong
+[$w, $ids] = $echoWorld(['AnnounceType' => 1]);
+$w->alarm->RequestAction('Modus', 2);
+check(count(echoCalls('AnnouncementEx(')) === 1 && count(echoCalls('SetVolume')) === 3, 'Gong: eine Ankündigung für alle, Lautstärke einzeln');
+
+// Zwei Amazon-Konten
+[$w, $ids] = $echoWorld();
+Kernel::$objects[$ids[2]]['parentIO'] = 4712;
+$w->alarm->RequestAction('Modus', 2);
+check(count(Kernel::$echo) === 2, 'zwei Echo-IO: je eine Anfrage');
+restore_error_handler();
+check($warnings === [], 'keine PHP-Warnung gelangt ins Meldungsfenster');
 
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

@@ -219,9 +219,9 @@ Bilder und Videos macht das eigene Modul **Hikvision PTZ** (ab Version 3.1, eige
 
 Die Spalten **Kamera-Preset** und **Bilder bei Alarm** stellst du je Melder in der Alarmzentrale ein. Anzahl und Abstand der Bilder im Ordner, Video, Ordner und Aufräumen stellst du im Hikvision-Modul ein. Es nimmt die Bilder aus dem laufenden Video, statt sie einzeln bei der Kamera abzurufen.
 
-**Kamera nur bei Meldern mit Preset (ab v2.0.11):** Ein Melder löst Bilder und Aufnahmen nur aus, wenn in der Spalte **Kamera-Preset** eine Zahl größer als 0 steht. Das gilt bei Alarm (auch Sabotage) und beim normalen Öffnen eines verzögerten Melders. Bei Preset 0 bleibt die Kamera still, z. B. bei einer Garage, die sie nicht sieht. Eingangsverzögerung, Alarm, Mitteilungen und Anruf laufen trotzdem normal. Bei Alarm steht im Protokoll „Keine Kamerabilder: Kind ist nicht im Blick der Kamera“. Die Spalte **Bilder bei Alarm** auf „Nein“ schaltet die Kamera für einen Melder trotz Preset ab, „Automatisch“ und „Ja“ wirken gleich. Bei einer festen Kamera ohne Schwenk trägst du bei den Meldern, die sie sieht, ein vorhandenes Preset ein, z. B. 1. Die Klingel ist kein Melder und davon nicht betroffen.
+**Bilder nur von Meldern im Blick der Kamera (ab v1.9.15):** Bei Alarm (auch Sabotage) gibt es nur Bilder, wenn die Kamera den auslösenden Melder sieht. Das steuert in der Alarmzentrale unter Melder die Spalte **Bilder bei Alarm**: „Automatisch“ (Standard) heißt Bilder bei Meldern mit Kamera-Preset und bei der Haustür (Haken „Verzögert“), „Ja“ immer, „Nein“ nie. Bei allen anderen Meldern bleibt die Kamera stehen, im Protokoll steht „Keine Kamerabilder: Kind ist nicht im Blick der Kamera“. Feste Kamera ohne Presets: bei den Meldern, die sie sieht, „Ja“ wählen.
 
-**Haustür im Ordner:** Jedes Öffnen eines verzögerten Melders mit Kamera-Preset wird dem Hikvision-Modul gemeldet. Ob es ohne Video Bilder ablegt, steht dort unter „Haustür: bei jedem Öffnen Bilder ablegen“ (Standard aus).
+**Haustür im Ordner:** Jedes Öffnen wird dem Hikvision-Modul gemeldet. Ob es ohne Video Bilder ablegt, steht dort unter „Haustür: bei jedem Öffnen Bilder ablegen“ (Standard aus).
 
 **Klingel (ab v1.9.22):** Einstellung „beim Klingeln“: Nichts, Nur Bilder oder Video und Bilder (Standard), unabhängig davon, ob die Anlage scharf ist. Telegram hat dafür einen eigenen Schalter und eine eigene Anzahl (Standard 5). Bei mehreren Wohnungen in der Instanz Klingel die **„Alarmzentrale dieser Wohnung“** eintragen.
 
@@ -310,8 +310,9 @@ Beide Teile brauchen das Modul **Echo Remote 2** aus dem Module Store. Statt Ale
 | Alarm | Alarm! Einbruch erkannt: {melder}. |
 
 - Jedes Ereignis einzeln schaltbar, Texte frei änderbar (Platzhalter `{modus}`, `{sekunden}`, `{melder}`, `{zeit}`).
-- Lautstärke für Ansagen und eigene, lautere Lautstärke für Alarm. Vorher wird die aktuelle Lautstärke aus der Variable `EchoVolume` gemerkt und nach der eingestellten Zeit zurückgestellt.
-- Wahlweise Sprachausgabe (`TextToSpeech`) oder Ankündigung mit Gong (`Announcement`).
+- Lautstärke für Ansagen und eigene, lautere Lautstärke für Alarm. Bei Sprachausgabe stellt Echo Remote sie direkt nach der Ansage zurück. Bei Gong-Ankündigungen und wenn sich Ansagen überschneiden, merkt sich das Modul die Lautstärke aus der Variable `EchoVolume` und stellt sie nach der eingestellten Zeit zurück.
+- Wahlweise Sprachausgabe (`TextToSpeechEx`) oder Ankündigung mit Gong (`AnnouncementEx`).
+- Alle Echos eines Amazon-Kontos bekommen die Ansage in einer gemeinsamen Anfrage. Lehnt Amazon wegen zu vieler Anfragen ab (429), wird sie nach 20 und 60 s wiederholt, bei Alarm nach 10, 20 und 40 s, solange der Zustand noch stimmt. Texte mit `{sekunden}` werden nicht wiederholt.
 - Schaltet der Nacht-Zeitplan (abends scharf, morgens unscharf), bleibt Alexa standardmäßig still, damit niemand geweckt wird. Einschaltbar mit „Ansage auch bei Nacht-Zeitplan“.
 - Eigenes Skript bekommt `$_IPS['TEXT']`, `$_IPS['VOLUME']` und `$_IPS['EVENT']` (Exit, Armed, Disarmed, Entry, Alarm, test).
 - Tipp: Echo im Schlafzimmer nicht für „Bitte entschärfen“ eintragen, sonst weckt die Heimkehr deiner Frau nachts das Haus.
@@ -326,7 +327,7 @@ Jedes Modul kann mehrfach angelegt werden, z. B. je eine Alarmzentrale, Anwesenh
 
 - **Wohnungsname:** Feld „Name der Wohnung in Mitteilungen“ (leer = Instanzname, bei „Alarmzentrale“ der Name der Kategorie darüber). Bei „Name voranstellen: Automatisch“ steht er vor Push, Telegram, Pushover, Kamerabild-Texten und dem Alarmanruf, sobald es mehr als eine Alarmzentrale gibt; vor Ansagen nur, wenn derselbe Echo bei beiden eingetragen ist. Platzhalter `{wohnung}` in allen Texten.
 - **Störung** nur, wenn zwei Alarmzentralen dieselben Melder, Taster, dasselbe Hinweislicht, dieselbe Anwesenheit oder Simulation eintragen.
-- **Gemeinsamer Echo:** Die ursprüngliche Lautstärke wird für alle Instanzen gemeinsam gemerkt (Datei `alarmanlage_echo.json` im Symcon-Verzeichnis) und erst zurückgestellt, wenn die letzte fertig ist. Ansagen der anderen Wohnung werden höchstens 8 s abgewartet, Alarm-Ansagen nie.
+- **Gemeinsamer Echo:** Die ursprüngliche Lautstärke wird für alle Instanzen gemeinsam gemerkt (Datei `alarmanlage_echo.json` im Symcon-Verzeichnis) und erst zurückgestellt, wenn die letzte fertig ist. Ansagen der anderen Wohnung werden höchstens 10 s abgewartet, Alarm-Ansagen nie.
 - **Geofence:** Ist `/hook/alarmanlage-geo` schon vergeben, nimmt die zweite Anwesenheit `/hook/alarmanlage-geo-<ID>`.
 - **Personen in beiden Wohnungen:** Das WLAN ist gemeinsam. Wer in beiden Anwesenheiten „Darf bedienen“ hat, blockiert in beiden die Automatik und gibt beide Haustüren frei; die Anwesenheit weist darauf hin. Jede Person nur in ihrer Wohnung eintragen, bedienen per App/Alexa/Taster geht trotzdem.
 - **Klingel:** Felder „VoIP-Instanz“ und „Alarmzentrale“; im VoIP-Skript `AKLG_VoIPRing($id, $_IPS['INSTANCE'])`. Protokoll nur bei der eigenen Alarmzentrale.
@@ -399,7 +400,7 @@ AKLG_VoIPRing(int $InstanzID, int $VoIPInstanz);           // aus dem VoIP-Skrip
 
 ## Tests
 
-Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 112 Szenarien (993 Prüfungen), darunter der Batteriemonitor der Meldezentrale, darunter das Update ohne internes Kamera-Modul, darunter Klingel und Bilder aus dem Video bei externer Kamera, darunter Schlüssel und Sperre beim Geofence, Gäste-WLAN, PIN, darunter externe Kamera über das Hikvision-Modul, darunter Kamerabilder nur von Meldern im Blick der Kamera, darunter Lüften nachts mit Rollladen auf Lüftungsposition, darunter Rollläden nach Ankunft (Tag/Wochenplan), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
+Im Ordner `tests` liegt eine kleine Nachbildung der Symcon-Laufzeit mit 111 Szenarien (969 Prüfungen), darunter der Batteriemonitor der Meldezentrale, darunter das Update ohne internes Kamera-Modul, darunter Klingel und Bilder aus dem Video bei externer Kamera, darunter Schlüssel und Sperre beim Geofence, Gäste-WLAN, PIN, darunter externe Kamera über das Hikvision-Modul, darunter Kamerabilder nur von Meldern im Blick der Kamera, darunter Lüften nachts mit Rollladen auf Lüftungsposition, darunter Rollläden nach Ankunft (Tag/Wochenplan), darunter zwei Wohnungen mit je eigener Alarmzentrale, darunter der Geofence-WebHook, darunter Alexa (Schloss), darunter „im Umfeld“ mit verlängerter Eingangsverzögerung, darunter UniFi (API-Schlüssel und Benutzer), FRITZ!Box-Reserve, Geofence-Überbrückung, Variablen in Ordnern, Alarmanruf mit Taste 1, Heimkehr nachts, Fremder, Rollladen auf Schlitz, Sperre, vergessenes Handy, Urlaub, Wochenendzeiten, FRITZ!Box-Ausfall, Sabotage, Musik, Hundebellen und Alexa-Ansagen. Aufruf auf einem Rechner mit PHP 8:
 
 ```
 php tests/ScenarioTest.php

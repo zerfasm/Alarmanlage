@@ -35,6 +35,21 @@ function FB_GetSpecificHostEntry($id, $mac)
 function echo_stub(string $fn, int $id, array $args)
 {
     \Sim\Kernel::$echo[] = $fn . '(' . $id . ($args ? ', ' . implode(', ', array_map('strval', $args)) : '') . ')';
+    $url = 'https://alexa.example.com/api/' . ($fn === 'SetVolume' ? 'np/command?deviceType=X' : 'behaviors/preview');
+    switch (array_shift(\Sim\Kernel::$echoAnswers) ?? 'ok') {
+        case '429':
+            trigger_error("\nWarning: \nNotice: Too Many Requests (429): " . $url . ' in Echo IO/module.php on line 839', E_USER_WARNING);
+            // wie das Original: SetVolume meldet trotz 429 Erfolg
+            return $fn === 'SetVolume';
+        case '429ok':
+            trigger_error("\nNotice: Too Many Requests (429): " . $url, E_USER_WARNING);
+            return true;
+        case 'fehler':
+            trigger_error('Error: (28) Operation timed out', E_USER_WARNING);
+            return false;
+        case 'still':
+            return false;
+    }
     return true;
 }
 function ECHOREMOTE_SetVolume($id, $volume)
@@ -50,8 +65,9 @@ function ECHOREMOTE_TuneInPreset($id, $preset) { return echo_stub('TuneInPreset'
 function ECHOREMOTE_PlayAmazonPrimePlaylist($id, $asin) { return echo_stub('PlayAmazonPrimePlaylist', $id, [$asin]); }
 function ECHOREMOTE_StartAlexaRoutine($id, $utterance) { return echo_stub('StartAlexaRoutine', $id, [$utterance]); }
 function ECHOREMOTE_Pause($id) { return echo_stub('Pause', $id, []); }
-function ECHOREMOTE_TextToSpeech($id, $text) { return echo_stub('TextToSpeech', $id, [$text]); }
-function ECHOREMOTE_Announcement($id, $text) { return echo_stub('Announcement', $id, [$text]); }
+// Eine Anfrage für mehrere Echos; 'volume' setzt Echo Remote für die Ansage und stellt selbst zurück.
+function ECHOREMOTE_TextToSpeechEx(int $id, string $text, array $list, array $options): bool { return echo_stub('TextToSpeechEx', $id, [$text, implode('+', $list), 'volume=' . ($options['volume'] ?? '-')]); }
+function ECHOREMOTE_AnnouncementEx(int $id, string $text, array $list, array $options): bool { return echo_stub('AnnouncementEx', $id, [$text, implode('+', $list)]); }
 function ASIM_TestBark($id) { return \Sim\Kernel::$modules[$id]->TestBark(); }
 function ALARM_Say($id, $text) { return \Sim\Kernel::$modules[$id]->Say($text); }
 

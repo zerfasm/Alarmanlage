@@ -2,20 +2,28 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
-## 2.0.11 – 30.12.2026
+## 2.0.11 – 01.01.2027
 
 Grundlage: 2.0.10.
 
-### Geändert
-- **Kamera nur bei Meldern mit Preset:** Ein Melder löst Bilder, Aufnahmen und Telegram-Bilder nur noch aus, wenn sein Kamera-Preset größer als 0 ist, bei Alarm und beim normalen Öffnen. *Warum:* Eine Garage mit Haken „Verzögert“ und Preset 0 machte bei jedem Öffnen Haustür-Bilder, obwohl die Kamera sie nicht sieht.
-- „Bilder bei Alarm“ auf „Nein“ schaltet die Kamera trotz Preset ab, jetzt auch beim Öffnen. „Automatisch“ und „Ja“ wirken gleich.
-- Eingangsverzögerung, Alarm, Mitteilungen, Alarmanruf und Klingel bleiben unverändert.
+### Behoben
+- **„Too Many Requests (429)“ von alexa.amazon.de:** Eine Ansage geht jetzt als eine einzige Anfrage an Amazon, egal auf wie vielen Echos, samt Lautstärke und Zurückstellen. *Warum:* Bisher schickte die Alarmzentrale je Echo eine Ansage und dazu bis zu zwei Lautstärke-Befehle. Bei drei Echos waren das bis zu neun Anfragen kurz hintereinander, Amazon bremst dann.
+- **Lautstärke blieb nach einer Ablehnung erhöht:** Lehnt Amazon das Zurückstellen mit 429 ab, wird es nach 30 s wiederholt (höchstens dreimal).
+
+### Neu
+- **Bremst Amazon trotzdem, wird die Ansage wiederholt:** nach 20 s und 60 s, bei Alarm nach 10, 20 und 40 s. Das Protokoll nennt den Grund. Hat sich der Zustand inzwischen geändert, verfällt sie. Texte mit `{sekunden}` werden nicht wiederholt, die Zeit wäre falsch.
+- **Keine rote Warnung mehr** im Meldungsfenster, wenn Amazon eine Anfrage dieses Moduls kurz abgelehnt hat. Erst wenn alle Versuche scheitern, steht eine Störung im Protokoll.
+
+### Gut zu wissen
+- Die Grenze gilt für das ganze Amazon-Konto. Eigene Skripte und Ereignisse, die Echo Remote nutzen, zählen mit und melden 429 weiterhin selbst.
+- Bei „Ankündigung mit Gong“ wird die Lautstärke weiter je Echo gesetzt, das kann Echo Remote dort nicht gemeinsam. Am wenigsten Anfragen macht „Sprachausgabe“.
+- „Lautstärke zurückstellen nach“ wirkt bei Sprachausgabe nur noch, wenn sich zwei Ansagen überschneiden, und bei 0 (nie zurückstellen). Sonst wird direkt nach der Ansage zurückgestellt.
 
 ### Nach dem Update einstellen
-- Prüfen, dass alle Melder, die die Kamera sieht, ein Kamera-Preset größer als 0 haben, auch die Haustür.
+- Nichts.
 
 ### Geänderte Dateien
-- `Alarmzentrale/module.php`, `Alarmzentrale/form.json`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`
+- `libs/EchoTrait.php`, `Alarmzentrale/module.php`, `Alarmzentrale/form.json`, `library.json`, `CHANGELOG.md`, `README.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`, `tests/SymconStub.php`, `tests/SymconGlobal.php`
 
 ## 2.0.10 – 30.12.2026
 
