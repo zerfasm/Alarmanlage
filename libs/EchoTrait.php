@@ -71,7 +71,10 @@ trait EchoTrait
             }
             return true;
         }
-        $this->echoRetry = $limited || $messages === '';
+        // Ab v2.0.13 nur wiederholen, wenn Amazon sicher abgelehnt hat. Bei Zeitüberschreitung (auch nach einem 429 im
+        // ersten Versuch von Echo Remote) oder ohne Grund könnte die Ansage schon gesprochen sein und käme doppelt.
+        $limited = $limited && preg_match('/Error: ?\\(\\d+\\)|timed out/i', $messages) !== 1;
+        $this->echoRetry = $limited;
         if ($limited) {
             $this->echoError = 'Amazon nimmt gerade keine weiteren Anfragen an (429)';
         } elseif ($messages !== '') {

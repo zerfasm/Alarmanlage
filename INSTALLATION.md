@@ -534,6 +534,8 @@ Push-Nachrichten öffnen beim Antippen die Alarmzentrale. Ein anderes Ziel kanns
 | 27 | Netzwerkkabel der FRITZ!Box zum Internet ziehen, 5 min warten | Störung „Internet nicht erreichbar“ im Protokoll |
 | 28 | Abwesend scharf, Haustür öffnen | Telegram-Nachricht „Haustür geöffnet“ kommt mit Ton |
 
+**Version 2.0.13: Keine doppelte Ansage nach einer Zeitüberschreitung.** Nach dem Update ist nichts einzustellen. Wichtig: Entweder die Lautsprechergruppe **oder** die einzelnen Echos eintragen. Steht ein Echo einzeln und zusätzlich in der Gruppe, spricht er doppelt.
+
 **Version 2.0.12: Ansagen ohne Lautstärke-Befehle.** Nach dem Update die Lautstärke an jedem Ansage-Echo einmal einstellen (am Gerät oder in der Alexa-App). Sie gilt dann auch für die Alarm-Ansage. Soll der Alarm lauter sein: Alarmzentrale › Alexa-Ansagen › „Lautstärke mitschicken“ auf „Nur bei Alarm“.
 
 **Version 2.0.11: Alexa-Ansagen mit weniger Anfragen an Amazon.** Nach dem Update ist nichts einzustellen. Alle Ansage-Echos bekommen die Ansage in einer gemeinsamen Anfrage. Lehnt Amazon trotzdem ab („429“), steht im Protokoll „verschoben, neuer Versuch in … s“. Kommt das weiter oft vor: eigene Skripte und Ereignisse prüfen, die Echo Remote nutzen, sie zählen für dasselbe Amazon-Konto mit.

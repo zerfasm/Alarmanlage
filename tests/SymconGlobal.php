@@ -44,6 +44,9 @@ function echo_stub(string $fn, int $id, array $args)
         case '429ok':
             trigger_error("\nNotice: Too Many Requests (429): " . $url, E_USER_WARNING);
             return true;
+        case '429zeit':
+            trigger_error("Too Many Requests (429): " . $url . "\nNotice: Error: (28) Operation timed out", E_USER_WARNING);
+            return false;
         case 'fehler':
             trigger_error('Error: (28) Operation timed out', E_USER_WARNING);
             return false;

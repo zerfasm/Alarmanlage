@@ -4598,5 +4598,59 @@ Kernel::advance(60);
 check(count(Kernel::$echo) === 3 && count(echoCalls('volume=80')) === 1 && count(echoCalls('volume=-')) === 2, 'Nur bei Alarm: Alarm laut in einer Anfrage, auch kurz nach „ist scharf“, sonst nur Text');
 check(!$hidden('CfgAnnounceAlarmVolume') && $hidden('CfgAnnounceVolume'), 'Nur bei Alarm: nur der Alarm-Regler sichtbar');
 
+scenario('124. Keine doppelten Ansagen (v2.0.13)');
+foreach (['429zeit' => 'Zeitüberschreitung nach 429', 'still' => 'Fehler ohne Grund', 'fehler' => 'Zeitüberschreitung', '429ok' => '429, zweiter Versuch von Echo Remote klappt'] as $answer => $what) {
+    [$w, $ids] = $echoWorld(['AnnounceSendVolume' => 0]);
+    Kernel::$echoAnswers = [$answer];
+    $w->alarm->RequestAction('Modus', 2);
+    Kernel::advance(300);
+    check(count(Kernel::$echo) === 1, $what . ': keine Wiederholung');
+}
+// kompletter Ablauf: jede Ansage genau einmal
+[$w, $ids] = $echoWorld(['AnnounceSendVolume' => 0]);
+$w->alarm->RequestAction('Modus', 1);
+$w->alarm->RequestAction('Modus', 1);
+Kernel::advance(61);
+$w->alarm->RequestAction('Modus', 1);
+$w->alarm->RequestAction('T_ExitDone', 0);
+$w->open('Haustür');
+$w->close('Haustür');
+$w->open('Haustür');
+Kernel::advance(31);
+$w->open('Küche');
+$w->close('Küche');
+$w->open('Küche');
+$w->press();
+$w->press();
+Kernel::advance(300);
+$once = ['in 60 Sekunden scharf', 'ist scharf', 'Bitte Alarmanlage entschärfen', 'Einbruch erkannt', 'ist ausgeschaltet'];
+check(count(Kernel::$echo) === 5 && array_map(fn ($t) => count(echoCalls($t)), $once) === [1, 1, 1, 1, 1], 'Scharf, Haustür, Alarm, unscharf mit doppeltem Drücken und mehreren Meldern: jede Ansage genau einmal');
+// zwei Amazon-Konten, nur eines abgelehnt
+[$w, $ids] = $echoWorld(['AnnounceSendVolume' => 0]);
+Kernel::$objects[$ids[2]]['parentIO'] = 4712;
+Kernel::$echoAnswers = ['ok', '429'];
+$w->alarm->RequestAction('Modus', 2);
+Kernel::advance(300);
+check(count(Kernel::$echo) === 3 && count(echoCalls(', ' . $ids[0] . '+' . $ids[1])) === 1 && count(echoCalls('scharf, Modus Nacht., ' . $ids[2])) === 2, 'wiederholt wird nur der abgelehnte Echo');
+// derselbe Echo zweimal in der Liste
+$w->alarm->_setProperty('AnnounceDevices', json_encode([['Name' => 'A', 'InstanceID' => $ids[0]], ['Name' => 'B', 'InstanceID' => $ids[0]]]));
+$w->alarm->ApplyChanges();
+Kernel::$echo = [];
+$w->alarm->RequestAction('Modus', 0);
+check(count(Kernel::$echo) === 1 && str_contains(Kernel::$echo[0], ', ' . $ids[0] . ', volume'), 'derselbe Echo doppelt eingetragen: spricht einmal');
+// zwei Alarmzentralen mit derselben Gruppe, beide erst abgelehnt
+$w = new World('2027-01-01 10:00:00', ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false, 'MessageLabel' => 'Erdgeschoss']);
+$k = new Keller($w, ['NightAuto' => false, 'AutoArmAway' => false, 'SuppressIfPresent' => false]);
+$group = echoDevice('Ansagen Gruppe', 30);
+foreach ([$w->alarm, $k->alarm] as $a) {
+    $a->_setProperty('AnnounceDevices', json_encode([['Name' => 'Gruppe', 'InstanceID' => $group]]));
+    $a->ApplyChanges();
+}
+Kernel::$echoAnswers = ['429', '429'];
+$w->alarm->RequestAction('Modus', 2);
+$k->alarm->RequestAction('Modus', 2);
+Kernel::advance(300);
+check(count(Kernel::$echo) === 4 && count(echoCalls('Erdgeschoss: Alarmanlage ist scharf')) === 2 && count(echoCalls('Keller: Alarmanlage ist scharf')) === 2, 'zwei Alarmzentralen, eine Gruppe, beide abgelehnt: je Wohnung genau eine Wiederholung, mit Namen');
+
 echo "\n$passed bestanden, $failures fehlgeschlagen\n";
 exit($failures > 0 ? 1 : 0);

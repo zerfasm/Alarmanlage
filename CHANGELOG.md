@@ -2,6 +2,19 @@
 
 Neueste Version oben. Ältere Versionen (bis 1.9.22) stehen in INSTALLATION.md bei den Update-Hinweisen.
 
+## 2.0.13 – 01.01.2027
+
+Grundlage: 2.0.12.
+
+### Behoben
+- **Mögliche doppelte Ansage nach einer Zeitüberschreitung:** Wiederholt wird nur noch, wenn Amazon sicher abgelehnt hat (429). Bei einer Zeitüberschreitung, auch direkt nach einem 429, oder einem Fehler ohne Grund wird nicht wiederholt. *Warum:* Die Ansage könnte dann schon gesprochen sein.
+
+### Nach dem Update einstellen
+- Nichts.
+
+### Geänderte Dateien
+- `libs/EchoTrait.php`, `library.json`, `CHANGELOG.md`, `INSTALLATION.md`, `tests/ScenarioTest.php`, `tests/SymconGlobal.php`
+
 ## 2.0.12 – 01.01.2027
 
 Grundlage: 2.0.11.
